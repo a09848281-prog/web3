@@ -1,0 +1,659 @@
+package jp.a09848281.remotecamera
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Bitmap
+import android.util.Base64
+import android.view.View
+import android.view.Gravity
+import android.text.InputType
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.ScrollView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Calendar
+
+class MainActivity : Activity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var status: TextView
+    private lateinit var codeView: TextView
+    private lateinit var qrImageView: ImageView
+    private lateinit var startButton: Button
+    private lateinit var refreshCodeButton: Button
+    private lateinit var stopButton: Button
+    private lateinit var startNowButton: Button
+    private lateinit var startTimeInput: EditText
+    private lateinit var endTimeInput: EditText
+    private var pendingStartImmediately = false
+    private var pendingRefreshCode = false
+    private var scheduleJob: Job? = null
+    private var gasUrl = ""
+    private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, MODE_PRIVATE) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        fun cardBackground(fill: Int = 0xFFFFFFFF.toInt()): GradientDrawable =
+            GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(fill)
+                setStroke(dp(1), 0xFFE1E8F1.toInt())
+            }
+
+        fun label(text: String): TextView = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(0xFF62748D.toInt())
+            setPadding(0, dp(6), 0, dp(4))
+        }
+
+        fun timeField(value: String): EditText = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 19f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setText(value)
+            hint = "HH:mm:ss"
+            setSelectAllOnFocus(true)
+            background = cardBackground(0xFFF8FAFD.toInt())
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setBackgroundColor(0xFFF3F6FB.toInt())
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(12))
+            addView(TextView(this@MainActivity).apply {
+                text = "REMOTE CAMERA"
+                textSize = 23f
+                letterSpacing = 0.04f
+                setTextColor(0xFF17365D.toInt())
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "SMART MONITORING  ·  WEB3"
+                textSize = 10f
+                letterSpacing = 0.14f
+                setTextColor(0xFF8190A5.toInt())
+            })
+        }
+        root.addView(header)
+
+        status = TextView(this).apply {
+            text = "公開設定を確認しています…"
+            textSize = 13f
+            setTextColor(0xFF40536E.toInt())
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+            background = cardBackground()
+            elevation = dp(1).toFloat()
+        }
+        root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val pairingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(9), dp(9))
+            background = cardBackground()
+        }
+        val pairInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pairInfo.addView(TextView(this).apply {
+            text = "SECURE PAIRING"
+            textSize = 10f
+            letterSpacing = 0.12f
+            setTextColor(0xFF8492A6.toInt())
+        })
+        codeView = TextView(this).apply {
+            text = "ペアリングコード\n--------"
+            textSize = 18f
+            setTextColor(0xFF245FB5.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(6), dp(4), dp(6))
+        }
+        pairInfo.addView(codeView)
+        pairInfo.addView(TextView(this).apply {
+            text = "QR / 8桁コード · 10分有効"
+            textSize = 10f
+            setTextColor(0xFF8592A5.toInt())
+        })
+        refreshCodeButton = Button(this).apply {
+            text = "コード再発行"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(42)
+            textSize = 12f
+            backgroundTintList = ColorStateList.valueOf(0xFFE8EFF9.toInt())
+            setTextColor(0xFF204C86.toInt())
+            setOnClickListener { requestRefreshCode() }
+        }
+        pairInfo.addView(refreshCodeButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        pairingCard.addView(pairInfo, LinearLayout.LayoutParams(0, -2, 1f))
+
+        qrImageView = ImageView(this).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            contentDescription = "Web3ペアリング用QRコード"
+        }
+        pairingCard.addView(qrImageView, LinearLayout.LayoutParams(dp(138), dp(138)).apply {
+            leftMargin = dp(8)
+        })
+        root.addView(pairingCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val scheduleCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
+            background = cardBackground()
+        }
+        scheduleCard.addView(TextView(this).apply {
+            text = "監視スケジュール"
+            textSize = 15f
+            setTextColor(0xFF203B5F.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        scheduleCard.addView(TextView(this).apply {
+            text = "開始と終了を秒単位で指定できます。日付をまたぐ予約にも対応します。"
+            textSize = 11f
+            setTextColor(0xFF7C8BA1.toInt())
+            setPadding(0, dp(2), 0, dp(7))
+        })
+
+        val startEndRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val now = Calendar.getInstance()
+        val startDefault = (now.clone() as Calendar).apply { add(Calendar.MINUTE, 1) }
+        val endDefault = (now.clone() as Calendar).apply { add(Calendar.MINUTE, 31) }
+        fun formatClock(calendar: Calendar): String =
+            String.format(
+                java.util.Locale.US, "%02d:%02d:%02d",
+                calendar.get(Calendar.HOUR_OF_DAY),
+                calendar.get(Calendar.MINUTE),
+                calendar.get(Calendar.SECOND)
+            )
+
+        val startColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        startColumn.addView(label("開始時刻（秒まで）"))
+        startTimeInput = timeField(
+            prefs.getString("scheduleStartTime", formatClock(startDefault)) ?: formatClock(startDefault)
+        )
+        startColumn.addView(startTimeInput, LinearLayout.LayoutParams(-1, dp(48)))
+        startEndRow.addView(startColumn, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val endColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        endColumn.addView(label("終了時刻（秒まで）"))
+        endTimeInput = timeField(
+            prefs.getString("scheduleEndTime", formatClock(endDefault)) ?: formatClock(endDefault)
+        )
+        endColumn.addView(endTimeInput, LinearLayout.LayoutParams(-1, dp(48)))
+        startEndRow.addView(endColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        scheduleCard.addView(startEndRow)
+
+        startButton = Button(this).apply {
+            text = "指定時刻に予約"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(48)
+            textSize = 13f
+            backgroundTintList = ColorStateList.valueOf(0xFF245FB5.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            elevation = dp(1).toFloat()
+            setOnClickListener { requestStart(false) }
+        }
+        startNowButton = Button(this).apply {
+            text = "今すぐ開始"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(46)
+            textSize = 13f
+            backgroundTintList = ColorStateList.valueOf(0xFFE8EFF9.toInt())
+            setTextColor(0xFF204C86.toInt())
+            setOnClickListener { requestStart(true) }
+        }
+        stopButton = Button(this).apply {
+            text = "予約・監視を停止"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(44)
+            textSize = 12f
+            backgroundTintList = ColorStateList.valueOf(0xFFFFECEE.toInt())
+            setTextColor(0xFF9B3040.toInt())
+            setOnClickListener { stopMonitoring() }
+        }
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actionRow.addView(startButton, LinearLayout.LayoutParams(0, -2, 1f))
+        actionRow.addView(startNowButton, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(7) })
+        scheduleCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        scheduleCard.addView(stopButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        root.addView(scheduleCard, LinearLayout.LayoutParams(-1, -2))
+
+        root.addView(TextView(this).apply {
+            text = "待機中は通知が表示されます。カメラ・マイク権限を許可してください。強制停止・再起動後の自動復帰は保証されません。"
+            textSize = 10f
+            setTextColor(0xFF8491A4.toInt())
+            setPadding(dp(3), dp(9), dp(3), 0)
+        })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(8))
+            addView(root, -1, -2)
+        }
+        setContentView(scroll)
+        loadRemoteConfig()
+        refreshMonitoringButtons()
+    }
+
+    private fun isValidGasUrl(value: String): Boolean =
+        value.startsWith("https://script.google.com/macros/s/") &&
+            value.endsWith("/exec") &&
+            !value.contains("GAS_EXEC_URL_HERE") &&
+            !value.contains("PASTE_YOUR_DEPLOYMENT_ID")
+
+    private fun loadRemoteConfig() {
+        status.text = "公開設定を確認しています…"
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                var remoteError: Exception? = null
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = URL(AppConfig.REMOTE_CONFIG_URL).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 7000
+                    connection.readTimeout = 7000
+                    connection.useCaches = false
+                    connection.setRequestProperty("Cache-Control", "no-cache")
+                    val responseCode = connection.responseCode
+                    if (responseCode !in 200..299) {
+                        throw IllegalStateException("Pages HTTP $responseCode")
+                    }
+                    val candidate = JSONObject(
+                        connection.inputStream.bufferedReader().use { it.readText() }
+                    ).optString("gasUrl", "")
+                    if (!isValidGasUrl(candidate)) {
+                        throw IllegalStateException("公開 config.json のGAS URLが正しくありません。")
+                    }
+                    return@withContext Triple(candidate, "公開設定を取得しました。", null)
+                } catch (error: Exception) {
+                    remoteError = error
+                } finally {
+                    connection?.disconnect()
+                }
+
+                val cached = prefs.getString(AppConfig.GAS_URL_PREF, "") ?: ""
+                if (isValidGasUrl(cached)) {
+                    return@withContext Triple(cached, "ネットワーク設定を取得できないため保存済み設定を使用中です。", remoteError)
+                }
+                val builtIn = AppConfig.FALLBACK_GAS_URL
+                if (isValidGasUrl(builtIn)) {
+                    return@withContext Triple(builtIn, "公開設定に接続できないため内蔵の接続先を使用中です。", remoteError)
+                }
+                throw IllegalStateException(
+                    "GAS接続設定を取得できません。" + (remoteError?.message?.let { " ($it)" } ?: "")
+                )
+            }
+
+            gasUrl = loaded.first
+            prefs.edit().putString(AppConfig.GAS_URL_PREF, gasUrl).apply()
+            status.text = loaded.second
+            refreshMonitoringButtons()
+            refreshCodeButton.isEnabled = true
+            showSavedCode()
+        }
+    }
+
+    private fun requestStart(immediately: Boolean) {
+        pendingRefreshCode = false
+        pendingStartImmediately = immediately
+        val requested = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= 33) requested.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = requested.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 310)
+        else startMonitoring(immediately)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 310) {
+            val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val notificationOk = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            when {
+                !cameraOk || !micOk ->
+                    Toast.makeText(this, "カメラとマイクの権限が必要です。", Toast.LENGTH_LONG).show()
+                !notificationOk ->
+                    Toast.makeText(this, "通知を許可してください。通知欄の「監視を停止」から安全に停止できます。", Toast.LENGTH_LONG).show()
+                pendingRefreshCode -> {
+                    pendingRefreshCode = false
+                    requestRefreshCode()
+                }
+                else -> startMonitoring(pendingStartImmediately)
+            }
+            pendingStartImmediately = false
+            pendingRefreshCode = false
+            refreshMonitoringButtons()
+        }
+    }
+
+    private fun refreshMonitoringButtons() {
+        val running = prefs.getBoolean("monitoringEnabled", false)
+        val scheduled = prefs.getLong("scheduledStartAtMs", 0L) > 0L
+        val configReady = isValidGasUrl(gasUrl)
+        val canStart = configReady && !running && !scheduled
+        val canStop = running || scheduled
+        startButton.isEnabled = canStart
+        startNowButton.isEnabled = canStart
+        stopButton.isEnabled = canStop
+        refreshCodeButton.isEnabled = configReady
+        startButton.alpha = if (canStart) 1f else 0.52f
+        startNowButton.alpha = if (canStart) 1f else 0.52f
+        stopButton.alpha = if (canStop) 1f else 0.52f
+        startButton.contentDescription = if (!configReady) "接続先を読み込み中" else "指定時刻に監視を予約"
+        startNowButton.contentDescription = if (!configReady) "接続先を読み込み中" else "監視を今すぐ開始"
+        stopButton.contentDescription = if (canStop) "監視または予約を停止" else "現在停止中"
+    }
+
+    private fun parseClockSeconds(input: EditText, label: String): Int? {
+        val value = input.text?.toString()?.trim().orEmpty()
+        val match = Regex("^(\\d{2}):(\\d{2}):(\\d{2})$").matchEntire(value)
+        if (match == null) {
+            Toast.makeText(this, "${label}は HH:mm:ss 形式で入力してください。", Toast.LENGTH_LONG).show()
+            input.requestFocus()
+            return null
+        }
+        val hour = match.groupValues[1].toInt()
+        val minute = match.groupValues[2].toInt()
+        val second = match.groupValues[3].toInt()
+        if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
+            Toast.makeText(this, "${label}の時刻が範囲外です。", Toast.LENGTH_LONG).show()
+            input.requestFocus()
+            return null
+        }
+        return hour * 3600 + minute * 60 + second
+    }
+
+    private fun setCalendarClock(calendar: Calendar, secondsOfDay: Int) {
+        calendar.set(Calendar.HOUR_OF_DAY, secondsOfDay / 3600)
+        calendar.set(Calendar.MINUTE, (secondsOfDay % 3600) / 60)
+        calendar.set(Calendar.SECOND, secondsOfDay % 60)
+        calendar.set(Calendar.MILLISECOND, 0)
+    }
+
+    private fun startMonitoring(immediately: Boolean) {
+        val startSeconds = parseClockSeconds(startTimeInput, "開始時刻") ?: return
+        val endSeconds = parseClockSeconds(endTimeInput, "終了時刻") ?: return
+        if (startSeconds == endSeconds) {
+            Toast.makeText(this, "開始時刻と終了時刻は別の時刻にしてください。", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        prefs.edit()
+            .putString("scheduleStartTime", startTimeInput.text.toString())
+            .putString("scheduleEndTime", endTimeInput.text.toString())
+            .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
+            .apply()
+
+        scheduleJob?.cancel()
+        val now = Calendar.getInstance()
+        val nowMs = System.currentTimeMillis()
+        val endCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
+
+        if (immediately) {
+            if (endCalendar.timeInMillis <= nowMs) endCalendar.add(Calendar.DAY_OF_YEAR, 1)
+            val runSeconds = ((endCalendar.timeInMillis - nowMs + 999L) / 1000L).toInt()
+            if (runSeconds !in 1..86400) {
+                Toast.makeText(this, "終了時刻を現在より後に設定してください。", Toast.LENGTH_LONG).show()
+                return
+            }
+            prefs.edit().remove("scheduledStartAtMs").putInt("runDurationSeconds", runSeconds).apply()
+            startMonitoringNow(runSeconds)
+            return
+        }
+
+        val startCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, startSeconds) }
+        if (startCalendar.timeInMillis <= nowMs) startCalendar.add(Calendar.DAY_OF_YEAR, 1)
+        val scheduledEnd = (startCalendar.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
+        if (scheduledEnd.timeInMillis <= startCalendar.timeInMillis) {
+            scheduledEnd.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val runSeconds = ((scheduledEnd.timeInMillis - startCalendar.timeInMillis + 999L) / 1000L).toInt()
+        if (runSeconds !in 1..86400) {
+            Toast.makeText(this, "監視時間は1秒～24時間以内にしてください。", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val startAt = startCalendar.timeInMillis
+        prefs.edit()
+            .putLong("scheduledStartAtMs", startAt)
+            .putInt("runDurationSeconds", runSeconds)
+            .apply()
+        status.text = "予約済み：開始 " + startTimeInput.text + " ／ 終了 " + endTimeInput.text
+        refreshMonitoringButtons()
+        scheduleJob = scope.launch {
+            while (isActive) {
+                val remaining = startAt - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"
+                delay(minOf(250L, remaining))
+            }
+            prefs.edit().remove("scheduledStartAtMs").apply()
+            startMonitoringNow(runSeconds)
+        }
+    }
+
+
+    private fun startMonitoringNow(runSeconds: Int) {
+        val requestedSeconds = prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
+        val intent = Intent(this, MonitorService::class.java).apply {
+            action = MonitorService.ACTION_START
+            putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
+            putExtra(MonitorService.EXTRA_POLL_INTERVAL_SECONDS, requestedSeconds)
+            putExtra(MonitorService.EXTRA_RUN_DURATION_SECONDS, runSeconds)
+        }
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            prefs.edit().putBoolean("monitoringEnabled", true).apply()
+            status.text = if (runSeconds > 0) "監視待機を開始。" + runSeconds + "秒後に自動停止します。" else "監視待機を開始しました。通知欄からも停止できます。"
+            refreshMonitoringButtons()
+        } catch (e: Exception) {
+            prefs.edit().putBoolean("monitoringEnabled", false).apply()
+            status.text = "待機開始エラー：" + (e.message ?: "開始できませんでした")
+            refreshMonitoringButtons()
+        }
+    }
+
+    private fun resumeScheduledStart() {
+        val startAt = prefs.getLong("scheduledStartAtMs", 0L)
+        if (startAt <= 0L || prefs.getBoolean("monitoringEnabled", false) || scheduleJob?.isActive == true) return
+        val runSeconds = prefs.getInt("runDurationSeconds", 0)
+        scheduleJob = scope.launch {
+            while (isActive) { val remaining = startAt - System.currentTimeMillis(); if (remaining <= 0L) break; status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"; delay(minOf(250L, remaining)) }
+            prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds)
+        }
+    }
+
+    private fun requestRefreshCode() {
+        if (gasUrl.isBlank()) {
+            Toast.makeText(this, "GAS設定を読み込めていません。", Toast.LENGTH_LONG).show()
+            return
+        }
+        val savedDeviceId = prefs.getString("deviceId", "") ?: ""
+        val savedDeviceSecret = prefs.getString("deviceSecret", "") ?: ""
+        if (savedDeviceId.isBlank() || savedDeviceSecret.isBlank()) {
+            Toast.makeText(this, "先に「監視待機を開始」を押して端末を初期登録してください。", Toast.LENGTH_LONG).show()
+            return
+        }
+        val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val notificationOk = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!cameraOk || !micOk || !notificationOk) {
+            Toast.makeText(this, "カメラ・マイク・通知の権限を許可してください。", Toast.LENGTH_LONG).show()
+            pendingRefreshCode = true
+            val requested = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) requested.add(Manifest.permission.POST_NOTIFICATIONS)
+            val missing = requested.filter {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 310)
+            else {
+                pendingRefreshCode = false
+                requestRefreshCode()
+            }
+            return
+        }
+        val intent = Intent(this, MonitorService::class.java).apply {
+            action = MonitorService.ACTION_REFRESH_CODE
+            putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
+        }
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            Toast.makeText(this, "ペアリングコードを発行・再発行しています。", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "再発行できません：" + (e.message ?: "エラー"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopMonitoring() {
+        scheduleJob?.cancel(); scheduleJob = null
+        prefs.edit().remove("scheduledStartAtMs").apply()
+        if (!prefs.getBoolean("monitoringEnabled", false)) { status.text = "開始予約をキャンセルしました。"; refreshMonitoringButtons(); return }
+        val stopIntent = Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP)
+        try {
+            // This explicit foreground-service action is also used by the notification stop button.
+            ContextCompat.startForegroundService(this, stopIntent)
+            prefs.edit().putBoolean("monitoringEnabled", false).apply()
+            status.text = "監視待機の停止を要求しました。カメラ・マイク・通信を終了しています。"
+        } catch (error: Exception) {
+            // A direct stop is a last-resort fallback if Android rejects the explicit action.
+            stopService(Intent(this, MonitorService::class.java))
+            prefs.edit().putBoolean("monitoringEnabled", false).apply()
+            status.text = "監視サービスを停止しました。"
+            Toast.makeText(this, "停止処理: " + (error.message ?: "サービス終了"), Toast.LENGTH_LONG).show()
+        }
+        refreshMonitoringButtons()
+    }
+
+    private fun showSavedCode() {
+        val code = prefs.getString("registrationCode", "") ?: ""
+        val id = prefs.getString("deviceId", "") ?: ""
+        codeView.text = when {
+            id.isBlank() -> "ペアリングコード：--"
+            code.isNotBlank() -> "ペアリングコード：$code\n端末ID：$id"
+            prefs.getBoolean("serverPaired", false) ->
+                "ペアリング済み\n端末ID：$id"
+            else -> "端末情報あり・認証待ち\n端末ID：$id"
+        }
+        if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else qrImageView.visibility = View.GONE
+    }
+
+    private fun renderPairQr(code: String, deviceId: String) {
+        if (!code.matches(Regex("\\d{8}"))) {
+            qrImageView.visibility = View.GONE
+            return
+        }
+        try {
+            val fallbackIssuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
+            val issuedAt = prefs.getLong("codeIssuedAtMs", fallbackIssuedAt)
+            val expiresAt = prefs.getLong("codeExpiresAtMs", issuedAt + 600_000L)
+            val payload = JSONObject()
+                .put("protocolVersion", 3)
+                .put("pairId", deviceId)
+                .put("deviceId", deviceId)
+                .put("token", code)
+                .put("issuedAt", issuedAt)
+                .put("expiresAt", expiresAt)
+            val encoded = Base64.encodeToString(
+                payload.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            )
+            val qrUrl = "https://a09848281-prog.github.io/web3/#pair=" + encoded
+            val matrix = QRCodeWriter().encode(qrUrl, BarcodeFormat.QR_CODE, 480, 480)
+            val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.RGB_565)
+            for (y in 0 until 480) {
+                for (x in 0 until 480) {
+                    bitmap.setPixel(x, y, if (matrix.get(x, y)) 0xFF17243A.toInt() else 0xFFFFFFFF.toInt())
+                }
+            }
+            qrImageView.setImageBitmap(bitmap)
+            qrImageView.visibility = View.VISIBLE
+        } catch (error: Exception) {
+            qrImageView.visibility = View.GONE
+            Toast.makeText(this, "QRコード生成失敗：" + (error.message ?: "不明なエラー"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = android.content.IntentFilter(MonitorService.ACTION_CODE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(codeReceiver, filter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(codeReceiver, filter)
+        showSavedCode()
+        refreshMonitoringButtons()
+        resumeScheduledStart()
+    }
+
+    override fun onPause() {
+        try { unregisterReceiver(codeReceiver) } catch (_: Exception) {}
+        super.onPause()
+    }
+
+    private val codeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val code = intent?.getStringExtra(MonitorService.EXTRA_CODE) ?: return
+            val id = intent.getStringExtra(MonitorService.EXTRA_DEVICE_ID) ?: ""
+            if (code.isNotBlank()) {
+                codeView.text = "ペアリングコード：$code\n端末ID：$id"
+                renderPairQr(code, id)
+            } else {
+                showSavedCode()
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+}

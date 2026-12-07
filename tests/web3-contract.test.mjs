@@ -1,0 +1,250 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+const app = read("../app.js");
+const gas = read("../gas/Code.gs");
+const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const motionCamera = read("../android/app/src/main/java/jp/a09848281/remotecamera/MotionMonitorCamera.kt");
+const html = read("../index.html");
+const bookmarklet = read("../bookmarklet/bookmarklet.txt");
+const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
+const rtc = read("../android/app/src/main/java/jp/a09848281/remotecamera/RtcEngine.kt");
+const androidBuild = read("../android/app/build.gradle.kts");
+const config = JSON.parse(read("../config.json"));
+const workflow = read("../.github/workflows/ci.yml");
+const androidConfig = read("../android/app/src/main/java/jp/a09848281/remotecamera/Config.kt");
+const mainActivity = read("../android/app/src/main/java/jp/a09848281/remotecamera/MainActivity.kt");
+const serviceWorker = read("../sw.js");
+
+test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC controls", () => {
+  assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
+  assert.match(app, /device\.sendChannel/);
+  assert.match(app, /device\.receiveChannel/);
+  assert.match(app, /connection\.whenState\("connected"\)/);
+  assert.match(app, /ablySubscribed/);
+  assert.match(app, /createDataChannel\("remote-control"/);
+  assert.match(app, /pc\.onicecandidate/);
+  assert.doesNotMatch(app, /waitIce\(pc/);
+  assert.match(rtc, /onSignal\(sessionId, "ice"/);
+  assert.match(rtc, /onState\("接続応答を送信しました。ICE候補を交換中…"/);
+  assert.doesNotMatch(app, /api\(["']send_signal["']/);
+  assert.doesNotMatch(app, /api\(["']poll_signals["']/);
+});
+
+test("QR and numeric pairing share a one-use ten-minute lifetime", () => {
+  assert.match(bookmarklet, /frame\.allow="camera; microphone/);
+  assert.match(app, /claimPairQr/);
+  assert.match(app, /window\.jsQR\(pixels\.data/);
+  assert.match(html, /jsQR\.min\.js/);
+  assert.match(app, /expiresAt.*600000|600000/);
+  assert.match(gas, /const CODE_MINUTES = 10/);
+  assert.match(gas, /expiresAt - issuedAt > 600000/);
+  assert.match(monitor, /600_000L/);
+  assert.match(gas, /function pairClaimQr_/);
+});
+
+test("GAS issues short-lived, per-controller Ably capabilities", () => {
+  assert.match(gas, /function ablyToken_/);
+  const tokenFunction = gas.match(/function ablyToken_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(tokenFunction.length > 0);
+  assert.doesNotMatch(tokenFunction, /channelName/);
+  assert.match(tokenFunction, /expiresAt = issuedAt \+ 300/);
+  assert.match(gas, /x-ably-capability/);
+  assert.match(gas, /to-controller:/);
+  assert.match(gas, /function authController_/);
+  assert.match(gas, /30 \* 60 \* 1000/);
+});
+
+test("Android receives only Ably signalling messages, not remote control commands", () => {
+  assert.match(ably, /PubSubDevice\.clientBuilder/);
+  assert.match(ably, /camera:\$deviceId:from-controller/);
+  assert.match(monitor, /sessionReplyChannels\[sessionId\]/);
+  assert.match(monitor, /isTerminalFailure\(\)/);
+  assert.match(monitor, /rtcEngineLock/);
+  assert.match(monitor, /synchronized\(rtcEngineLock\)/);
+  assert.match(monitor, /publishAblyErrorAndClear/);
+  assert.match(ably, /ConnectionState\.failed/);
+  assert.match(ably, /Failed to close partially initialized Ably client/);
+  assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
+  assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
+  assert.doesNotMatch(monitor, /"command" -> scope\.launch/);
+  assert.doesNotMatch(monitor, /processCommand\(command: JSONObject\)/);
+});
+
+test("All ordinary Android commands use correlated RTC DataChannel ACKs only", () => {
+  assert.match(app, /function sendDataChannelCommand\(/);
+  assert.match(app, /dcPendingCommands\.get\(requestId\)/);
+  assert.match(app, /pending\.resolve\(d\.message\|\|true\)/);
+  assert.match(app, /async function command\(name,payload=\{\}\)/);
+  const commandStart = app.indexOf("async function command(name,payload={})");
+  const commandBody = app.slice(commandStart, commandStart + 500);
+  assert.match(commandBody, /sendDataChannelCommand/);
+  assert.doesNotMatch(commandBody, /Ably|api\(/);
+  assert.doesNotMatch(app, /sendAblyCommand|ablyPendingCommands|makeSignalEnvelope\("command"/);
+  assert.doesNotMatch(app, /api\(["']send_command["']/);
+  assert.match(app, /function queueDeviceSettingsSave\(/);
+  assert.match(app, /api\("save_settings"/);
+  assert.match(monitor, /handleDataChannelMessage\(/);
+  assert.match(monitor, /executeDataChannelCommand\(/);
+  assert.match(monitor, /"requestId",requestId/);
+  assert.match(monitor, /"ok",true/);
+  assert.doesNotMatch(monitor, /response\.optJSONArray\("commands"\)/);
+});
+
+test("Ably browser push activation and private channel subscriptions are implemented", () => {
+  assert.match(app, /@ably\/pubsub-device@3\.3\.0\/push\/\+esm/);
+  assert.match(app, /plugins:\{Push\}/);
+  assert.match(app, /pushServiceWorkerUrl/);
+  assert.match(app, /\.push\.activate\(\)/);
+  assert.match(app, /\.push\.subscribeClient\(\)/);
+  assert.match(gas, /"push-subscribe"/);
+  assert.match(gas, /function pushMotion_\(r\)/);
+  assert.match(gas, /authDevice_\(deviceId/);
+  assert.match(gas, /CacheService\.getScriptCache\(\)/);
+  assert.match(gas, /Authorization\s*:\s*"Basic "/);
+  assert.match(gas, /extras:\{push:/);
+  assert.match(serviceWorker, /addEventListener\("push"/);
+  assert.match(serviceWorker, /showNotification/);
+  assert.match(serviceWorker, /addEventListener\("notificationclick"/);
+});
+
+test("Background motion detection is local-only and stops before WebRTC camera capture", () => {
+  assert.match(html, /id="motionPushEnabled"/);
+  assert.match(html, /id="motionPushNotify"/);
+  assert.match(app, /motionPushEnabled/);
+  assert.match(app, /storageGet\("rc_live_settings_"/);
+  assert.match(monitor, /MotionMonitorCamera/);
+  assert.match(monitor, /stopMotionMonitorCamera\(\)/);
+  assert.match(monitor, /syncMotionMonitorCamera\(\)/);
+  assert.match(monitor, /releaseMotionMonitorCamera\(\)/);
+  assert.match(monitor, /stopMotionMonitorCamera\(\)[\s\S]{0,200}val cameraGranted/);
+  assert.match(motionCamera, /CameraManager/);
+  assert.match(motionCamera, /ImageFormat\.YUV_420_888/);
+  assert.match(motionCamera, /SAMPLE_COLUMNS=32/);
+  assert.match(motionCamera, /SAMPLE_ROWS=18/);
+  assert.match(motionCamera, /MOTION_COOLDOWN_MS=20_000L/);
+  assert.doesNotMatch(motionCamera, /FileOutputStream|MediaRecorder|MediaStore/);
+});
+
+test("PWA element IDs are unique and every statically referenced ID exists", () => {
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+  const unique = new Set(ids);
+  assert.equal(ids.length, unique.size, "HTML contains duplicate element IDs");
+  const referenced = [...new Set([...app.matchAll(/\$\("([^"]+)"\)/g)].map(match => match[1]))];
+  const missing = referenced.filter(id => !unique.has(id));
+  assert.deepEqual(missing, [], "app.js references missing HTML elements");
+});
+
+test("PWA preserves paired devices and local preferences when browser storage is limited", () => {
+  assert.match(app, /function storageGet\(/);
+  assert.match(app, /function storageSet\(/);
+  assert.match(app, /storageWriteUnavailable/);
+  assert.match(app, /const merged = new Map\(savedDevices/);
+  assert.match(app, /rc_live_settings_/);
+});
+
+test("GitHub Pages refuses to publish without a configured GAS URL", () => {
+  assert.match(workflow, /Validate GAS deployment URL before publishing/);
+  assert.match(workflow, /GAS_EXEC_URL_HERE/);
+});
+
+test("Web3 APK uses a separate application ID and increments its version", () => {
+  assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
+  assert.match(androidBuild, /versionCode = 503/);
+  assert.match(androidBuild, /versionName = "3\.3\.0"/);
+});
+
+test("Android loads the published config with safe fallback URLs", () => {
+  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
+  assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
+  assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
+  assert.ok(mainActivity.includes("Triple(cached"));
+  assert.ok(mainActivity.includes("Triple(builtIn"));
+  assert.ok(mainActivity.includes("private fun isValidGasUrl"));
+  assert.ok(mainActivity.includes("ScrollView(this)"));
+});
+
+test("Service worker cache cleanup is scoped and Push events are supported", () => {
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.3.0"));
+  assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
+  assert.match(serviceWorker, /addEventListener\("push"/);
+});
+
+test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () => {
+  const iceFunction = gas.match(/function iceServers_\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(iceFunction.length > 0);
+  assert.match(iceFunction, /stun:/);
+  assert.doesNotMatch(iceFunction, /turns?:/i);
+  assert.doesNotMatch(gas, /TURN_URLS|TURN_SHARED_SECRET|computeHmacSha1Signature/);
+  assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
+  assert.doesNotMatch(rtc, /startsWith\("turns?:/);
+  assert.match(app, /startsWith\("stun:"\)/);
+  assert.match(app, /iceCandidatePoolSize:4/);
+});
+
+test("Ably client initialization is serialized to avoid duplicate clients", () => {
+  assert.match(app, /function ensureAbly\(device\)/);
+  assert.match(app, /async function ensureAblyInternal\(device\)/);
+  assert.match(app, /const previous = S\.ablyReady \|\| Promise\.resolve\(\)/);
+  assert.match(app, /S\.ablyReady = task/);
+});
+
+test("iPad fullscreen has a CSS fallback when Safari rejects the Fullscreen API", () => {
+  assert.match(app, /function updateFullscreenButton\(/);
+  assert.match(app, /fullscreen-fallback/);
+  assert.match(read("../app.css"), /body\.fullscreen-open/);
+  assert.match(html, /id="fullscreen"/);
+});
+
+test("Android scheduler accepts seconds precision and handles date rollover", () => {
+  assert.match(mainActivity, /HH:mm:ss/);
+  assert.match(mainActivity, /parseClockSeconds/);
+  assert.match(mainActivity, /Calendar\.DAY_OF_YEAR/);
+  assert.match(mainActivity, /指定時刻に予約/);
+  assert.match(mainActivity, /今すぐ開始/);
+  assert.match(mainActivity, /scheduleStartTime/);
+  assert.doesNotMatch(mainActivity, /pollIntervalInput|startDelayInput|runDurationInput/);
+});
+
+test("Android notification action stops the foreground monitor safely", () => {
+  assert.match(mainActivity, /notificationOk/);
+  assert.match(mainActivity, /ContextCompat\.startForegroundService\(this, stopIntent\)/);
+  assert.match(monitor, /PendingIntent\.getForegroundService/);
+  assert.match(monitor, /\.addAction\(android\.R\.drawable\.ic_media_pause, "監視を停止"/);
+  assert.match(monitor, /stopMonitoringNow\(startId\)/);
+});
+
+test("Android keeps GAS polling low-rate for registration and revocation only", () => {
+  assert.match(androidConfig, /POLL_SECONDS = 60L/);
+  assert.match(monitor, /pollIntervalSeconds\*1000L/);
+  assert.match(monitor, /GAS remains a low-rate registration, pairing and revocation fallback/);
+  assert.doesNotMatch(monitor, /processCommand|optJSONArray\("commands"\)/);
+});
+
+test("Monthly app traffic is persisted locally and shown in the PWA", () => {
+  assert.match(monitor, /TrafficStats\.getUidTxBytes/);
+  assert.match(monitor, /usageMonthId/);
+  assert.match(monitor, /usageMonthTx/);
+  assert.match(monitor, /monthlyTotalBytes/);
+  assert.match(html, /id="monthDataUsage"/);
+  assert.match(app, /monthDataUsage/);
+});
+
+test("PWA exposes a simple microphone preset instead of advanced controls", () => {
+  assert.match(html, /id="micMode"/);
+  assert.match(html, /value="ambient"/);
+  assert.match(html, /value="voice"/);
+  assert.doesNotMatch(html, /id="micNoise"|id="micSensitivity"|id="micGain"/);
+  assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
+});
+
+test("Public client config contains no API secret, TURN, or media relay endpoint", () => {
+  assert.equal(config.appVersion, "3.3.0");
+  assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
+  assert.equal(config.pairingTokenTtlSeconds, 600);
+  assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
+  assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
+  assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
+});

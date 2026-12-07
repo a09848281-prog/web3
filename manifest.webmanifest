@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Remote Camera Web3",
+  "short_name": "Remote Camera",
+  "description": "秒単位予約とリアルタイム通信に対応したAndroidカメラ遠隔監視",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F4F7FB",
+  "theme_color": "#FFFFFF",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
