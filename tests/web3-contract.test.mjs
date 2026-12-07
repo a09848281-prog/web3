@@ -138,6 +138,8 @@ test("idle browser commands use Ably sockets rather than the GAS command queue",
   const commandBody = app.slice(commandStart, commandStart + 500);
   assert.ok(commandBody.includes("await sendAblyCommand(name,payload);"));
   assert.doesNotMatch(commandBody, /send_command/);
+  assert.doesNotMatch(app, /api\(["']send_command["']/);
+  assert.match(app, /sendAblyCommand\("disconnect"/);
   assert.match(monitor, /"command" -> scope\.launch/);
   assert.match(monitor, /ablySignal\?\.publish\(replyChannel, sessionId, "ack"/);
 });
