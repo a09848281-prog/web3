@@ -1,4 +1,4 @@
-const CACHE = "remote-camera-web3-shell-v3.1.0";
+const CACHE = "remote-camera-web3-shell-v3.2.0";
 const SHELL = [
   "./", "./index.html", "./app.css", "./app.js", "./config.json",
   "./manifest.webmanifest", "./audio-utils.js", "./motion-core.js", "./icon.svg"
