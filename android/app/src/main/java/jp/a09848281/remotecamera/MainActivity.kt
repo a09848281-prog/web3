@@ -307,14 +307,16 @@ class MainActivity : Activity() {
             return
         }
         try {
-            val issuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
+            val fallbackIssuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
+            val issuedAt = prefs.getLong("codeIssuedAtMs", fallbackIssuedAt)
+            val expiresAt = prefs.getLong("codeExpiresAtMs", issuedAt + 120_000L)
             val payload = JSONObject()
                 .put("protocolVersion", 3)
                 .put("pairId", deviceId)
                 .put("deviceId", deviceId)
                 .put("token", code)
                 .put("issuedAt", issuedAt)
-                .put("expiresAt", issuedAt + 120_000L)
+                .put("expiresAt", expiresAt)
             val encoded = Base64.encodeToString(
                 payload.toString().toByteArray(Charsets.UTF_8),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
