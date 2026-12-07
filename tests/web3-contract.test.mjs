@@ -128,6 +128,13 @@ test("optional TURN is injected only by authenticated GAS responses", () => {
   assert.ok(gas.includes("authController_(r)"));
 });
 
+test("Ably client initialization is serialized across concurrent commands", () => {
+  assert.match(app, /function ensureAbly\(device\)/);
+  assert.match(app, /async function ensureAblyInternal\(device\)/);
+  assert.match(app, /const previous = S\.ablyReady \|\| Promise\.resolve\(\)/);
+  assert.match(app, /S\.ablyReady = task/);
+});
+
 test("idle browser commands use Ably sockets rather than the GAS command queue", () => {
   assert.match(app, /async function sendAblyCommand/);
   assert.match(app, /makeSignalEnvelope\("command"/);
