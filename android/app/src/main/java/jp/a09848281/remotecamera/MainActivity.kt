@@ -282,61 +282,56 @@ class MainActivity : Activity() {
     private fun loadRemoteConfig() {
         status.text = "公開設定を確認しています…"
         scope.launch {
-            try {
-                val loaded = withContext(Dispatchers.IO) {
-                    var lastError: Exception? = null
-                    for (endpoint in AppConfig.REMOTE_CONFIG_URLS) {
-                        var connection: HttpURLConnection? = null
-                        try {
-                            connection = URL(endpoint).openConnection() as HttpURLConnection
-                            connection.connectTimeout = 10000
-                            connection.readTimeout = 10000
-                            connection.useCaches = false
-                            connection.setRequestProperty("Cache-Control", "no-cache")
-                            val responseCode = connection.responseCode
-                            if (responseCode !in 200..299) {
-                                throw IllegalStateException("設定サーバー HTTP $responseCode")
-                            }
-                            val candidate = JSONObject(
-                                connection.inputStream.bufferedReader().use { it.readText() }
-                            ).optString("gasUrl", "")
-                            if (!isValidGasUrl(candidate)) {
-                                throw IllegalStateException("公開 config.json の gasUrl が正しくありません。")
-                            }
-                            return@withContext Pair(candidate, false)
-                        } catch (error: Exception) {
-                            lastError = error
-                        } finally {
-                            connection?.disconnect()
-                        }
+            val loaded = withContext(Dispatchers.IO) {
+                var remoteError: Exception? = null
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = URL(AppConfig.REMOTE_CONFIG_URL).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 7000
+                    connection.readTimeout = 7000
+                    connection.useCaches = false
+                    connection.setRequestProperty("Cache-Control", "no-cache")
+                    val responseCode = connection.responseCode
+                    if (responseCode !in 200..299) {
+                        throw IllegalStateException("Pages HTTP $responseCode")
                     }
-                    val cached = prefs.getString(AppConfig.GAS_URL_PREF, "") ?: ""
-                    if (isValidGasUrl(cached)) return@withContext Pair(cached, true)
-                    throw IllegalStateException(
-                        "公開設定を取得できず、保存済み設定もありません。" +
-                            (lastError?.message?.let { " ($it)" } ?: "")
-                    )
+                    val candidate = JSONObject(
+                        connection.inputStream.bufferedReader().use { it.readText() }
+                    ).optString("gasUrl", "")
+                    if (!isValidGasUrl(candidate)) {
+                        throw IllegalStateException("公開 config.json のGAS URLが正しくありません。")
+                    }
+                    return@withContext Triple(candidate, "公開設定を取得しました。", null)
+                } catch (error: Exception) {
+                    remoteError = error
+                } finally {
+                    connection?.disconnect()
                 }
-                gasUrl = loaded.first
-                prefs.edit().putString(AppConfig.GAS_URL_PREF, gasUrl).apply()
-                status.text = if (loaded.second) {
-                    "保存済みの接続設定を使用しています。通信回復後に最新設定を再取得します。"
-                } else {
-                    "接続設定を取得しました。必要な権限を許可して待機を開始できます。"
+
+                val cached = prefs.getString(AppConfig.GAS_URL_PREF, "") ?: ""
+                if (isValidGasUrl(cached)) {
+                    return@withContext Triple(cached, "ネットワーク設定を取得できないため保存済み設定を使用中です。", remoteError)
                 }
-                refreshMonitoringButtons()
-                refreshCodeButton.isEnabled = true
-                showSavedCode()
-            } catch (error: Exception) {
-                gasUrl = ""
-                status.text = "設定取得エラー：" + (error.message ?: "通信エラー")
-                refreshMonitoringButtons()
-                refreshCodeButton.isEnabled = false
+                val builtIn = AppConfig.FALLBACK_GAS_URL
+                if (isValidGasUrl(builtIn)) {
+                    return@withContext Triple(builtIn, "公開設定に接続できないため内蔵の接続先を使用中です。", remoteError)
+                }
+                throw IllegalStateException(
+                    "GAS接続設定を取得できません。" + (remoteError?.message?.let { " ($it)" } ?: "")
+                )
             }
+
+            gasUrl = loaded.first
+            prefs.edit().putString(AppConfig.GAS_URL_PREF, gasUrl).apply()
+            status.text = loaded.second
+            refreshMonitoringButtons()
+            refreshCodeButton.isEnabled = true
+            showSavedCode()
         }
     }
 
-    private fun requestStart() {
+    private fun requestStart(immediately: Boolean) {
+        pendingStartImmediately = immediately
         val requested = mutableListOf(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
@@ -348,7 +343,7 @@ class MainActivity : Activity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 310)
-        else startMonitoring()
+        else startMonitoring(immediately)
     }
 
     override fun onRequestPermissionsResult(
@@ -358,42 +353,109 @@ class MainActivity : Activity() {
         if (requestCode == 310) {
             val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            val locationOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            if (cameraOk && micOk) startMonitoring()
+            if (cameraOk && micOk) startMonitoring(pendingStartImmediately)
             else Toast.makeText(this, "カメラとマイクの権限が必要です。位置情報は任意です。", Toast.LENGTH_LONG).show()
+            pendingStartImmediately = false
         }
     }
 
     private fun refreshMonitoringButtons() {
         val running = prefs.getBoolean("monitoringEnabled", false)
         val scheduled = prefs.getLong("scheduledStartAtMs", 0L) > 0L
-        startButton.isEnabled = gasUrl.isNotBlank() && !running && !scheduled
+        val canStart = gasUrl.isNotBlank() && !running && !scheduled
+        startButton.isEnabled = canStart
+        startNowButton.isEnabled = canStart
         stopButton.isEnabled = running || scheduled
     }
 
-    private fun startMonitoring() {
-        val requestedSeconds = pollIntervalInput.text?.toString()?.toIntOrNull() ?: AppConfig.POLL_SECONDS.toInt()
-        val delaySeconds = startDelayInput.text?.toString()?.toIntOrNull() ?: 0
-        val runSeconds = runDurationInput.text?.toString()?.toIntOrNull() ?: 0
-        if (requestedSeconds !in AppConfig.MIN_POLL_SECONDS..AppConfig.MAX_POLL_SECONDS) {
-            Toast.makeText(this, "問い合わせ間隔は1～50秒で入力してください。", Toast.LENGTH_LONG).show(); return
+    private fun parseClockSeconds(input: EditText, label: String): Int? {
+        val value = input.text?.toString()?.trim().orEmpty()
+        val match = Regex("^(\\d{2}):(\\d{2}):(\\d{2})$").matchEntire(value)
+        if (match == null) {
+            Toast.makeText(this, "$labelは HH:mm:ss 形式で入力してください。", Toast.LENGTH_LONG).show()
+            input.requestFocus()
+            return null
         }
-        if (delaySeconds !in 0..86400 || runSeconds !in 0..604800) {
-            Toast.makeText(this, "開始まで0～86400秒、稼働時間0～604800秒で入力してください。", Toast.LENGTH_LONG).show(); return
+        val hour = match.groupValues[1].toInt()
+        val minute = match.groupValues[2].toInt()
+        val second = match.groupValues[3].toInt()
+        if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
+            Toast.makeText(this, "$labelの時刻が範囲外です。", Toast.LENGTH_LONG).show()
+            input.requestFocus()
+            return null
         }
-        prefs.edit().putInt("pollIntervalSeconds", requestedSeconds).putInt("startDelaySeconds", delaySeconds).putInt("runDurationSeconds", runSeconds).apply()
+        return hour * 3600 + minute * 60 + second
+    }
+
+    private fun setCalendarClock(calendar: Calendar, secondsOfDay: Int) {
+        calendar.set(Calendar.HOUR_OF_DAY, secondsOfDay / 3600)
+        calendar.set(Calendar.MINUTE, (secondsOfDay % 3600) / 60)
+        calendar.set(Calendar.SECOND, secondsOfDay % 60)
+        calendar.set(Calendar.MILLISECOND, 0)
+    }
+
+    private fun startMonitoring(immediately: Boolean) {
+        val startSeconds = parseClockSeconds(startTimeInput, "開始時刻") ?: return
+        val endSeconds = parseClockSeconds(endTimeInput, "終了時刻") ?: return
+        if (startSeconds == endSeconds) {
+            Toast.makeText(this, "開始時刻と終了時刻は別の時刻にしてください。", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        prefs.edit()
+            .putString("scheduleStartTime", startTimeInput.text.toString())
+            .putString("scheduleEndTime", endTimeInput.text.toString())
+            .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
+            .apply()
+
         scheduleJob?.cancel()
-        if (delaySeconds == 0) { prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds); return }
-        val startAt = System.currentTimeMillis() + delaySeconds * 1000L
-        prefs.edit().putLong("scheduledStartAtMs", startAt).apply()
-        status.text = "監視待機を " + delaySeconds + " 秒後に開始予約しました。強制終了しないでください。"
+        val now = Calendar.getInstance()
+        val nowMs = System.currentTimeMillis()
+        val endCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
+
+        if (immediately) {
+            if (endCalendar.timeInMillis <= nowMs) endCalendar.add(Calendar.DAY_OF_YEAR, 1)
+            val runSeconds = ((endCalendar.timeInMillis - nowMs + 999L) / 1000L).toInt()
+            if (runSeconds !in 1..86400) {
+                Toast.makeText(this, "終了時刻を現在より後に設定してください。", Toast.LENGTH_LONG).show()
+                return
+            }
+            prefs.edit().remove("scheduledStartAtMs").putInt("runDurationSeconds", runSeconds).apply()
+            startMonitoringNow(runSeconds)
+            return
+        }
+
+        val startCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, startSeconds) }
+        if (startCalendar.timeInMillis <= nowMs) startCalendar.add(Calendar.DAY_OF_YEAR, 1)
+        val scheduledEnd = (startCalendar.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
+        if (scheduledEnd.timeInMillis <= startCalendar.timeInMillis) {
+            scheduledEnd.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val runSeconds = ((scheduledEnd.timeInMillis - startCalendar.timeInMillis + 999L) / 1000L).toInt()
+        if (runSeconds !in 1..86400) {
+            Toast.makeText(this, "監視時間は1秒～24時間以内にしてください。", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val startAt = startCalendar.timeInMillis
+        prefs.edit()
+            .putLong("scheduledStartAtMs", startAt)
+            .putInt("runDurationSeconds", runSeconds)
+            .apply()
+        status.text = "予約済み：開始 " + startTimeInput.text + " ／ 終了 " + endTimeInput.text
         refreshMonitoringButtons()
         scheduleJob = scope.launch {
-            while (isActive) { val remaining = startAt - System.currentTimeMillis(); if (remaining <= 0L) break; status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"; delay(minOf(250L, remaining)) }
-            prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds)
+            while (isActive) {
+                val remaining = startAt - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"
+                delay(minOf(250L, remaining))
+            }
+            prefs.edit().remove("scheduledStartAtMs").apply()
+            startMonitoringNow(runSeconds)
         }
     }
+
 
     private fun startMonitoringNow(runSeconds: Int) {
         val requestedSeconds = prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
