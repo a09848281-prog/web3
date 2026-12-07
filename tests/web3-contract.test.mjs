@@ -10,6 +10,7 @@ const html = read("../index.html");
 const bookmarklet = read("../bookmarklet/bookmarklet.txt");
 const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
 const rtc = read("../android/app/src/main/java/jp/a09848281/remotecamera/RtcEngine.kt");
+const androidBuild = read("../android/app/build.gradle.kts");
 const config = JSON.parse(read("../config.json"));
 const workflow = read("../.github/workflows/ci.yml");
 
@@ -78,6 +79,10 @@ test("PWA JavaScript DOM references all exist and are unique", () => {
 test("GitHub Pages refuses to publish without a configured GAS URL", () => {
   assert.match(workflow, /Validate GAS deployment URL before publishing/);
   assert.match(workflow, /GAS_EXEC_URL_HERE/);
+});
+
+test("Web3 APK installs alongside the stable Android app", () => {
+  assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
 });
 
 test("runtime media config is STUN only and contains no API key", () => {
