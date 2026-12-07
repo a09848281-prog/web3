@@ -84,6 +84,8 @@ test("All ordinary Android commands use correlated RTC DataChannel ACKs only", (
   assert.doesNotMatch(commandBody, /Ably|api\(/);
   assert.doesNotMatch(app, /sendAblyCommand|ablyPendingCommands|makeSignalEnvelope\("command"/);
   assert.doesNotMatch(app, /api\(["']send_command["']/);
+  assert.match(app, /function queueDeviceSettingsSave\(/);
+  assert.match(app, /api\("save_settings"/);
   assert.match(monitor, /handleDataChannelMessage\(/);
   assert.match(monitor, /executeDataChannelCommand\(/);
   assert.match(monitor, /"requestId",requestId/);

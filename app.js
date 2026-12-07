@@ -1499,14 +1499,31 @@ async function loadSettings() {
   applyAspectRatio($("aspectRatio").value);
   updateSliderLabels();
 }
+function queueDeviceSettingsSave(device,settings){
+  const work=()=>api("save_settings",{
+    controllerToken:device.controllerToken,
+    deviceId:device.deviceId,
+    settings:settings
+  });
+  const queued=(S.settingsSaveQueue||Promise.resolve()).catch(()=>{}).then(work);
+  S.settingsSaveQueue=queued.catch(()=>{});
+  return queued;
+}
 async function saveSettings(){
   const device=S.device;
   if(!device)return toast("Android端末をペアリングしてください。");
   const settings=readLiveSettings();
-  try{storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings));}catch(error){console.warn("Could not cache settings",error);}
+  try{storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings));}
+  catch(error){console.warn("Could not cache settings",error);}
+  let persistError=null;
+  try{await queueDeviceSettingsSave(device,settings);}
+  catch(error){persistError=error;}
   if(S.control?.readyState==="open"){
     await sendDataChannelCommand("settings_update",settings);
-    toast("Android設定をRTC DataChannelで反映しました。");
+    if(persistError)toast("Androidには反映しましたが、GAS保存に失敗しました: "+persistError.message);
+    else toast("設定を保存し、AndroidへRTC DataChannelで反映しました。");
+  }else if(persistError){
+    toast("このブラウザーには保存しましたが、GAS保存に失敗しました: "+persistError.message);
   }else toast("設定を保存しました。Androidへの反映はRTC接続後に行います。");
 }
 function sendControl(name,payload={},requestId=rid()){

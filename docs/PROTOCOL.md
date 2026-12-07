@@ -5,7 +5,7 @@
 - Android APK is the camera peer and owns the foreground monitoring service.
 - Browser/PWA is a controller. Pairing creates a controller ID.
 - Ably Pub/Sub transports offer / answer / ICE / hangup / unpair signalling.
-- WebRTC DataChannel `remote-control` transports ordinary commands, correlated ACKs and telemetry after the peer connection is established.
+- WebRTC DataChannel `remote-control` transports ordinary commands, correlated ACKs and telemetry after the peer connection is established. PWA settings are persisted through GAS and local browser storage; applying them to Android is performed only by DataChannel.
 - GAS authenticates pairing, issues short-lived Ably tokens, manages metadata and sends motion push notifications.
 - Video and audio use WebRTC ICE direct connectivity with STUN only. No TURN/SFU relay is configured.
 
