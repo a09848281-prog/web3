@@ -466,6 +466,8 @@ class RtcEngine(
             Log.e("RemoteCameraRTC", "Offer processing failed; cleaning partial RTC state", e)
             try {
                 peers.remove(sessionId)?.let { failedPeer ->
+                    remoteDescriptionReady.remove(sessionId)
+                    pendingRemoteIce.remove(sessionId)
                     try { failedPeer.close() } catch (_: Exception) {}
                     try { failedPeer.dispose() } catch (_: Exception) {}
                 }
@@ -476,14 +478,7 @@ class RtcEngine(
                 try { stopMedia() } catch (_: Exception) {}
             }
             onState("WebRTC開始失敗：" + (e.message ?: "不明") + "。アプリの待機は継続します")
-            scope.launch(Dispatchers.IO) {
-                try {
-                    api.call("send_signal", JSONObject()
-                        .put("deviceId", deviceId).put("deviceSecret", secret)
-                        .put("sessionId", sessionId).put("recipient", "viewer")
-                        .put("kind", "error").put("sdp", e.message ?: "RTC error"))
-                } catch (_: Exception) {}
-            }
+            try { onSignal(sessionId, "error", JSONObject().put("reason", (e.message ?: "RTC error").take(400))) } catch (_: Exception) {}
         }
     }
 
@@ -521,22 +516,16 @@ class RtcEngine(
         try { peer.close() } catch (_: Exception) {}
         try { peer.dispose() } catch (_: Exception) {}
         onState("接続セッションを終了しました：" + reason)
-        scope.launch(Dispatchers.IO) {
-            try {
-                api.call("send_signal", JSONObject()
-                    .put("deviceId", deviceId).put("deviceSecret", secret)
-                    .put("sessionId", sessionId).put("recipient", "viewer")
-                    .put("kind", "error").put("sdp", reason.take(500)))
-            } catch (error: Exception) {
-                Log.w("RemoteCameraRTC", "Could not report failed session", error)
-            }
-        }
+        try { onSignal(sessionId, "error", JSONObject().put("reason", reason.take(400))) }
+        catch (error: Exception) { Log.w("RemoteCameraRTC", "Could not publish failed-session message", error) }
         if (peers.isEmpty()) stopMedia()
     }
 
     @Synchronized
     fun closeSession(sessionId: String) {
         val peer=peers.remove(sessionId)
+        remoteDescriptionReady.remove(sessionId)
+        pendingRemoteIce.remove(sessionId)
         videoSenders.remove(sessionId)
         try{controlChannels.remove(sessionId)?.dispose()}catch(_:Exception){}
         try{peer?.close()}catch(_:Exception){}
