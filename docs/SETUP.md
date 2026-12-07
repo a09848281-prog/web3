@@ -1,0 +1,48 @@
+# Remote Camera Web3 セットアップ
+
+## 1. GitHub Pages
+
+1. GitHubで `a09848281-prog/web3` を開く。
+2. Settings → Pages → Build and deployment で GitHub Actions を選ぶ。
+3. `main` は統合用。開発中は `feature/v3.0-ably-qr-p2p` を使う。
+4. feature branch のプレビューは Pages に自動公開されない。PR作成後、CIで静的検査する。プレビュー公開前に main へのマージが必要。
+
+## 2. Ably
+
+1. Ably Dashboardでアプリを開き、API Keysから専用キーを作る。
+2. 少なくとも対象チャンネルに対する publish / subscribe を許可する。クライアントにAPI Keyの秘密部分は渡さない。
+3. SDKはMAUアカウント向けのデバイスSDK `@ably/pubsub-device` 3.xを使う。現在のWeb実装は3.3.0に固定。
+4. Ably API KeyはGASの Script Properties に `ABLY_API_KEY` として保存する。ブラウザー、APK、GitHubへ書かない。
+5. GASが端末ごとに限定したclientIdとchannel capabilityを含む短命JWTを発行する。
+
+## 3. GAS
+
+1. script.google.com で新しいApps Scriptプロジェクトを作成する。
+2. このリポジトリの `gas/Code.gs` を貼り付ける。
+3. Project Settings → Script Properties に `ABLY_API_KEY` を追加する。
+4. `SPREADSHEET_ID` を追加し、Google Sheetsに空の管理用スプレッドシートを作成してIDを設定する。
+5. Deploy → New deployment → Web app。Execute as: Me。アクセス範囲は用途とGoogleアカウントの制約に合わせて設定する。
+6. /exec URLを `config.json` の `gasUrl` に設定する。
+7. 初回テストではテスト用端末・テスト用QRだけを使う。公開前にレート制限・認可・ログマスキングを確認する。
+
+## 4. QRペアリング形式
+
+QRはWebアプリのHTTPS URLの fragment にJSONをbase64url化した値を付ける形式。
+
+`https://<pages-host>/web3/#pair=<base64url-json>`
+
+JSONには `pairId`, `token`, `deviceId`, `issuedAt` を含める。tokenは一回限り・120秒で失効。URL fragmentはHTTPリクエストに送られないが、ブラウザー履歴にも残さない実装とする。QRトークン自体をログに記録しない。
+
+## 5. Webローカル確認
+
+静的ファイルをHTTPSまたはlocalhostで配信する。カメラ・マイク・Service Workerにはsecure contextが必要。単純なfile://起動は不可。
+
+## 6. Android APK
+
+GitHub Actionsの Android APK Build が成功したら workflow artifact を取得する。APKをGalaxy A22 5Gでインストールし、通知・カメラ・マイク権限を確認する。強制停止・再起動・Doze後の自動起動を前提にしない。
+
+## 注意
+
+- このリポジトリの初期版は接続プロトコルの土台です。新GAS APIとAndroid側のAbly対応を完了するまで実機接続はできません。
+- TURN/SFUは禁止。STUNで接続できないネットワークでは接続失敗となります。
+- Sheetsへ保存するのは管理メタデータのみ。映像・音声・静止画バイナリは送信しません。
