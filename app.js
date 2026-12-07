@@ -819,12 +819,12 @@ function decodePairQrUrl(value) {
   }
   const encoded = url.hash.slice(6).replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="));
-  const pair = JSON.parse(raw), now = Date.now();
+  const pair = JSON.parse(raw);
   if (pair.protocolVersion !== 3 || !pair.deviceId || pair.pairId !== pair.deviceId ||
       !/^\d{8}$/.test(String(pair.token || "")) ||
       !Number.isFinite(Number(pair.issuedAt)) || !Number.isFinite(Number(pair.expiresAt)) ||
-      Number(pair.expiresAt) <= now || Number(pair.expiresAt) - Number(pair.issuedAt) > 120000 ||
-      Number(pair.issuedAt) > now + 30000) {
+      Number(pair.expiresAt) <= Number(pair.issuedAt) ||
+      Number(pair.expiresAt) - Number(pair.issuedAt) > 120000) {
     throw Error("QRコードが期限切れか、形式が正しくありません。AndroidでQRコードを再発行してください。");
   }
   return pair;
