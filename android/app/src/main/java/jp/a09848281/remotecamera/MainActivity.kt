@@ -167,29 +167,65 @@ class MainActivity : Activity() {
         loadRemoteConfig()
     }
 
+    private fun isValidGasUrl(value: String): Boolean =
+        value.startsWith("https://script.google.com/macros/s/") &&
+            value.endsWith("/exec") &&
+            !value.contains("GAS_EXEC_URL_HERE") &&
+            !value.contains("PASTE_YOUR_DEPLOYMENT_ID")
+
     private fun loadRemoteConfig() {
+        status.text = "公開設定を確認しています…"
         scope.launch {
             try {
-                gasUrl = withContext(Dispatchers.IO) {
-                    val c = URL(AppConfig.REMOTE_CONFIG_URL).openConnection() as HttpURLConnection
-                    c.connectTimeout = 12000
-                    c.readTimeout = 12000
-                    try {
-                        JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("gasUrl", "")
-                    } finally { c.disconnect() }
+                val loaded = withContext(Dispatchers.IO) {
+                    var lastError: Exception? = null
+                    for (endpoint in AppConfig.REMOTE_CONFIG_URLS) {
+                        var connection: HttpURLConnection? = null
+                        try {
+                            connection = URL(endpoint).openConnection() as HttpURLConnection
+                            connection.connectTimeout = 10000
+                            connection.readTimeout = 10000
+                            connection.useCaches = false
+                            connection.setRequestProperty("Cache-Control", "no-cache")
+                            val responseCode = connection.responseCode
+                            if (responseCode !in 200..299) {
+                                throw IllegalStateException("設定サーバー HTTP $responseCode")
+                            }
+                            val candidate = JSONObject(
+                                connection.inputStream.bufferedReader().use { it.readText() }
+                            ).optString("gasUrl", "")
+                            if (!isValidGasUrl(candidate)) {
+                                throw IllegalStateException("公開 config.json の gasUrl が正しくありません。")
+                            }
+                            return@withContext Pair(candidate, false)
+                        } catch (error: Exception) {
+                            lastError = error
+                        } finally {
+                            connection?.disconnect()
+                        }
+                    }
+                    val cached = prefs.getString(AppConfig.GAS_URL_PREF, "") ?: ""
+                    if (isValidGasUrl(cached)) return@withContext Pair(cached, true)
+                    throw IllegalStateException(
+                        "公開設定を取得できず、保存済み設定もありません。" +
+                            (lastError?.message?.let { " ($it)" } ?: "")
+                    )
                 }
-                if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
-                    !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
-                    gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
-                    status.text = "GitHubの config.json にGAS URLを設定してください。"
+                gasUrl = loaded.first
+                prefs.edit().putString(AppConfig.GAS_URL_PREF, gasUrl).apply()
+                status.text = if (loaded.second) {
+                    "保存済みの接続設定を使用しています。通信回復後に最新設定を再取得します。"
                 } else {
-                    status.text = "設定を取得しました。必要な権限を許可して待機を開始できます。"
-                    refreshMonitoringButtons()
-                    refreshCodeButton.isEnabled = true
-                    showSavedCode()
+                    "接続設定を取得しました。必要な権限を許可して待機を開始できます。"
                 }
-            } catch (e: Exception) {
-                status.text = "設定取得エラー：" + (e.message ?: "通信エラー")
+                refreshMonitoringButtons()
+                refreshCodeButton.isEnabled = true
+                showSavedCode()
+            } catch (error: Exception) {
+                gasUrl = ""
+                status.text = "設定取得エラー：" + (error.message ?: "通信エラー")
+                refreshMonitoringButtons()
+                refreshCodeButton.isEnabled = false
             }
         }
     }
