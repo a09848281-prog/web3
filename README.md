@@ -2,7 +2,7 @@
 
 Android native camera + Web/PWA viewer, built as a separate successor to `web2`.
 
-> Development status: foundation branch. Do not treat this repository as production-ready until the listed CI and device tests pass.
+> Development status: integrated v3.0 candidate. CI and real-device verification are still required before a production release.
 
 ## Architecture target
 
@@ -30,11 +30,11 @@ Direct P2P cannot traverse every NAT/firewall. When ICE cannot establish a direc
 ## Important behavior
 
 - QR pairing tokens are one-time and expire after 2 minutes.
-- The web bookmarklet opens a resizable floating UI. `Esc` closes it.
+- The web bookmarklet opens the PWA in a draggable, resizable floating panel. `Esc` closes it.
 - Android schedule settings use seconds for the start delay and run duration. Android background-start restrictions still apply; do not promise exact execution after force-stop, reboot, or OS restrictions.
 - The Android foreground service must expose a persistent stop notification.
 - Media (video/audio/stills) is never uploaded to GAS or Sheets.
 
 ## Repository policy
 
-The old `web2` repository is reference-only. This repository is independent. Develop on `feature/v3.0-ably-qr-p2p`; keep `main` as the protected integration branch.
+The old `web2` repository is unchanged and remains reference-only. This repository is independent. Develop on `feature/v3.0-ably-qr-p2p`; keep `main` as the protected integration branch.
