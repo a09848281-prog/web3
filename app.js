@@ -860,31 +860,62 @@ function consumePairQrFragment() {
 }
 
 function startPairQrScanner() {
-  if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
-    $("pairScanMessage").textContent = "このブラウザーの内蔵QR読み取りには未対応です。標準カメラアプリでQRを読み取るか、8桁コードを入力してください。";
+  const hasNativeDetector = "BarcodeDetector" in window;
+  const hasJsQr = typeof window.jsQR === "function";
+  if (!navigator.mediaDevices?.getUserMedia || (!hasNativeDetector && !hasJsQr)) {
+    $("pairScanMessage").textContent = "このブラウザーではカメラQR読み取りを起動できません。標準カメラアプリでQRを読み取るか、8桁コードを入力してください。";
     return;
   }
   stopPairQrScanner();
   navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:"environment" } }, audio:false })
     .then(async stream => {
       S.pairQrStream = stream;
-      const video = $("pairScanVideo"); video.srcObject = stream; await video.play();
-      S.pairBarcodeDetector = new BarcodeDetector({ formats:["qr_code"] });
-      $("pairScanMessage").textContent = "AndroidアプリのQRコードをカメラに映してください。";
+      const video = $("pairScanVideo");
+      video.srcObject = stream;
+      await video.play();
+      if (hasNativeDetector) {
+        S.pairBarcodeDetector = new BarcodeDetector({ formats:["qr_code"] });
+      }
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently:true });
+      if (!hasNativeDetector && !context) throw Error("QR読み取り用キャンバスを作成できません。");
+      $("pairScanMessage").textContent = hasNativeDetector
+        ? "AndroidアプリのQRコードをカメラに映してください。"
+        : "iPad/ブラウザー互換QR読み取りを使用中です。QRコードをカメラに映してください。";
       S.pairQrTimer = setInterval(async () => {
-        if (S.pairQrBusy || !S.pairBarcodeDetector || video.readyState < 2) return;
+        if (S.pairQrBusy || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
         S.pairQrBusy = true;
         try {
-          const codes = await S.pairBarcodeDetector.detect(video);
-          if (codes.length) {
-            stopPairQrScanner(); $("pairDialog").close();
-            const pair = decodePairQrUrl(codes[0].rawValue);
-            await claimPairQr(pair, "Androidカメラ"); toast("QRコードでAndroidをペアリングしました。");
+          let rawValue = "";
+          if (S.pairBarcodeDetector) {
+            const codes = await S.pairBarcodeDetector.detect(video);
+            rawValue = codes[0]?.rawValue || "";
+          } else if (context) {
+            const width = Math.min(480, video.videoWidth);
+            const height = Math.max(1, Math.round(video.videoHeight * width / video.videoWidth));
+            canvas.width = width;
+            canvas.height = height;
+            context.drawImage(video, 0, 0, width, height);
+            const pixels = context.getImageData(0, 0, width, height);
+            const code = window.jsQR(pixels.data, width, height, { inversionAttempts:"dontInvert" });
+            rawValue = code?.data || "";
           }
-        } catch (error) { $("pairScanMessage").textContent = error.message; }
-        finally { S.pairQrBusy = false; }
-      }, 300);
-    }).catch(error => { $("pairScanMessage").textContent = "カメラを起動できません: " + error.message; });
+          if (rawValue) {
+            stopPairQrScanner();
+            $("pairDialog").close();
+            const pair = decodePairQrUrl(rawValue);
+            await claimPairQr(pair, "Androidカメラ");
+            toast("QRコードでAndroidをペアリングしました。");
+          }
+        } catch (error) {
+          $("pairScanMessage").textContent = error.message;
+        } finally {
+          S.pairQrBusy = false;
+        }
+      }, 250);
+    }).catch(error => {
+      $("pairScanMessage").textContent = "カメラを起動できません: " + error.message;
+    });
 }
 
 function stopPairQrScanner() {
