@@ -21,11 +21,11 @@ jobs:
         with:
           node-version: 22
       - run: npm run check
-      - name: Enforce STUN-only media policy
+      - name: Prevent hard-coded relay endpoints in public client files
         shell: bash
         run: |
           if grep -nEi 'turns?:|SFU_URL|TURN_URL|iceTransportPolicy.*relay' app.js config.json; then
-            echo "Unexpected TURN/SFU runtime configuration was found."
+            echo "Do not commit TURN/SFU endpoints or relay credentials to app.js or config.json; use authenticated GAS configuration."
             exit 1
           fi
   android-build:
