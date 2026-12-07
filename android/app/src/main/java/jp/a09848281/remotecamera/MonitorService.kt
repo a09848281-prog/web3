@@ -248,6 +248,12 @@ class MonitorService : Service() {
             ensureDevice()
             if (!apiReady.isCompleted) apiReady.complete(Unit)
             while (scope.isActive) {
+                if (ablySignal?.isTerminalFailure() == true) {
+                    try { ablySignal?.close() } catch (_: Exception) {}
+                    ablySignal = null
+                    lastAblyConnectAttemptAt = 0L
+                    notifyState("Ably接続を再初期化します")
+                }
                 if (ablySignal == null && System.currentTimeMillis() - lastAblyConnectAttemptAt >= 10_000L) {
                     lastAblyConnectAttemptAt = System.currentTimeMillis()
                     val cameraDeviceId = prefs.getString("deviceId", "") ?: ""
