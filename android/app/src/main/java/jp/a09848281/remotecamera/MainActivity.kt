@@ -27,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var refreshCodeButton: Button
     private lateinit var stopButton: Button
     private lateinit var pollIntervalInput: EditText
+    private lateinit var startDelayInput: EditText
+    private lateinit var runDurationInput: EditText
+    private var scheduleJob: Job? = null
     private var gasUrl = ""
     private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, MODE_PRIVATE) }
 
@@ -86,6 +89,12 @@ class MainActivity : Activity() {
             hint = "例：10"
         }
         root.addView(pollIntervalInput, LinearLayout.LayoutParams(-1, -2))
+        root.addView(TextView(this).apply { text = "待機開始まで（秒・0はすぐ開始）"; textSize = 14f; setTextColor(0xFF586980.toInt()); setPadding(0, 14, 0, 4) })
+        startDelayInput = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); setText(prefs.getInt("startDelaySeconds", 0).toString()); hint = "例：30" }
+        root.addView(startDelayInput, LinearLayout.LayoutParams(-1, -2))
+        root.addView(TextView(this).apply { text = "待機稼働時間（秒・0は無制限）"; textSize = 14f; setTextColor(0xFF586980.toInt()); setPadding(0, 14, 0, 4) })
+        runDurationInput = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); setText(prefs.getInt("runDurationSeconds", 0).toString()); hint = "例：3600（1時間）" }
+        root.addView(runDurationInput, LinearLayout.LayoutParams(-1, -2))
         root.addView(refreshCodeButton, LinearLayout.LayoutParams(-1, -2))
         root.addView(startButton, LinearLayout.LayoutParams(-1, -2))
         root.addView(stopButton, LinearLayout.LayoutParams(-1, -2))
@@ -157,31 +166,61 @@ class MainActivity : Activity() {
 
     private fun refreshMonitoringButtons() {
         val running = prefs.getBoolean("monitoringEnabled", false)
-        startButton.isEnabled = gasUrl.isNotBlank() && !running
-        stopButton.isEnabled = running
+        val scheduled = prefs.getLong("scheduledStartAtMs", 0L) > 0L
+        startButton.isEnabled = gasUrl.isNotBlank() && !running && !scheduled
+        stopButton.isEnabled = running || scheduled
     }
 
     private fun startMonitoring() {
         val requestedSeconds = pollIntervalInput.text?.toString()?.toIntOrNull() ?: AppConfig.POLL_SECONDS.toInt()
+        val delaySeconds = startDelayInput.text?.toString()?.toIntOrNull() ?: 0
+        val runSeconds = runDurationInput.text?.toString()?.toIntOrNull() ?: 0
         if (requestedSeconds !in AppConfig.MIN_POLL_SECONDS..AppConfig.MAX_POLL_SECONDS) {
-            Toast.makeText(this, "確認間隔は1～50秒で入力してください。", Toast.LENGTH_LONG).show()
-            return
+            Toast.makeText(this, "問い合わせ間隔は1～50秒で入力してください。", Toast.LENGTH_LONG).show(); return
         }
-        prefs.edit().putInt("pollIntervalSeconds", requestedSeconds).apply()
+        if (delaySeconds !in 0..86400 || runSeconds !in 0..604800) {
+            Toast.makeText(this, "開始まで0～86400秒、稼働時間0～604800秒で入力してください。", Toast.LENGTH_LONG).show(); return
+        }
+        prefs.edit().putInt("pollIntervalSeconds", requestedSeconds).putInt("startDelaySeconds", delaySeconds).putInt("runDurationSeconds", runSeconds).apply()
+        scheduleJob?.cancel()
+        if (delaySeconds == 0) { prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds); return }
+        val startAt = System.currentTimeMillis() + delaySeconds * 1000L
+        prefs.edit().putLong("scheduledStartAtMs", startAt).apply()
+        status.text = "監視待機を " + delaySeconds + " 秒後に開始予約しました。強制終了しないでください。"
+        refreshMonitoringButtons()
+        scheduleJob = scope.launch {
+            while (isActive) { val remaining = startAt - System.currentTimeMillis(); if (remaining <= 0L) break; status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"; delay(minOf(250L, remaining)) }
+            prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds)
+        }
+    }
+
+    private fun startMonitoringNow(runSeconds: Int) {
+        val requestedSeconds = prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
         val intent = Intent(this, MonitorService::class.java).apply {
             action = MonitorService.ACTION_START
             putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
             putExtra(MonitorService.EXTRA_POLL_INTERVAL_SECONDS, requestedSeconds)
+            putExtra(MonitorService.EXTRA_RUN_DURATION_SECONDS, runSeconds)
         }
         try {
             ContextCompat.startForegroundService(this, intent)
             prefs.edit().putBoolean("monitoringEnabled", true).apply()
-            status.text = "監視待機を開始しました。通知欄からも停止できます。"
+            status.text = if (runSeconds > 0) "監視待機を開始。" + runSeconds + "秒後に自動停止します。" else "監視待機を開始しました。通知欄からも停止できます。"
             refreshMonitoringButtons()
         } catch (e: Exception) {
             prefs.edit().putBoolean("monitoringEnabled", false).apply()
             status.text = "待機開始エラー：" + (e.message ?: "開始できませんでした")
             refreshMonitoringButtons()
+        }
+    }
+
+    private fun resumeScheduledStart() {
+        val startAt = prefs.getLong("scheduledStartAtMs", 0L)
+        if (startAt <= 0L || prefs.getBoolean("monitoringEnabled", false) || scheduleJob?.isActive == true) return
+        val runSeconds = prefs.getInt("runDurationSeconds", 0)
+        scheduleJob = scope.launch {
+            while (isActive) { val remaining = startAt - System.currentTimeMillis(); if (remaining <= 0L) break; status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"; delay(minOf(250L, remaining)) }
+            prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds)
         }
     }
 
@@ -216,6 +255,9 @@ class MainActivity : Activity() {
     }
 
     private fun stopMonitoring() {
+        scheduleJob?.cancel(); scheduleJob = null
+        prefs.edit().remove("scheduledStartAtMs").apply()
+        if (!prefs.getBoolean("monitoringEnabled", false)) { status.text = "開始予約をキャンセルしました。"; refreshMonitoringButtons(); return }
         val stopIntent = Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP)
         try {
             // Ask the running foreground service to execute its full shutdown path.
@@ -251,6 +293,7 @@ class MainActivity : Activity() {
         else @Suppress("DEPRECATION") registerReceiver(codeReceiver, filter)
         showSavedCode()
         refreshMonitoringButtons()
+        resumeScheduledStart()
     }
 
     override fun onPause() {
