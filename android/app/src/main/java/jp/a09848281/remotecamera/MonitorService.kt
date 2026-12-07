@@ -807,7 +807,7 @@ class MonitorService : Service() {
         } catch (_: Exception) {}
     }
 
-    private suspend fun processCommand(command: JSONObject) {
+    private suspend fun processCommand(command: JSONObject): Boolean {
         val name = command.optString("command")
         val commandId = command.optString("commandId")
         val payload = command.optJSONObject("payload") ?: JSONObject()
@@ -836,10 +836,8 @@ class MonitorService : Service() {
                 "disconnect" -> {
                     val sessionId = payload.optString("sessionId", "")
                     if (sessionId.isNotBlank()) {
-                        // A Web viewer may only close its own PeerConnection.
                         closeRtcViewerSession(sessionId)
                     } else {
-                        // Legacy unscoped disconnect is retained only for older clients.
                         synchronized(rtcEngineLock) {
                             rtc?.dispose()
                             rtc = null
@@ -849,6 +847,7 @@ class MonitorService : Service() {
                     updateStreamWakeLock(rtc?.hasPeers() == true)
                     notifyState(if (rtc?.hasPeers() == true) "ほかのWeb端末は監視を継続中" else "監視待機中")
                 }
+                else -> throw IllegalArgumentException("未対応の命令です: " + name)
             }
         } catch (e: Exception) {
             succeeded = false
@@ -865,6 +864,7 @@ class MonitorService : Service() {
                 notifyState("命令の結果をGASへ送信できませんでした")
             }
         }
+        return succeeded
     }
 
     private fun handleAblySignal(message: JSONObject) {
