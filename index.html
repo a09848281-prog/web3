@@ -8,14 +8,14 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.1</title>
-<link rel="stylesheet" href="./app.css?v=3.1.0">
+<title>Remote Camera Web3 · 3.2</title>
+<link rel="stylesheet" href="./app.css?v=3.2.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 <script defer src="./motion-core.js?v=1.2"></script>
 <script defer src="./audio-utils.js?v=1.2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.1.0"></script>
+<script defer src="./app.js?v=3.2.0"></script>
 </head>
 <body>
 <header class="top">
@@ -174,7 +174,7 @@
   <form method="dialog" class="dialog">
     <button class="close" aria-label="閉じる">×</button>
     <h2>Androidをペアリング</h2>
-    <p>QRコードなら読み取りだけで登録できます。手入力の場合は8桁コードを使います。QRコードは約2分で期限切れになります。</p>
+    <p>QRコードなら読み取りだけで登録できます。手入力の場合は8桁コードを使います。QRコードと8桁コードは10分で期限切れになります。</p>
     <div class="qrScannerPanel">
       <p class="hint">PWA画面内のカメラでQRを読み取るか、標準カメラアプリで開いてください。iPad Safariでは互換QR読み取りも使います。</p>
       <video id="pairScanVideo" playsinline muted></video>
