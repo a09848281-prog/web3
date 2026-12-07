@@ -279,10 +279,21 @@ function authDevice_(deviceId, secret) {
 }
 function activeControllerCount_(deviceId) {
   let active = 0;
+  const cutoff = Date.now() - 30 * 60 * 1000;
   try {
-    active = rows_("Controllers").filter(function(row) {
-      return String(row[1]) === String(deviceId) && String(row[5]) === "active";
-    }).length;
+    const data = rows_("Controllers");
+    const sheet = sheet_("Controllers");
+    for (let i = 0; i < data.length; i++) {
+      const row = data[i];
+      if (String(row[1]) !== String(deviceId) || String(row[5]) !== "active") continue;
+      const lastSeen = row[4] ? new Date(row[4]).getTime() : 0;
+      if (!lastSeen || lastSeen < cutoff) {
+        // Release controller slots after 30 minutes without a token refresh/API call.
+        sheet.getRange(i + 2, 6).setValue("revoked");
+        continue;
+      }
+      active++;
+    }
   } catch (err) {
     active = 0;
   }
@@ -303,6 +314,11 @@ function authController_(r) {
     for (let i = 0; i < data.length; i++) {
       const row = data[i];
       if (String(row[1]) === id && String(row[2]) === tokenHash && String(row[5]) === "active") {
+        const lastSeen = row[4] ? new Date(row[4]).getTime() : 0;
+        if (!lastSeen || Date.now() - lastSeen > 30 * 60 * 1000) {
+          sheet_("Controllers").getRange(i + 2, 6).setValue("revoked");
+          continue;
+        }
         controllerHit = { row: i + 2, controllerId: String(row[0] || "") };
         break;
       }
