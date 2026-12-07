@@ -2,7 +2,7 @@
 
 Android native camera + Web/PWA viewer, built as a separate successor to `web2`.
 
-> Development status: integrated v3.0 candidate. CI and real-device verification are still required before a production release.
+> Development status: integrated v3.0 candidate. CI passes and an APK artifact has been generated; GAS configuration and physical-device connectivity tests remain.
 
 ## Architecture target
 
