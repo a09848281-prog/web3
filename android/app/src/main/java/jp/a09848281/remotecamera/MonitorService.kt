@@ -895,6 +895,49 @@ class MonitorService : Service() {
             if (message.optString("_ablyClientId") != "controller-$controllerId") return
             val payload = message.optJSONObject("payload") ?: JSONObject()
             when (message.optString("messageType")) {
+                "command" -> scope.launch {
+                    sessionReplyChannels[sessionId] = replyChannel
+                    val requestId = payload.optString("requestId", "")
+                    val commandName = payload.optString("command", "")
+                    val commandPayload = payload.optJSONObject("payload") ?: JSONObject()
+                    val allowed = commandName in setOf(
+                        "location_once", "location_settings", "camera", "volume",
+                        "adaptive_quality", "quality", "data_mode", "disconnect"
+                    )
+                    val ok = if (requestId.isNotBlank() && allowed) {
+                        processCommand(JSONObject().put("command", commandName).put("payload", commandPayload))
+                    } else false
+                    val acknowledgement = JSONObject()
+                        .put("requestId", requestId)
+                        .put("ok", ok)
+                        .put("message", if (ok) "Androidへ適用しました。" else "命令を適用できませんでした。接続状態を確認してください。")
+                    try {
+                        ablySignal?.publish(replyChannel, sessionId, "ack", acknowledgement)
+                    } catch (error: Exception) {
+                        Log.w("RemoteCameraService", "Realtime command acknowledgement failed", error)
+                    } finally {
+                        sessionReplyChannels.remove(sessionId, replyChannel)
+                    }
+                }
+                "unpair" -> scope.launch {
+                    try {
+                        synchronized(rtcEngineLock) {
+                            rtc?.dispose()
+                            rtc = null
+                            sessionReplyChannels.clear()
+                            updateStreamWakeLock(false)
+                        }
+                        prefs.edit().putBoolean("serverPaired", false).apply()
+                        notifyState("Web端末からペアリング解除を受信しました")
+                        delay(1200L)
+                        try { refreshCode() } catch (refreshError: Exception) {
+                            Log.w("RemoteCameraService", "Pairing code refresh after unpair failed", refreshError)
+                        }
+                    } catch (error: Exception) {
+                        Log.w("RemoteCameraService", "Realtime unpair cleanup failed", error)
+                        notifyState("解除処理に失敗しました：" + (error.message ?: "通信エラー"))
+                    }
+                }
                 "offer" -> scope.launch {
                     sessionReplyChannels[sessionId] = replyChannel
                     try {
