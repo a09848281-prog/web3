@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Bitmap
 import android.util.Base64
 import android.view.View
@@ -16,6 +18,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
@@ -45,25 +48,45 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 40, 28, 28)
+            setPadding(dp(20), dp(28), dp(20), dp(24))
             setBackgroundColor(0xFFF2F5FA.toInt())
         }
         root.addView(TextView(this).apply {
-            text = "Remote Camera"
-            textSize = 28f
-            setTextColor(0xFF17243A.toInt())
+            text = "REMOTE CAMERA"
+            textSize = 25f
+            letterSpacing = 0.025f
+            setTextColor(0xFF17365D.toInt())
+            setPadding(0, dp(4), 0, dp(4))
+        })
+        root.addView(TextView(this).apply {
+            text = "SECURE CAMERA MONITORING"
+            textSize = 11f
+            letterSpacing = 0.13f
+            setTextColor(0xFF7B8CA3.toInt())
+            setPadding(0, 0, 0, dp(18))
         })
         status = TextView(this).apply {
             text = "設定を読み込んでいます…"
             textSize = 15f
             setTextColor(0xFF586980.toInt())
-            setPadding(0, 26, 0, 16)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0xFFFFFFFF.toInt())
+                setStroke(dp(1), 0xFFE2E9F2.toInt())
+            }
+            elevation = dp(2).toFloat()
         }
         codeView = TextView(this).apply {
             text = "ペアリングコード：--"
             textSize = 22f
             setTextColor(0xFF2862C8.toInt())
-            setPadding(0, 12, 0, 12)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0xFFFFFFFF.toInt())
+                setStroke(dp(1), 0xFFE2E9F2.toInt())
+            }
         }
         qrImageView = ImageView(this).apply {
             adjustViewBounds = true
@@ -75,16 +98,29 @@ class MainActivity : Activity() {
         refreshCodeButton = Button(this).apply {
             text = "ペアリングコードを発行・再発行"
             isEnabled = false
+            isAllCaps = false
+            minHeight = dp(50)
+            backgroundTintList = ColorStateList.valueOf(0xFFE8EFF9.toInt())
+            setTextColor(0xFF204C86.toInt())
             setOnClickListener { requestRefreshCode() }
         }
         startButton = Button(this).apply {
             text = "監視待機を開始"
             isEnabled = false
+            isAllCaps = false
+            minHeight = dp(54)
+            backgroundTintList = ColorStateList.valueOf(0xFF2563C8.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            elevation = dp(2).toFloat()
             setOnClickListener { requestStart() }
         }
         stopButton = Button(this).apply {
             text = "監視待機を停止"
             isEnabled = false
+            isAllCaps = false
+            minHeight = dp(50)
+            backgroundTintList = ColorStateList.valueOf(0xFFFFECEE.toInt())
+            setTextColor(0xFF9B3040.toInt())
             setOnClickListener { stopMonitoring() }
         }
         root.addView(status)
@@ -118,7 +154,16 @@ class MainActivity : Activity() {
             setTextColor(0xFF66758B.toInt())
             setPadding(0, 22, 0, 0)
         })
-        setContentView(root)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(16))
+            addView(root, ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        setContentView(scroll)
         loadRemoteConfig()
     }
 
