@@ -64,6 +64,7 @@ class MonitorService : Service() {
     private var latestStartId: Int = 0
     private var locationJob: Job? = null
     private var afterSeq = 0
+    @Volatile private var latestIceServers: JSONArray? = null
     private var connectedLocationEnabled = false
     private var idleLocationEnabled = false
     private var connectedInterval = 30L
@@ -247,6 +248,18 @@ class MonitorService : Service() {
         try {
             api = ApiClient(gasUrl)
             ensureDevice()
+            // Get ICE servers before the Ably inbox can receive the first offer.
+            try {
+                val deviceId = prefs.getString("deviceId", "") ?: ""
+                val secret = prefs.getString("deviceSecret", "") ?: ""
+                val bootstrap = api!!.call(
+                    "device_poll",
+                    JSONObject().put("deviceId", deviceId).put("deviceSecret", secret).put("afterSeq", afterSeq)
+                )
+                latestIceServers = bootstrap.optJSONArray("iceServers")
+            } catch (bootstrapError: Exception) {
+                Log.w("RemoteCameraService", "ICE bootstrap failed; public STUN remains available", bootstrapError)
+            }
             if (!apiReady.isCompleted) apiReady.complete(Unit)
             while (scope.isActive) {
                 if (ablySignal?.isTerminalFailure() == true) {
@@ -295,7 +308,10 @@ class MonitorService : Service() {
                         "device_poll",
                         JSONObject().put("deviceId", deviceId).put("deviceSecret", secret).put("afterSeq", afterSeq)
                     )
-                    rtc?.setIceServers(response.optJSONArray("iceServers"))
+                    response.optJSONArray("iceServers")?.let { servers ->
+                        latestIceServers = servers
+                        rtc?.setIceServers(servers)
+                    }
                     if (!response.optBoolean("registered", false)) {
                         prefs.edit().putBoolean("serverPaired", false).apply()
                         // A controller can revoke pairing remotely. Stop media immediately on the next poll.
@@ -352,8 +368,7 @@ class MonitorService : Service() {
                     }
                     notifyState("通信または接続処理に失敗しました。待機を継続して再試行します")
                 }
-                // Connected mode uses a short scheduler tick, then the
-                // elapsed-time gate above enforces the configured 1–50s interval.
+                // Ably handles realtime controls; GAS is a low-rate state fallback.
                 delay(if (rtc?.hasOpenControlChannel()==true) 250L else pollIntervalSeconds*1000L)
             }
         } catch (e: Exception) {
@@ -919,7 +934,7 @@ class MonitorService : Service() {
                                 )
                             }
                             val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
-                            engine.setIceServers(null)
+                            engine.setIceServers(latestIceServers)
                             engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
                             engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
                             engine.setMicGain(prefs.getInt("micGain", 100))
