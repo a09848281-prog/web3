@@ -21,7 +21,7 @@ Direct P2P cannot traverse every NAT/firewall. When ICE cannot establish a direc
 
 ## Start here
 
-1. Read [the v3.0 build plan](docs/IMPLEMENTATION-PLAN.md).
+1. Read [the v3.0 build plan](docs/IMPLEMENTATION-PLAN.md) and [the signalling protocol](docs/PROTOCOL.md).
 2. Read [Ably + GAS setup](docs/SETUP.md).
 3. Configure only public deployment settings in `config.json`. Never commit an Ably API secret, device secret, or controller token.
 4. Build the Web app locally with a static HTTP server or publish via GitHub Pages.
