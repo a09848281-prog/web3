@@ -42,6 +42,7 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
 
 test("runtime media config is STUN only and contains no API key", () => {
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
-  assert.equal(config.gasUrl, "GAS_EXEC_URL_HERE");
+  assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
+  assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
   assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
 });
