@@ -1,4 +1,4 @@
-const CACHE = "remote-camera-web3-shell-v3";
+const CACHE = "remote-camera-web3-shell-v3.1.0";
 const SHELL = [
   "./", "./index.html", "./app.css", "./app.js", "./config.json",
   "./manifest.webmanifest", "./audio-utils.js", "./motion-core.js", "./icon.svg"
@@ -8,7 +8,7 @@ self.addEventListener("install", event => {
 });
 self.addEventListener("activate", event => {
   event.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))
+    .then(keys => Promise.all(keys.filter(key => key.startsWith("remote-camera-web3-shell-") && key !== CACHE).map(key => caches.delete(key))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", event => {
