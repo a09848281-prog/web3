@@ -141,3 +141,74 @@ dialog{border:1px solid #e2e8f0;box-shadow:0 24px 90px #13243d30}
   .side button{transition:none}
   .videoPane video{transition:none}
 }
+
+/* Web3 3.2 — precision-first live display and refined product styling */
+:root{
+  --ink:#172b46;--muted:#75869d;--line:#e2e9f2;--surface:#fff;
+  --canvas:#f3f6fb;--accent:#245fb5;--accent-strong:#174d98;
+  --accent-soft:#eaf1fc;--success:#17734e;--warning:#a36b18;
+  font-synthesis:none;text-rendering:optimizeLegibility;
+}
+body{background:linear-gradient(150deg,#f6f8fc 0%,#eef3fa 55%,#f7f9fc 100%);color:var(--ink)}
+.top{height:68px;border-bottom:1px solid #e2eaf4;box-shadow:0 5px 22px #1b35530b}
+.brandMark{background:linear-gradient(145deg,#326fca,#163f80);box-shadow:0 5px 14px #245fb52d}
+.brand b{letter-spacing:-.025em}
+.topStatus{display:flex;align-items:center;gap:10px}
+.pill{border:1px solid #e1e8f1;background:#f5f8fc;color:#526780;font-weight:700}
+.pill.online{border-color:#cde9db;background:#e9f7ef;color:#176246}
+.app{gap:18px;padding:18px}
+.side,.view{border:1px solid #e0e7f0;border-radius:18px;box-shadow:0 8px 30px #1b355309}
+.side{padding:16px}
+.view{padding:18px}
+.primaryPanel{background:linear-gradient(155deg,#f5f9ff,#edf4ff);border-color:#dce8f8;box-shadow:inset 0 1px 0 #fff}
+.primaryPanel .actionGrid .primary{background:linear-gradient(135deg,#2d70ce,#174e9e);box-shadow:0 5px 12px #245fb52a}
+.actionGrid button,.side button{border-radius:10px}
+.side button:not(:disabled){box-shadow:0 1px 2px #1b355309}
+.side .pttProminent{background:linear-gradient(135deg,#e45560,#bb3947);box-shadow:0 5px 13px #c6425028}
+.controlGroup{border-color:#e3eaf2;box-shadow:0 2px 8px #1b355306}
+.controlGroup summary{letter-spacing:.01em}
+.controlGroup summary::after{width:25px;height:25px;border-radius:50%;display:grid;place-items:center;background:#f3f6fa}
+.controlGroup[open]{border-color:#cfddf0;box-shadow:0 4px 14px #1b35530b}
+.controlGroup[open] summary::after{background:#eaf1fc;color:#245fb5}
+.side label{color:#4e6078}
+.side select,.side input:not([type=checkbox]):not([type=range]){
+  border-color:#dce5ef;border-radius:9px;background:#fbfcfe;
+}
+.side select:focus,.side input:focus{outline:2px solid #a7c6f2;outline-offset:1px}
+.deviceitem{border-radius:11px;background:#f7f9fc;border-color:#e4eaf2}
+.deviceitem.selected{background:#edf4ff;border-color:#a9c4eb;box-shadow:inset 3px 0 #2a69bc}
+.videoPane{
+  background:radial-gradient(ellipse at 50% 40%,#1b3453 0%,#101e33 54%,#091321 100%);
+  border:1px solid #0a1728;box-shadow:inset 0 1px 0 #ffffff0b,0 9px 25px #14263e17;
+  display:grid;place-items:center;
+}
+.videoPane video{
+  display:block;
+  width:auto!important;
+  height:auto!important;
+  max-width:100%;
+  max-height:100%;
+  object-fit:contain;
+  flex:0 0 auto;
+}
+.videoPane footer{backdrop-filter:blur(5px)}
+.viewhead h2{letter-spacing:-.035em;color:#1c3555}
+.viewhead p{color:#71849c}
+.viewhead button{border:1px solid #e0e8f2}
+.telemetry>div,.audioMeterPanel,.deviceInfoOutput{border-color:#e2eaf3;border-radius:12px}
+.download{border-radius:10px}
+.dialog{background:#fff}
+dialog{border:1px solid #e1e8f1;border-radius:18px}
+#toast{box-shadow:0 8px 28px #061a3260}
+@media(max-width:1050px){.app{gap:12px;padding:12px}.side{padding:14px}.view{padding:14px}}
+@media(max-width:850px){.side{order:2}.view{order:1}.app{gap:10px}}
+@media(max-width:560px){
+  .top{height:60px}
+  .app{padding:9px}
+  .side,.view{border-radius:14px}
+  .side{padding:12px}
+  .view{padding:11px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
