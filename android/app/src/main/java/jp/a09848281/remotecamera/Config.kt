@@ -4,5 +4,5 @@ object AppConfig {
  const val POLL_SECONDS = 10L
  const val MIN_POLL_SECONDS = 1
  const val MAX_POLL_SECONDS = 50
- const val PREFS = "remote_camera_web2_prefs"
+ const val PREFS = "remote_camera_web3_prefs"
 }
