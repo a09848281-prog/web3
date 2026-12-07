@@ -841,7 +841,7 @@ function decodePairQrUrl(value) {
       !/^\d{8}$/.test(String(pair.token || "")) ||
       !Number.isFinite(Number(pair.issuedAt)) || !Number.isFinite(Number(pair.expiresAt)) ||
       Number(pair.expiresAt) <= Number(pair.issuedAt) ||
-      Number(pair.expiresAt) - Number(pair.issuedAt) > 120000) {
+      Number(pair.expiresAt) - Number(pair.issuedAt) > 600000) {
     throw Error("QRコードが期限切れか、形式が正しくありません。AndroidでQRコードを再発行してください。");
   }
   return pair;
