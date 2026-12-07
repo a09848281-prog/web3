@@ -15,6 +15,8 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.match(app, /device\.sendChannel/);
   assert.match(app, /device\.receiveChannel/);
   assert.match(app, /connection\.whenState\("connected"\)/);
+  assert.match(app, /oldAblyState === "failed"/);
+  assert.match(app, /ablySubscribed/);
   assert.match(app, /createDataChannel\("remote-control"/);
   assert.doesNotMatch(app, /api\(["']send_signal["']/);
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
