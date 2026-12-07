@@ -627,16 +627,26 @@ function message(id, text, good = false) {
   $(id).textContent = text;
   $(id).style.color = good ? "#16714d" : "#b43e48";
 }
+let storageReadUnavailable = false;
+let storageWriteUnavailable = false;
 function storageGet(key) {
-  try { return window.localStorage.getItem(key); }
-  catch (error) {
+  try {
+    const value = window.localStorage.getItem(key);
+    storageReadUnavailable = false;
+    return value;
+  } catch (error) {
+    storageReadUnavailable = true;
     console.warn("Local storage read unavailable", key, error);
     return null;
   }
 }
 function storageSet(key, value) {
-  try { window.localStorage.setItem(key, String(value)); return true; }
-  catch (error) {
+  try {
+    window.localStorage.setItem(key, String(value));
+    storageWriteUnavailable = false;
+    return true;
+  } catch (error) {
+    storageWriteUnavailable = true;
     console.warn("Local storage write unavailable", key, error);
     return false;
   }
@@ -1048,7 +1058,15 @@ function selectDevice(device) {
   if (mapWasVisible) startLocationRefresh();
 }
 function refreshDeviceList() {
-  S.devices = readDevices();
+  const savedDevices = readDevices();
+  if (storageReadUnavailable || storageWriteUnavailable) {
+    // Do not erase an in-memory pairing just because browser storage is blocked.
+    const merged = new Map(savedDevices.map(device => [device.deviceId, device]));
+    for (const device of S.devices) merged.set(device.deviceId, device);
+    S.devices = [...merged.values()];
+  } else {
+    S.devices = savedDevices;
+  }
   renderDevices();
   if (S.device) {
     const updated = S.devices.find(x => x.deviceId === S.device.deviceId);
