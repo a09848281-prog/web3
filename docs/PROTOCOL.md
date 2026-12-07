@@ -58,3 +58,7 @@ Both sides gather ICE candidates before publishing the complete SDP description.
 - One independent PeerConnection is created per browser viewer, up to three viewers.
 - Video/audio are never written to Google Sheets or uploaded to GAS.
 - DataChannel controls are used after connection; Ably is not used for high-frequency control traffic.
+
+## Polling and traffic
+
+While at least one DataChannel is open, Android sends telemetry over DataChannel and does not poll GAS. New browser offers still arrive through Ably. GAS polling resumes when no control DataChannel is open, allowing queued metadata/commands to be checked during reconnect or idle periods. Location updates remain opt-in and use the configured location interval.
