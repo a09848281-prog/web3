@@ -21,4 +21,6 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.webrtc-sdk:android:150.7871.04")
+    implementation("io.ably.pubsub:device:2.2.0")
+    implementation("com.google.zxing:core:3.5.3")
 }
