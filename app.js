@@ -804,7 +804,9 @@ async function handleAblySignal(data) {
   let message = data;
   if (typeof message === "string") { try { message = JSON.parse(message); } catch (_) { return; } }
   if (!message || message.protocolVersion !== 3 || !S.device ||
-      message.deviceId !== S.device.deviceId || message.sessionId !== S.session) return;
+      message.deviceId !== S.device.deviceId ||
+      message.senderId !== "camera-" + S.device.deviceId ||
+      message.sessionId !== S.session) return;
   const now = Date.now(), issued = Number(message.timestamp), expires = Number(message.expiresAt);
   if (!message.messageId || !Number.isFinite(issued) || !Number.isFinite(expires) ||
       issued > now + 30000 || expires <= now || expires - issued > 30000) return;
