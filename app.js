@@ -1853,6 +1853,12 @@ function checkConnectionReservation(){
 
 document.addEventListener("DOMContentLoaded", async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(error => console.warn("PWA service worker unavailable", error));
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && window.parent !== window) {
+      window.parent.postMessage({ type: "rc-web3-escape" }, "*");
+    }
+  }, true);
+
   $("refresh").addEventListener("click", refreshDeviceList);
   $("pair").addEventListener("click", () => $("pairDialog").showModal());
   $("unpair").addEventListener("click", () => unpairSelectedDevice());
