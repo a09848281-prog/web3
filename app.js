@@ -28,7 +28,10 @@ class RemoteCameraApp {
     this.seenMessages = new Set();
     this.scanStream = null;
     this.scanTimer = 0;
+    this.scanBusy = false;
     this.barcodeDetector = null;
+    this.pttTimer = 0;
+    this.pttWasMuted = false;
     this.logEl = $("eventLog");
     this.remoteVideo = $("remoteVideo");
     this.remoteAudio = $("remoteAudio");
@@ -295,12 +298,15 @@ class RemoteCameraApp {
   }
 
   async onSignal(message) {
+    if (typeof message === "string") {
+      try { message = JSON.parse(message); } catch { return; }
+    }
     if (!message || message.protocolVersion !== PROTOCOL_VERSION || message.deviceId !== this.device?.deviceId) return;
-    if (message.expiresAt < Date.now()) return;
-    if (this.seenMessages.has(message.messageId)) return;
+    if (!Number.isFinite(Number(message.expiresAt)) || Number(message.expiresAt) <= Date.now()) return;
+    if (!message.messageId || this.seenMessages.has(message.messageId)) return;
     this.seenMessages.add(message.messageId);
     if (this.seenMessages.size > 500) this.seenMessages.clear();
-    if (message.sessionId !== this.sessionId && message.messageType !== "answer") return;
+    if (message.sessionId !== this.sessionId) return;
     const payload = message.payload || {};
     if (message.messageType === "answer" && payload.description && this.pc) {
       await this.pc.setRemoteDescription(payload.description);
@@ -313,6 +319,8 @@ class RemoteCameraApp {
     } else if (message.messageType === "hangup") {
       this.log("Androidから切断通知を受信しました。", "warning");
       this.disconnect(false);
+    } else if (message.messageType === "error") {
+      this.log("Android RTCエラー: " + (payload.reason || "詳細不明"), "error");
     }
   }
 
@@ -336,16 +344,28 @@ class RemoteCameraApp {
 
   async startPtt(event) {
     if (!this.dc || this.dc.readyState !== "open" || $("pttButton").dataset.active === "1") return;
+    if (event?.pointerId != null && event.currentTarget?.setPointerCapture) {
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+    }
     $("pttButton").dataset.active = "1";
     $("pttButton").classList.add("active");
     $("pttButton").textContent = "送話中 · 離して終了";
+    this.pttWasMuted = this.remoteAudio.muted;
+    this.remoteAudio.muted = true;
+    window.clearTimeout(this.pttTimer);
+    this.pttTimer = window.setTimeout(() => this.stopPtt(), 180_000);
     try {
-      this.localMicStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
-      const track = this.localMicStream.getAudioTracks()[0];
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      if ($("pttButton").dataset.active !== "1") {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      this.localMicStream = stream;
+      const track = stream.getAudioTracks()[0];
       await this.audioSender.replaceTrack(track);
-      this.log("PTT送話を開始しました。");
+      this.log("PTT送話を開始しました。180秒で自動解除されます。");
     } catch (error) {
-      this.stopPtt();
+      await this.stopPtt();
       this.log(`マイクを開始できません: ${error.message}`, "error");
     }
   }
@@ -353,11 +373,14 @@ class RemoteCameraApp {
   async stopPtt() {
     if ($("pttButton").dataset.active !== "1") return;
     $("pttButton").dataset.active = "0";
+    window.clearTimeout(this.pttTimer);
+    this.pttTimer = 0;
     $("pttButton").classList.remove("active");
     $("pttButton").textContent = "押して送話";
     try { await this.audioSender?.replaceTrack(null); } catch {}
     this.localMicStream?.getTracks().forEach((track) => track.stop());
     this.localMicStream = null;
+    this.remoteAudio.muted = this.pttWasMuted;
   }
 
   setVolume() {
@@ -442,6 +465,7 @@ class RemoteCameraApp {
         const url = new URL(value);
         if (url.origin !== location.origin || !url.hash.startsWith("#pair=")) throw new Error("対応していないQRコードです。");
         location.hash = url.hash;
+        this.consumePairFragment();
       }
     } catch (error) { this.log(error.message, "error"); }
   }
