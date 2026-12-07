@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Remote Camera Web3",
   "short_name": "Remote Camera",
-  "description": "Androidカメラの安全なリアルタイム遠隔監視",
+  "description": "秒単位予約とリアルタイム通信に対応したAndroidカメラ遠隔監視",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
