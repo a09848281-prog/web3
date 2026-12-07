@@ -639,7 +639,7 @@ class MonitorService : Service() {
             prefs.edit().putString("deviceId", id).putString("deviceSecret", secret)
                 .putBoolean("serverPaired", false).putInt("afterSeq", 0).apply()
             afterSeq = 0
-            showPairingCode(response.optString("registrationCode"), id)
+            showPairingCode(response.optString("registrationCode"), id, response.optString("expiresAt"))
         } else {
             afterSeq = prefs.getInt("afterSeq", 0)
             val saved = prefs.getString("registrationCode", "") ?: ""
@@ -653,12 +653,24 @@ class MonitorService : Service() {
             JSONObject().put("deviceId", prefs.getString("deviceId", ""))
                 .put("deviceSecret", prefs.getString("deviceSecret", ""))
         )
-        showPairingCode(response.optString("registrationCode"), prefs.getString("deviceId", "") ?: "")
+        showPairingCode(response.optString("registrationCode"), prefs.getString("deviceId", "") ?: "", response.optString("expiresAt"))
     }
 
-    private fun showPairingCode(code: String, id: String) {
+    private fun showPairingCode(code: String, id: String, expiresAtIso: String) {
         lastCodeRefresh = System.currentTimeMillis()
-        prefs.edit().putString("registrationCode", code).putLong("codeRefreshedAt", lastCodeRefresh).apply()
+        val expiresAtMs = try {
+            java.time.Instant.parse(expiresAtIso).toEpochMilli()
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Could not parse server pairing-code expiry; using local estimate", error)
+            lastCodeRefresh + 120_000L
+        }
+        val issuedAtMs = expiresAtMs - 120_000L
+        prefs.edit()
+            .putString("registrationCode", code)
+            .putLong("codeRefreshedAt", lastCodeRefresh)
+            .putLong("codeIssuedAtMs", issuedAtMs)
+            .putLong("codeExpiresAtMs", expiresAtMs)
+            .apply()
         broadcastCode(code, id)
         notifyState("端末登録待ち：8桁コードをWebへ入力")
     }
