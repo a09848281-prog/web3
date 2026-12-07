@@ -811,7 +811,7 @@ function ablyToken_(r) {
   const keyName = apiKey.slice(0, splitAt);
   const keySecret = apiKey.slice(splitAt + 1);
   const issuedAt = Math.floor(Date.now() / 1000);
-  const expiresAt = issuedAt + 3600;
+  const expiresAt = issuedAt + 300;
   const header = { typ: "JWT", alg: "HS256", kid: keyName };
   const claims = {
     iat: issuedAt,
