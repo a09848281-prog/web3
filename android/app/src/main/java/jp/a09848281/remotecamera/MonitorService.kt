@@ -71,6 +71,7 @@ class MonitorService : Service() {
     private var currentDataMode = "standard"
     private var currentFps = 24
     private var lastDevicePollAt = 0L
+    private var lastAblyConnectAttemptAt = 0L
     private var lastLocationAttempt = 0L
     private var lastCodeRefresh = 0L
     private var pollIntervalSeconds = AppConfig.POLL_SECONDS
@@ -246,19 +247,22 @@ class MonitorService : Service() {
             api = ApiClient(gasUrl)
             ensureDevice()
             if (!apiReady.isCompleted) apiReady.complete(Unit)
-            val cameraDeviceId = prefs.getString("deviceId", "") ?: ""
-            val cameraSecret = prefs.getString("deviceSecret", "") ?: ""
-            if (cameraDeviceId.isNotBlank() && cameraSecret.isNotBlank() && ablySignal == null) {
-                try {
-                    val signalClient = AblySignalClient(api!!, cameraDeviceId, cameraSecret, ::handleAblySignal, ::notifyState)
-                    signalClient.connect()
-                    ablySignal = signalClient
-                } catch (error: Exception) {
-                    Log.e("RemoteCameraService", "Ably signalling connection failed", error)
-                    notifyState("Ably接続失敗：" + (error.message ?: "通信エラー"))
-                }
-            }
             while (scope.isActive) {
+                if (ablySignal == null && System.currentTimeMillis() - lastAblyConnectAttemptAt >= 10_000L) {
+                    lastAblyConnectAttemptAt = System.currentTimeMillis()
+                    val cameraDeviceId = prefs.getString("deviceId", "") ?: ""
+                    val cameraSecret = prefs.getString("deviceSecret", "") ?: ""
+                    if (cameraDeviceId.isNotBlank() && cameraSecret.isNotBlank()) {
+                        try {
+                            val signalClient = AblySignalClient(api!!, cameraDeviceId, cameraSecret, ::handleAblySignal, ::notifyState)
+                            signalClient.connect()
+                            ablySignal = signalClient
+                        } catch (error: Exception) {
+                            Log.e("RemoteCameraService", "Ably signalling connection failed; retrying", error)
+                            notifyState("Ably接続失敗：" + (error.message ?: "通信エラー") + "。再試行します")
+                        }
+                    }
+                }
                 val controlOpen = rtc?.hasOpenControlChannel() == true
                 if (!controlOpen && (rtc?.peerCount() ?: 0) == 0) {
                     // Reset the app-wide traffic baseline only after the last
@@ -846,6 +850,7 @@ class MonitorService : Service() {
             val controllerId = replyChannel.removePrefix(channelPrefix)
             if (!controllerId.matches(Regex("[A-Za-z0-9-]{20,64}"))) return
             if (message.optString("senderId") != "controller-$controllerId") return
+            if (message.optString("_ablyClientId") != "controller-$controllerId") return
             val payload = message.optJSONObject("payload") ?: JSONObject()
             when (message.optString("messageType")) {
                 "offer" -> scope.launch {
