@@ -142,6 +142,14 @@ test("idle browser commands use Ably sockets rather than the GAS command queue",
   assert.match(monitor, /ablySignal\?\.publish\(replyChannel, sessionId, "ack"/);
 });
 
+test("Ably pre-connect commands cover supported Android operations and diagnostics", () => {
+  for (const name of ["torch", "diagnostics", "speaker_volume", "settings_update", "mic_noise", "mic_sensitivity", "mic_gain", "night_mode"]) {
+    assert.ok(monitor.includes('"' + name + '"') || monitor.includes('"' + name + '",'));
+  }
+  assert.match(monitor, /acknowledgement\.put\("data", networkInfo\(\)/);
+  assert.match(app, /pending\.resolve\(payload\.data \?\? true\)/);
+});
+
 test("Android keeps ICE server config before creating a PeerConnection", () => {
   assert.match(monitor, /latestIceServers = bootstrap\.optJSONArray\("iceServers"\)/);
   assert.match(monitor, /engine\.setIceServers\(latestIceServers\)/);
