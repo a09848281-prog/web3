@@ -842,9 +842,8 @@ class MonitorService : Service() {
                     audio.setStreamVolume(stream, (max * percent / 100.0).toInt(), 0)
                 }
                 "adaptive_quality" -> applyAdaptiveQuality(payload)
-                "quality", "data_mode", "settings_update" -> {
-                    applySettings(payload)
-                }
+                "quality", "data_mode" -> applyVideoSettings(payload)
+                "settings_update" -> applySettings(payload)
                 "mic_noise" -> rtc?.setNoiseSuppressionLevel(payload.optInt("strength", 70))
                 "mic_sensitivity" -> rtc?.setMicSensitivity(payload.optInt("percent", 70))
                 "mic_gain" -> rtc?.setMicGain(payload.optInt("percent", 100))
