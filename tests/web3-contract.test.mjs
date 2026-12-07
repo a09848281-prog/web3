@@ -55,6 +55,7 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
   assert.match(monitor, /synchronized\(rtcEngineLock\)/);
   assert.match(monitor, /publishAblyErrorAndClear/);
   assert.match(ably, /ConnectionState\.failed/);
+  assert.match(ably, /Failed to close partially initialized Ably client/);
   assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
   assert.match(monitor, /DataChannel carries all live controls and telemetry/);
