@@ -13,6 +13,9 @@ const rtc = read("../android/app/src/main/java/jp/a09848281/remotecamera/RtcEngi
 const androidBuild = read("../android/app/build.gradle.kts");
 const config = JSON.parse(read("../config.json"));
 const workflow = read("../.github/workflows/ci.yml");
+const androidConfig = read("../android/app/src/main/java/jp/a09848281/remotecamera/Config.kt");
+const mainActivity = read("../android/app/src/main/java/jp/a09848281/remotecamera/MainActivity.kt");
+const serviceWorker = read("../sw.js");
 
 test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
@@ -30,13 +33,13 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
 });
 
-test("QR pairing is versioned and expires within two minutes", () => {
+test("QR and numeric pairing share a ten-minute lifetime", () => {
   assert.match(bookmarklet, /frame\.allow="camera; microphone/);
   assert.match(app, /claimPairQr/);
   assert.match(app, /window\.jsQR\(pixels\.data/);
   assert.match(html, /jsQR\.min\.js/);
-  assert.match(app, /expiresAt.*120000|120000/);
-  assert.match(gas, /const CODE_MINUTES = 2/);
+  assert.match(app, /expiresAt.*600000|600000/);
+  assert.match(gas, /const CODE_MINUTES = 10/);\n  assert.match(gas, /expiresAt - issuedAt > 600000/);\n  assert.match(monitor, /600_000L/);
   assert.match(gas, /function pairClaimQr_/);
 });
 
@@ -85,8 +88,31 @@ test("Web3 APK installs alongside the stable Android app", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
 });
 
-test("runtime media config is STUN only and contains no API key", () => {
+test("Android loads the same published config as the PWA and has a cache fallback", () => {
+  assert.match(androidConfig, /https:\\/\\/a09848281-prog\\.github\\.io\\/web3\\/config\\.json/);
+  assert.match(androidConfig, /raw\\.githubusercontent\\.com\\/a09848281-prog\\/web3\\/feature\\/v3\\.0-ably-qr-p2p\\/config\\.json/);
+  assert.match(mainActivity, /Pair\\(cached, true\\)/);
+  assert.match(mainActivity, /private fun isValidGasUrl/);
+  assert.match(mainActivity, /ScrollView\\(this\\)/);
+});
+
+test("service worker cleanup is scoped to this app's cache namespace", () => {
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\\.1\\.0/);
+  assert.match(serviceWorker, /startsWith\\("remote-camera-web3-shell-"\\)/);
+});
+
+test("optional TURN is injected only by authenticated GAS responses", () => {
+  assert.match(gas, /TURN_URLS/);
+  assert.match(gas, /TURN_USERNAME/);
+  assert.match(gas, /TURN_CREDENTIAL/);
+  assert.match(gas, /function getIceConfig_\\(r\\)/);
+  assert.match(gas, /authController_\\(r\\)/);
+});
+
+test("public client config contains no relay credentials or API key", () => {
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
+  assert.equal(config.pairingTokenTtlSeconds, 600);
+  assert.equal(config.appVersion, "3.1.0");
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
   assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
   assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
