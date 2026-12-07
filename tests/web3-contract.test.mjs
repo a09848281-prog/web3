@@ -13,6 +13,7 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
   assert.match(app, /device\.sendChannel/);
   assert.match(app, /device\.receiveChannel/);
+  assert.match(app, /connection\.whenState\("connected"\)/);
   assert.match(app, /createDataChannel\("remote-control"/);
   assert.doesNotMatch(app, /api\(["']send_signal["']/);
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
@@ -27,6 +28,10 @@ test("QR pairing is versioned and expires within two minutes", () => {
 
 test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /function ablyToken_/);
+  const tokenFunction = gas.match(/function ablyToken_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(tokenFunction.length > 0);
+  assert.doesNotMatch(tokenFunction, /channelName/);
+  assert.match(tokenFunction, /expiresAt = issuedAt \+ 300/);
   assert.match(gas, /x-ably-capability/);
   assert.match(gas, /to-controller:/);
   assert.match(gas, /function authController_/);
