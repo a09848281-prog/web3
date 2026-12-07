@@ -274,20 +274,11 @@ class MonitorService : Service() {
                     lastTrafficAt = 0L
                 }
                 if (controlOpen) {
+                    // DataChannel carries all live controls and telemetry. Ably receives
+                    // new viewer offers, so GAS polling is unnecessary while connected.
                     sendTelemetry()
-                    // Existing viewers use DataChannel directly. Keep only the
-                    // selected low-frequency GAS check while a slot remains so
-                    // a second/third paired browser can establish its own RTC session.
-                    if ((rtc?.peerCount() ?: 0) >= 3) {
-                        delay(2000L)
-                        continue
-                    }
-                    val elapsed = System.currentTimeMillis() - lastDevicePollAt
-                    val untilNextPoll = pollIntervalSeconds * 1000L - elapsed
-                    if (untilNextPoll > 0L) {
-                        delay(minOf(2000L, untilNextPoll))
-                        continue
-                    }
+                    delay(2000L)
+                    continue
                 }
                 lastDevicePollAt = System.currentTimeMillis()
                 try {
