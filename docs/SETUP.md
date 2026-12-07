@@ -44,6 +44,6 @@ GitHub Actionsの Android APK Build が成功したら workflow artifact を取�
 
 ## 注意
 
-- このリポジトリの初期版は接続プロトコルの土台です。新GAS APIとAndroid側のAbly対応を完了するまで実機接続はできません。
-- TURN/SFUは禁止。STUNで接続できないネットワークでは接続失敗となります。
+- Web・GAS・AndroidのAbly/WebRTC経路とCIビルドは統合済みです。ただしGAS URL・Ably API Key・スプレッドシート設定後の実機接続確認は別途必要です。
+- TURN/SFUは使用しません。STUNで直接ICE接続できないネットワークでは接続失敗となります。Ablyはシグナリングのみで映像を中継しません。
 - Sheetsへ保存するのは管理メタデータのみ。映像・音声・静止画バイナリは送信しません。
