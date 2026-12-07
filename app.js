@@ -773,7 +773,20 @@ function makeSignalEnvelope(messageType, payload, sessionId = S.session) {
     replyChannel: device.receiveChannel, timestamp: now, expiresAt: now + 30000, payload: payload || {} };
 }
 
-async function ensureAbly(device) {
+function ensureAbly(device) {
+  // Serialize connection creation/subscription. Rapid controls must not create
+  // two realtime clients for the same browser tab.
+  const previous = S.ablyReady || Promise.resolve();
+  const task = previous.catch(() => undefined).then(() => ensureAblyInternal(device));
+  S.ablyReady = task;
+  task.then(
+    () => { if (S.ablyReady === task) S.ablyReady = null; },
+    () => { if (S.ablyReady === task) S.ablyReady = null; }
+  );
+  return task;
+}
+
+async function ensureAblyInternal(device) {
   if (!device || !device.controllerId || !device.sendChannel || !device.receiveChannel) {
     throw Error("Web3形式のペアリング情報がありません。AndroidでQRコードを再発行してください。");
   }
