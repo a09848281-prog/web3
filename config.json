@@ -1,6 +1,6 @@
 {
   "appVersion": "3.0.0",
-  "gasUrl": "GAS_EXEC_URL_HERE",
+  "gasUrl": "1QF8f12JTZ9YNVKyJ0kPoESyPXJlvJl7bPnjS0gEYyQQ",
   "pairingTokenTtlSeconds": 120,
   "signalTtlSeconds": 30,
   "maxViewers": 3,
