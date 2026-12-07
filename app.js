@@ -1062,24 +1062,6 @@ async function claimDevice() {
   }
 }
 
-function waitIce(pc, ms) {
-  return new Promise(resolve => {
-    if (pc.iceGatheringState === "complete") return resolve();
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      pc.removeEventListener("icegatheringstatechange", check);
-      resolve();
-    };
-    const check = () => {
-      if (pc.iceGatheringState === "complete") finish();
-    };
-    const timer = setTimeout(finish, ms);
-    pc.addEventListener("icegatheringstatechange", check);
-  });
-}
 async function connect(automatic = false) {
   automatic = automatic === true;
   if (!S.device) return toast("先にAndroidをペアリングしてください。");
@@ -1236,10 +1218,33 @@ async function connect(automatic = false) {
         scheduleReconnect(pc, false, state === "disconnected" ? 8000 : 1500);
       }
     };
+    const pendingLocalIce = [];
+    let offerPublished = false;
+    pc.onicecandidate = event => {
+      if (!event.candidate || S.pc !== pc) return;
+      const candidate = event.candidate.toJSON
+        ? event.candidate.toJSON()
+        : {
+            candidate: event.candidate.candidate,
+            sdpMid: event.candidate.sdpMid,
+            sdpMLineIndex: event.candidate.sdpMLineIndex
+          };
+      if (!offerPublished) {
+        if (pendingLocalIce.length < 128) pendingLocalIce.push(candidate);
+        return;
+      }
+      publishAblySignal("ice", { candidate }).catch(error => {
+        console.warn("ICE candidate publish failed", error);
+        toast("ICE候補の送信に失敗しました。");
+      });
+    };
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await waitIce(pc, 12000);
     await publishAblySignal("offer", { description:{ type:"offer", sdp:pc.localDescription.sdp } });
+    offerPublished = true;
+    for (const candidate of pendingLocalIce.splice(0)) {
+      await publishAblySignal("ice", { candidate });
+    }
     $("connect").disabled = true;
     $("disconnect").disabled = false;
     $("ptt").disabled = false;
