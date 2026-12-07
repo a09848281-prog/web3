@@ -14,7 +14,7 @@ const TABLES = {
   MotionEvents: ["eventId","deviceId","detectedAt","motionScore","sensitivity","source"]
 };
 const SESSION_DAYS = 7;
-const CODE_MINUTES = 2;
+const CODE_MINUTES = 10;
 const COMMAND_MINUTES = 3;
 const SIGNAL_MINUTES = 3;
 const PAIR_FAIL_LIMIT = 25;
@@ -749,22 +749,48 @@ function deleteMotionEvents_(r) {
 }
 
 function iceServers_() {
-  // Web3 policy: STUN only. TURN/SFU/media relay are intentionally unsupported.
-  return [
+  // Public STUN is always available. Optional TURN credentials stay in
+  // Apps Script Properties and are returned only after endpoint authentication.
+  const servers = [
     { urls: ["stun:stun.l.google.com:19302"] },
     { urls: ["stun:stun1.l.google.com:19302"] }
   ];
+  const props = PropertiesService.getScriptProperties();
+  const rawUrls = String(props.getProperty("TURN_URLS") || "").trim();
+  if (!rawUrls) return servers;
+
+  const urls = rawUrls.split(/[;,\n\r]+/).map(function(value) {
+    return value.trim();
+  }).filter(Boolean);
+  if (!urls.length || urls.some(function(value) {
+    return !/^turns?:/i.test(value);
+  })) {
+    throw Error("TURN_URLSには turn: または turns: で始まるURLを設定してください。");
+  }
+
+  const username = String(props.getProperty("TURN_USERNAME") || "");
+  const credential = String(props.getProperty("TURN_CREDENTIAL") || "");
+  if (!username || !credential) {
+    throw Error("TURN_URLSを設定した場合はTURN_USERNAMEとTURN_CREDENTIALも必要です。");
+  }
+  servers.push({ urls: urls, username: username, credential: credential });
+  return servers;
 }
 
 function getIceConfig_(r) {
   authController_(r);
-  return { ok: true, iceServers: iceServers_(), turnConfigured: false, relayAllowed: false };
+  const servers = iceServers_();
+  const turnConfigured = servers.some(function(server) {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return urls.some(function(url) { return /^turns?:/i.test(String(url)); });
+  });
+  return { ok: true, iceServers: servers, turnConfigured: turnConfigured, relayAllowed: turnConfigured };
 }
 
 
 /**
  * v3.0 QR claim: pairId is bound to the Android device ID; the 8-digit token
- * is random, hashed at rest, one-use, and expires after 120 seconds.
+ * is random, hashed at rest, one-use, and expires after ten minutes.
  */
 function pairClaimQr_(r) {
   const deviceId = String(r.deviceId || "");
@@ -776,7 +802,7 @@ function pairClaimQr_(r) {
     throw Error("QRペアリング情報が正しくありません。");
   }
   if (!issuedAt || !expiresAt || expiresAt <= Date.now() ||
-      expiresAt - issuedAt > 120000 || issuedAt > Date.now() + 30000) {
+      expiresAt - issuedAt > 600000 || issuedAt > Date.now() + 30000) {
     throw Error("QRコードの有効期限が切れているか、発行情報が不正です。");
   }
   const device = find_("Devices", 0, deviceId);
