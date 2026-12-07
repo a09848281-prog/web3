@@ -20,6 +20,10 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.match(app, /oldAblyState === "failed"/);
   assert.match(app, /ablySubscribed/);
   assert.match(app, /createDataChannel\("remote-control"/);
+  assert.match(app, /pc\.onicecandidate/);
+  assert.doesNotMatch(app, /waitIce\(pc/);
+  assert.match(rtc, /onSignal\(sessionId, "ice"/);
+  assert.match(rtc, /onState\("接続応答を送信しました。ICE候補を交換中…"/);
   assert.doesNotMatch(app, /api\(["']send_signal["']/);
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
 });
