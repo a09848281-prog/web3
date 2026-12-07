@@ -33,6 +33,7 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class MonitorService : Service() {
     companion object {
@@ -56,6 +57,7 @@ class MonitorService : Service() {
     private var rtc: RtcEngine? = null
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
+    private val sessionReplyChannels = ConcurrentHashMap<String, String>()
     private var pollJob: Job? = null
     private var runLimitJob: Job? = null
     private var latestStartId: Int = 0
@@ -403,6 +405,7 @@ class MonitorService : Service() {
         }
     }
     private fun closeRtcViewerSession(sessionId: String) {
+        sessionReplyChannels.remove(sessionId)
         val engine = rtc ?: return
         engine.closeSession(sessionId)
         updateStreamWakeLock(engine.hasPeers())
@@ -837,9 +840,16 @@ class MonitorService : Service() {
             }
             val sessionId = message.optString("sessionId", "")
             if (sessionId.isBlank()) return
+            val replyChannel = message.optString("replyChannel", "")
+            val channelPrefix = "camera:$expectedDeviceId:to-controller:"
+            if (!replyChannel.startsWith(channelPrefix)) return
+            val controllerId = replyChannel.removePrefix(channelPrefix)
+            if (!controllerId.matches(Regex("[A-Za-z0-9-]{20,64}"))) return
+            if (message.optString("senderId") != "controller-$controllerId") return
             val payload = message.optJSONObject("payload") ?: JSONObject()
             when (message.optString("messageType")) {
                 "offer" -> scope.launch {
+                    sessionReplyChannels[sessionId] = replyChannel
                     try {
                         val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -864,8 +874,11 @@ class MonitorService : Service() {
                                 microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
                                 captureAspectRatio = prefs.getString("aspectRatio", "16:9") ?: "16:9",
                                 onSignal = { sid, type, data ->
-                                    try { ablySignal?.publish(sid, type, data) }
-                                    catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
+                                    val target = sessionReplyChannels[sid]
+                                    if (target != null) {
+                                        try { ablySignal?.publish(target, sid, type, data) }
+                                        catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
+                                    }
                                 }
                             )
                         }
@@ -882,8 +895,14 @@ class MonitorService : Service() {
                         notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
                     }
                 }
-                "ice" -> payload.optJSONObject("candidate")?.let { rtc?.addRemoteIceCandidate(sessionId, it) }
-                "hangup" -> closeRtcViewerSession(sessionId)
+                "ice" -> {
+                    if (sessionReplyChannels[sessionId] != replyChannel) return
+                    payload.optJSONObject("candidate")?.let { rtc?.addRemoteIceCandidate(sessionId, it) }
+                }
+                "hangup" -> {
+                    if (sessionReplyChannels[sessionId] != replyChannel) return
+                    closeRtcViewerSession(sessionId)
+                }
             }
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Invalid Ably signalling envelope", error)
