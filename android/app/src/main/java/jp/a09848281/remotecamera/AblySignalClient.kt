@@ -70,6 +70,7 @@ class AblySignalClient(
                     is JSONObject -> raw
                     else -> JSONObject(raw.toString())
                 }
+                json.put("_ablyClientId", message.clientId ?: "")
                 onMessage(json)
             } catch (error: Exception) {
                 Log.w(TAG, "Ignoring invalid signalling message", error)
