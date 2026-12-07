@@ -132,6 +132,14 @@ class RemoteCameraApp {
 
   consumePairFragment() {
     const hash = location.hash.slice(1);
+    const query = new URLSearchParams(location.search);
+    const code = query.get("code");
+    if (code && /^\d{8}$/.test(code)) {
+      history.replaceState(null, "", location.pathname);
+      $("pairCodeInput").value = code;
+      this.pairByCode().catch((error) => this.log(error.message, "error"));
+      return;
+    }
     if (!hash.startsWith("pair=")) return;
     history.replaceState(null, "", location.pathname + location.search);
     try {
@@ -162,8 +170,14 @@ class RemoteCameraApp {
   }
 
   async claimPair(pair) {
-    if (!pair || typeof pair !== "object" || !pair.pairId || !pair.token || !pair.deviceId) {
+    if (!pair || typeof pair !== "object" || pair.protocolVersion !== PROTOCOL_VERSION || !pair.pairId || !pair.token || !pair.deviceId) {
       throw new Error("QRコードに必要な項目がありません。");
+    }
+    const now = Date.now();
+    if (!Number.isFinite(Number(pair.issuedAt)) || !Number.isFinite(Number(pair.expiresAt)) ||
+        Number(pair.expiresAt) <= now || Number(pair.expiresAt) - Number(pair.issuedAt) > 120_000 ||
+        Number(pair.issuedAt) > now + 30_000) {
+      throw new Error("QRコードの有効期限が切れているか、発行時刻が不正です。Androidで再発行してください。");
     }
     this.setStatus("ペアリング確認中");
     const result = await this.gas("pair_claim", {
@@ -191,7 +205,6 @@ class RemoteCameraApp {
   async connectAbly() {
     const app = this;
     this.ably = createClient({
-      clientId: `web-${crypto.randomUUID()}`,
       authCallback: async (_params, callback) => {
         try {
           const data = await app.gas("ably_token", {
