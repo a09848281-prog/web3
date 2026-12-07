@@ -839,7 +839,7 @@ function ablyToken_(r) {
   const signature = Utilities.computeHmacSha256Signature(signingInput, keySecret);
   const jwt = signingInput + "." + Utilities.base64EncodeWebSafe(signature).replace(/=+$/g, "");
   log_(deviceId, "ably_token", true, "issued " + role + " scoped token");
-  return { ok: true, token: jwt, clientId: clientId, channelName: channelName, expiresAt: expiresAt * 1000 };
+  return { ok: true, token: jwt, clientId: clientId, expiresAt: expiresAt * 1000 };
 }
 
 function base64UrlJson_(value) {
