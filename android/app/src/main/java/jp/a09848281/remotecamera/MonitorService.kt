@@ -55,6 +55,7 @@ class MonitorService : Service() {
     private var gasUrl = ""
     private var api: ApiClient? = null
     private var rtc: RtcEngine? = null
+    private val rtcEngineLock = Any()
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
@@ -395,30 +396,34 @@ class MonitorService : Service() {
                 notifyState("RTC "+state+"：再接続を待機します")
                 scope.launch {
                     delay(9000L)
-                    val engine = rtc
-                    if (engine != null && !engine.hasPeers()) {
-                        engine.dispose()
-                        if (rtc === engine) rtc = null
+                    synchronized(rtcEngineLock) {
+                        val engine = rtc
+                        if (engine != null && !engine.hasPeers()) {
+                            engine.dispose()
+                            if (rtc === engine) rtc = null
+                        }
+                        updateStreamWakeLock(rtc?.hasPeers() == true)
                     }
-                    updateStreamWakeLock(rtc?.hasPeers() == true)
                 }
             }
         }
     }
     private fun closeRtcViewerSession(sessionId: String) {
-        sessionReplyChannels.remove(sessionId)
-        val engine = rtc ?: return
-        engine.closeSession(sessionId)
-        updateStreamWakeLock(engine.hasPeers())
-        // AudioDeviceModule presets are fixed at PeerConnectionFactory creation.
-        // Dispose the empty engine so the next viewer receives the selected preset.
-        if (!engine.hasPeers()) {
-            engine.dispose()
-            if (rtc === engine) rtc = null
-            try { setTorch(false) } catch (error: Exception) {
-                Log.w("RemoteCameraService", "Could not switch off flashlight after final viewer disconnected", error)
+        synchronized(rtcEngineLock) {
+            sessionReplyChannels.remove(sessionId)
+            val engine = rtc ?: return
+            engine.closeSession(sessionId)
+            updateStreamWakeLock(engine.hasPeers())
+            // AudioDeviceModule presets are fixed at PeerConnectionFactory creation.
+            // Dispose the empty engine so the next viewer receives the selected preset.
+            if (!engine.hasPeers()) {
+                engine.dispose()
+                if (rtc === engine) rtc = null
+                try { setTorch(false) } catch (error: Exception) {
+                    Log.w("RemoteCameraService", "Could not switch off flashlight after final viewer disconnected", error)
+                }
+                updateStreamWakeLock(false)
             }
-            updateStreamWakeLock(false)
         }
     }
 
@@ -809,9 +814,11 @@ class MonitorService : Service() {
                         closeRtcViewerSession(sessionId)
                     } else {
                         // Legacy unscoped disconnect is retained only for older clients.
-                        rtc?.dispose()
-                        rtc = null
-                        updateStreamWakeLock(false)
+                        synchronized(rtcEngineLock) {
+                            rtc?.dispose()
+                            rtc = null
+                            updateStreamWakeLock(false)
+                        }
                     }
                     updateStreamWakeLock(rtc?.hasPeers() == true)
                     notifyState(if (rtc?.hasPeers() == true) "ほかのWeb端末は監視を継続中" else "監視待機中")
@@ -877,32 +884,36 @@ class MonitorService : Service() {
                         if (description.optString("type") != "offer" || sdp.isBlank()) {
                             throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
                         }
-                        if (rtc == null) {
-                            val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
-                            val id = prefs.getString("deviceId", "") ?: return@launch
-                            val secret = prefs.getString("deviceSecret", "") ?: return@launch
-                            rtc = RtcEngine(
-                                this@MonitorService, currentApi, id, secret, scope, ::notifyState,
-                                onDataChannelMessage = ::handleDataChannelMessage,
-                                onConnectionState = ::onRtcConnectionState,
-                                microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
-                                captureAspectRatio = prefs.getString("aspectRatio", "16:9") ?: "16:9",
-                                onSignal = { sid, type, data ->
-                                    val target = sessionReplyChannels[sid]
-                                    if (target != null) {
-                                        try { ablySignal?.publish(target, sid, type, data) }
-                                        catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
+                        synchronized(rtcEngineLock) {
+                            if (rtc == null) {
+                                val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
+                                val id = prefs.getString("deviceId", "") ?: return@launch
+                                val secret = prefs.getString("deviceSecret", "") ?: return@launch
+                                rtc = RtcEngine(
+                                    this@MonitorService, currentApi, id, secret, scope, ::notifyState,
+                                    onDataChannelMessage = ::handleDataChannelMessage,
+                                    onConnectionState = ::onRtcConnectionState,
+                                    microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
+                                    captureAspectRatio = prefs.getString("aspectRatio", "16:9") ?: "16:9",
+                                    onSignal = { sid, type, data ->
+                                        val target = sessionReplyChannels[sid]
+                                        if (target != null) {
+                                            try { ablySignal?.publish(target, sid, type, data) }
+                                            catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
+                            val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
+                            engine.setIceServers(null)
+                            engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
+                            engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
+                            engine.setMicGain(prefs.getInt("micGain", 100))
+                            engine.setNightMode(prefs.getBoolean("nightMode", false))
+                            // Serialize new peer creation against concurrent offers and session teardown.
+                            engine.handleOffer(sessionId, sdp)
+                            engine.setQuality(currentQuality, currentDataMode, currentFps)
                         }
-                        rtc?.setIceServers(null)
-                        rtc?.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
-                        rtc?.setMicSensitivity(prefs.getInt("micSensitivity", 70))
-                        rtc?.setMicGain(prefs.getInt("micGain", 100))
-                        rtc?.setNightMode(prefs.getBoolean("nightMode", false))
-                        rtc?.handleOffer(sessionId, sdp)
-                        rtc?.setQuality(currentQuality, currentDataMode, currentFps)
                         notifyState("Ably経由で接続要求を受信しました")
                     } catch (error: Exception) {
                         Log.e("RemoteCameraService", "Ably offer processing failed", error)
