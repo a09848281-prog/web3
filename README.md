@@ -1,40 +1,45 @@
-# Remote Camera Web3 v3.0
+# Remote Camera Web3 3.1
 
-Android native camera + Web/PWA viewer, built as a separate successor to `web2`.
+Androidスマートフォンをカメラにし、iPad / PC のWeb・PWAから遠隔監視する個人用・小規模運用向けプロジェクトです。旧 `web2` は変更せず、参照用として保持しています。
 
-> Development status: integrated v3.0 candidate. CI passes and an APK artifact has been generated; GAS configuration and physical-device connectivity tests remain.
+> **開発状態:** 3.1の修正を開発ブランチへ反映中。GitHub ActionsでWebテストとAndroid APKビルドを検証中です。CI成功だけでは実機のカメラ・音声・別ネットワーク接続を保証しません。
 
-## Architecture target
+## 構成
 
-- Android: Kotlin APK + Foreground Service. Application ID is `jp.a09848281.remotecamera.web3`, so it installs side by side with the stable `jp.a09848281.remotecamera` build.
-- Viewer: HTML/CSS/JavaScript, responsive Web/PWA
-- Signaling: Ably Pub/Sub (short-lived token issued by GAS)
-- Media: WebRTC P2P with STUN + ICE only
-- Post-connect control: WebRTC DataChannel
-- Administration: Google Apps Script + Google Sheets (metadata only)
-- Hosting: GitHub Pages; APK: GitHub Actions artifact
+- Android: Kotlin APK + Foreground Service（Galaxy A22 5G / Android 13を主な試験端末とする）
+- Viewer: HTML / CSS / JavaScript、レスポンシブWeb・PWA
+- Pairing: QRコードまたは8桁コード、1回限り、10分有効
+- Signalling: Ably Pub/Sub。GASが5分有効のJWTを発行
+- Media: WebRTC + trickle ICE + STUN。必要ならGAS経由でTURN設定を配布
+- Connected controls: WebRTC DataChannel
+- Management: Google Apps Script + Google Sheets（管理メタデータのみ）
+- Hosting / build: GitHub Pages / GitHub Actions
 
-### Explicit exclusions
-TURN, SFU, media relays, Firebase/FCM, VPS, custom Socket.IO server, and media storage in Sheets are not used.
+## 機能
 
-Direct P2P cannot traverse every NAT/firewall. When ICE cannot establish a direct path, the client must explain the failure; it must not silently relay media.
+ライブ映像、画質・FPS・通信量モード、カメラ切替、ライト、ズーム、双方向音声、PTT・送話ロック、音量・マイク調整、動体検知と履歴、位置情報・地図・履歴、端末診断、通信量・RTC統計、自動再接続、接続予約、ブックマークレット、最大3ビューアーをサポートする設計です。実端末・ブラウザーごとの対応可否は必ず試験してください。
 
-## Start here
+## 通信とセキュリティ
 
-1. Read [the v3.0 build plan](docs/IMPLEMENTATION-PLAN.md) and [the signalling protocol](docs/PROTOCOL.md).
-2. Read [Ably + GAS setup](docs/SETUP.md).
-3. Configure only public deployment settings in `config.json`. Never commit an Ably API secret, device secret, or controller token.
-4. Build the Web app locally with a static HTTP server or publish via GitHub Pages.
-5. Build the APK with the GitHub Actions workflow.
+- Ablyはシグナリングのみ。動画・音声そのものはAblyやGASへ送信しません。
+- 映像・音声・静止画データをGoogle Sheetsへ保存しません。
+- Ably API Keyの秘密部分はApps Script Script Propertiesの `ABLY_API_KEY` のみに置きます。
+- TURNを使う場合、TURN共有秘密は `TURN_SHARED_SECRET` に保存し、GASが短命のcoturn REST資格情報を生成します。共有秘密をWeb、APK、GitHubへ置きません。
+- TURN未設定時はSTUN直結です。NAT / ファイアウォール次第で接続できない環境があり、全ネットワークでの接続を保証しません。
+- Firebase / FCM、独自VPS、Socket.IOサーバーは使いません。
 
-## Important behavior
+## セットアップ
 
-- QR pairing tokens are one-time and expire after 2 minutes. Web3 stores controller credentials under separate local-storage keys; pair the browser again after moving from Web2.
-- The web bookmarklet opens the PWA in a draggable, resizable floating panel. `Esc` closes it.
-- Android schedule settings use seconds for the start delay and run duration. Android background-start restrictions still apply; do not promise exact execution after force-stop, reboot, or OS restrictions.
-- The Android foreground service must expose a persistent stop notification.
-- Media (video/audio/stills) is never uploaded to GAS or Sheets.
+1. [セットアップ手順](docs/SETUP.md)
+2. [通信プロトコル](docs/PROTOCOL.md)
+3. [実装計画](docs/IMPLEMENTATION-PLAN.md)
+4. [3.1不具合・リスク監査](docs/BUG-AUDIT-3.1.md)
 
-## Repository policy
+公開設定の `config.json` にはGASの `/exec` URLなど公開してよい値だけを入れます。Ably API Secret、TURN共有秘密、端末秘密、controllerTokenは絶対にコミットしないでください。
 
-The old `web2` repository is unchanged and remains reference-only. This repository is independent. Develop on `feature/v3.0-ably-qr-p2p`; keep `main` as the protected integration branch.
+## ブランチ方針
+
+- 開発: `feature/v3.0-ably-qr-p2p`
+- 統合: `main`
+- 旧 `web2` repoは参照専用。変更しません。
+- 実機で確認する前にmainへ統合・正式配布しないでください。
