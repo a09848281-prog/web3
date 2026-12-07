@@ -72,6 +72,11 @@ class RemoteCameraApp {
       if (command === "snapshot") this.snapshot();
       else this.sendCommand(command, button.dataset.value ? { value: button.dataset.value } : {});
     }));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && window.parent !== window) {
+        window.parent.postMessage({ type: "rc-web3-escape" }, "*");
+      }
+    }, true);
     window.addEventListener("pagehide", () => this.stopScanner());
     window.addEventListener("pageshow", () => { if (this.remoteVideo.srcObject) this.remoteVideo.play().catch(() => {}); });
     this.remoteVideo.addEventListener("loadeddata", () => {
