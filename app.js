@@ -127,15 +127,51 @@ class RemoteCameraApp {
     if (!gasUrl || !gasUrl.startsWith("https://script.google.com/macros/s/") || !gasUrl.endsWith("/exec")) {
       throw new Error("config.json にGASの /exec URLを設定してください。");
     }
-    const body = new URLSearchParams({ payload: JSON.stringify({ action, ...payload }), mode: "json" });
-    const response = await fetch(gasUrl, {
-      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body, redirect: "follow", cache: "no-store"
+    const requestId = `rc3_${crypto.randomUUID()}`;
+    const frame = document.createElement("iframe");
+    frame.name = requestId;
+    frame.title = "GAS API response";
+    frame.style.cssText = "position:fixed;width:1px;height:1px;left:-10000px;top:-10000px;border:0";
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = gasUrl;
+    form.target = requestId;
+    form.enctype = "application/x-www-form-urlencoded";
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = "payload";
+    input.value = JSON.stringify({ action, ...payload, requestId });
+    form.append(input);
+    document.body.append(frame, form);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener("message", onMessage);
+        window.clearTimeout(timeout);
+        form.remove();
+        frame.remove();
+      };
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error); else resolve(value);
+      };
+      const onMessage = (event) => {
+        if (event.source !== frame.contentWindow) return;
+        if (event.origin !== "https://script.google.com" &&
+            !event.origin.endsWith(".googleusercontent.com")) return;
+        const data = event.data;
+        if (!data || data.channel !== "remote-camera-gas" || data.requestId !== requestId) return;
+        const result = data.result;
+        if (!result?.ok) finish(new Error(result?.error || "GAS API error"));
+        else finish(null, result);
+      };
+      const timeout = window.setTimeout(() => finish(new Error("GAS応答タイムアウト：URLとデプロイ権限を確認してください。")), 25_000);
+      window.addEventListener("message", onMessage);
+      try { form.submit(); }
+      catch (error) { finish(error); }
     });
-    if (!response.ok) throw new Error(`GAS HTTP ${response.status}`);
-    const data = await response.json();
-    if (!data.ok) throw new Error(data.error || "GAS API error");
-    return data;
   }
 
   consumePairFragment() {
@@ -196,10 +232,17 @@ class RemoteCameraApp {
   }
 
   async finishPair(result) {
-    if (!result.deviceId || !result.controllerToken || !result.channelName) {
-      throw new Error("ペアリング応答が不完全です。");
+    if (!result.deviceId || !result.controllerId || !result.controllerToken ||
+        !result.sendChannel || !result.receiveChannel) {
+      throw new Error("ペアリング応答が不完全です。AndroidとGASの両方をWeb3用に更新してください。");
     }
-    this.device = { deviceId: result.deviceId, name: result.deviceName || "Androidカメラ", channelName: result.channelName };
+    this.device = {
+      deviceId: result.deviceId,
+      controllerId: result.controllerId,
+      name: result.deviceName || "Androidカメラ",
+      sendChannel: result.sendChannel,
+      receiveChannel: result.receiveChannel
+    };
     this.controllerToken = result.controllerToken;
     sessionStorage.setItem("rc3.controllerToken", this.controllerToken);
     sessionStorage.setItem("rc3.deviceId", this.device.deviceId);
@@ -229,8 +272,11 @@ class RemoteCameraApp {
       if (state.current === "connected") this.log("Ably接続完了");
       if (state.current === "failed") this.log("Ably接続に失敗しました", "error");
     });
-    this.channel = this.ably.channels.get(this.device.channelName);
-    this.channel.subscribe("signal", (message) => this.onSignal(message.data).catch((e) => this.log(e.message, "error")));
+    this.receiveChannel = this.ably.channels.get(this.device.receiveChannel);
+    this.sendChannel = this.ably.channels.get(this.device.sendChannel);
+    await this.receiveChannel.subscribe("signal", (message) =>
+      this.onSignal(message.data).catch((error) => this.log(error.message, "error"))
+    );
     this.setStatus("ペアリング済み");
   }
 
@@ -238,14 +284,16 @@ class RemoteCameraApp {
     return {
       protocolVersion: PROTOCOL_VERSION, messageId: crypto.randomUUID(), messageType,
       deviceId: this.device.deviceId, sessionId: this.sessionId,
-      senderId: "web-controller", timestamp: Date.now(), expiresAt: Date.now() + SIGNAL_TTL_MS,
+      senderId: "controller-" + this.device.controllerId,
+      replyChannel: this.device.receiveChannel,
+      timestamp: Date.now(), expiresAt: Date.now() + SIGNAL_TTL_MS,
       payload
     };
   }
 
   async publishSignal(messageType, payload) {
-    if (!this.channel) throw new Error("Ablyチャンネルがありません。");
-    await this.channel.publish("signal", this.envelope(messageType, payload));
+    if (!this.sendChannel) throw new Error("Ably送信用チャンネルがありません。");
+    await this.sendChannel.publish("signal", this.envelope(messageType, payload));
   }
 
   async beginCall() {
@@ -485,7 +533,7 @@ class RemoteCameraApp {
 
   async disconnect(notify = true) {
     await this.stopPtt();
-    if (notify && this.channel && this.sessionId) this.publishSignal("hangup", {}).catch(() => {});
+    if (notify && this.sendChannel && this.sessionId) this.publishSignal("hangup", {}).catch(() => {});
     window.clearInterval(this.statsTimer);
     window.clearInterval(this.elapsedTimer);
     this.pc?.close();
@@ -496,6 +544,8 @@ class RemoteCameraApp {
     this.ably?.close();
     this.ably = null;
     this.channel = null;
+    this.sendChannel = null;
+    this.receiveChannel = null;
     this.controllerToken = "";
     this.device = null;
     this.sessionId = "";
