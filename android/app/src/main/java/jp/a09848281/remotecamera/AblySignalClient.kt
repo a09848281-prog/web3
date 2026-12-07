@@ -91,9 +91,21 @@ class AblySignalClient(
         }
         listener = messageListener
 
-        client.connect()
-        inbox.subscribe("signal", messageListener)
-        onState("Ably接続を開始しました")
+        try {
+            client.connect()
+            inbox.subscribe("signal", messageListener)
+            onState("Ably接続を開始しました")
+        } catch (error: Exception) {
+            try { inbox.unsubscribe("signal", messageListener) } catch (_: Exception) {}
+            inputChannel = null
+            listener = null
+            realtime = null
+            terminalFailure = false
+            try { client.close() } catch (closeError: Exception) {
+                Log.w(TAG, "Failed to close partially initialized Ably client", closeError)
+            }
+            throw error
+        }
     }
 
     fun isTerminalFailure(): Boolean = terminalFailure
