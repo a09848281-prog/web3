@@ -39,6 +39,7 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
   assert.match(monitor, /sessionReplyChannels\[sessionId\]/);
   assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
+  assert.match(monitor, /DataChannel carries all live controls and telemetry/);
 });
 
 test("runtime media config is STUN only and contains no API key", () => {
