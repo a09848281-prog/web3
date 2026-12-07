@@ -60,6 +60,15 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
   assert.match(monitor, /DataChannel carries all live controls and telemetry/);
 });
 
+test("PWA JavaScript DOM references all exist and are unique", () => {
+  const ids = [...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]);
+  const unique = new Set(ids);
+  assert.equal(ids.length, unique.size, "HTML contains duplicate element IDs");
+  const referenced = [...new Set([...app.matchAll(/\\$\\("([^"]+)"\\)/g)].map(match => match[1]))];
+  const missing = referenced.filter(id => !unique.has(id));
+  assert.deepEqual(missing, [], "app.js references missing HTML elements");
+});
+
 test("runtime media config is STUN only and contains no API key", () => {
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
