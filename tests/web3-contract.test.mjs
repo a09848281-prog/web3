@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const app = read("../app.js");
+const gas = read("../gas/Code.gs");
+const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
+const config = JSON.parse(read("../config.json"));
+
+test("Web viewer uses split Ably channels and DataChannel controls", () => {
+  assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
+  assert.match(app, /device\.sendChannel/);
+  assert.match(app, /device\.receiveChannel/);
+  assert.match(app, /createDataChannel\("remote-control"/);
+  assert.doesNotMatch(app, /api\(["']send_signal["']/);
+  assert.doesNotMatch(app, /api\(["']poll_signals["']/);
+});
+
+test("QR pairing is versioned and expires within two minutes", () => {
+  assert.match(app, /pairClaimQr/);
+  assert.match(app, /expiresAt.*120000|120000/);
+  assert.match(gas, /const CODE_MINUTES = 2/);
+  assert.match(gas, /function pairClaimQr_/);
+});
+
+test("GAS issues short-lived, per-controller Ably capabilities", () => {
+  assert.match(gas, /function ablyToken_/);
+  assert.match(gas, /x-ably-capability/);
+  assert.match(gas, /to-controller:/);
+  assert.match(gas, /function authController_/);
+});
+
+test("Android consumes Web3 Ably offers and publishes responses privately", () => {
+  assert.match(ably, /PubSubDevice\.clientBuilder/);
+  assert.match(ably, /camera:\$deviceId:from-controller/);
+  assert.match(monitor, /sessionReplyChannels\[sessionId\]/);
+  assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
+  assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
+});
+
+test("runtime media config is STUN only and contains no API key", () => {
+  assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
+  assert.equal(config.gasUrl, "GAS_EXEC_URL_HERE");
+  assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
+});
