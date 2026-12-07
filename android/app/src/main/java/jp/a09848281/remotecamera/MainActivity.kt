@@ -502,7 +502,7 @@ class MainActivity : Activity() {
         val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!cameraOk || !micOk) {
             Toast.makeText(this, "カメラとマイクの権限を許可してから操作してください。位置情報は任意です。", Toast.LENGTH_LONG).show()
-            requestStart()
+            requestStart(false)
             return
         }
         val intent = Intent(this, MonitorService::class.java).apply {
