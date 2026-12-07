@@ -749,8 +749,8 @@ function deleteMotionEvents_(r) {
 }
 
 function iceServers_() {
-  // Public STUN is always available. Optional TURN credentials stay in
-  // Apps Script Properties and are returned only after endpoint authentication.
+  // Public STUN is always available. Optional TURN uses time-limited
+  // coturn REST credentials; the shared secret never leaves Script Properties.
   const servers = [
     { urls: ["stun:stun.l.google.com:19302"] },
     { urls: ["stun:stun1.l.google.com:19302"] }
@@ -768,11 +768,22 @@ function iceServers_() {
     throw Error("TURN_URLSには turn: または turns: で始まるURLを設定してください。");
   }
 
-  const username = String(props.getProperty("TURN_USERNAME") || "");
-  const credential = String(props.getProperty("TURN_CREDENTIAL") || "");
-  if (!username || !credential) {
-    throw Error("TURN_URLSを設定した場合はTURN_USERNAMEとTURN_CREDENTIALも必要です。");
+  const sharedSecret = String(props.getProperty("TURN_SHARED_SECRET") || "");
+  if (!sharedSecret) {
+    throw Error("TURN_URLSを設定した場合はTURN_SHARED_SECRETも設定してください。");
   }
+  const configuredTtl = Number(props.getProperty("TURN_CREDENTIAL_TTL_SECONDS") || 3600);
+  if (!Number.isFinite(configuredTtl) || configuredTtl < 300 || configuredTtl > 86400) {
+    throw Error("TURN_CREDENTIAL_TTL_SECONDSは300～86400秒に設定してください。");
+  }
+
+  // coturn REST API: username is "<expiry-unix>:<opaque-id>" and password
+  // is Base64(HMAC-SHA1(username, shared-secret)). Only this temporary
+  // credential is returned to an already authenticated camera/controller.
+  const expiresAt = Math.floor(Date.now() / 1000) + Math.floor(configuredTtl);
+  const username = String(expiresAt) + ":" + Utilities.getUuid();
+  const signature = Utilities.computeHmacSha1Signature(username, sharedSecret);
+  const credential = Utilities.base64Encode(signature);
   servers.push({ urls: urls, username: username, credential: credential });
   return servers;
 }
