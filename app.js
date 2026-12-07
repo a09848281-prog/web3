@@ -835,13 +835,41 @@ async function publishAblySignal(messageType, payload) {
   await S.ablySendChannel.publish("signal", makeSignalEnvelope(messageType, payload));
 }
 
+async function sendAblyCommand(command, payload = {}) {
+  const device = S.device;
+  if (!device) throw Error("Android端末をペアリングしてください。");
+  await ensureAbly(device);
+  const requestId = rid();
+  const sessionId = rid();
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      S.ablyPendingCommands.delete(requestId);
+      reject(Error("Androidから応答がありません。待機状態とネットワークを確認してください。"));
+    }, command === "location_once" ? 30000 : 15000);
+    S.ablyPendingCommands.set(requestId, { sessionId, timeout, resolve, reject });
+    const envelope = makeSignalEnvelope("command", { requestId, command, payload }, sessionId);
+    S.ablySendChannel.publish("signal", envelope).catch(error => {
+      clearTimeout(timeout);
+      S.ablyPendingCommands.delete(requestId);
+      reject(error);
+    });
+  });
+}
+
+async function publishAblyDeviceEvent(messageType, payload = {}) {
+  const device = S.device;
+  if (!device) throw Error("Android端末をペアリングしてください。");
+  await ensureAbly(device);
+  const envelope = makeSignalEnvelope(messageType, payload, rid());
+  await S.ablySendChannel.publish("signal", envelope);
+}
+
 async function handleAblySignal(data) {
   let message = data;
   if (typeof message === "string") { try { message = JSON.parse(message); } catch (_) { return; } }
   if (!message || message.protocolVersion !== 3 || !S.device ||
       message.deviceId !== S.device.deviceId ||
-      message.senderId !== "camera-" + S.device.deviceId ||
-      message.sessionId !== S.session) return;
+      message.senderId !== "camera-" + S.device.deviceId) return;
   const now = Date.now(), issued = Number(message.timestamp), expires = Number(message.expiresAt);
   if (!message.messageId || !Number.isFinite(issued) || !Number.isFinite(expires) ||
       issued > now + 30000 || expires <= now || expires - issued > 30000) return;
@@ -849,6 +877,17 @@ async function handleAblySignal(data) {
   S.ablySeenMessages.add(message.messageId);
   if (S.ablySeenMessages.size > 500) S.ablySeenMessages.delete(S.ablySeenMessages.values().next().value);
   const peer = S.pc, payload = message.payload || {};
+  if (message.messageType === "ack") {
+    const requestId = String(payload.requestId || "");
+    const pending = S.ablyPendingCommands.get(requestId);
+    if (!pending || pending.sessionId !== message.sessionId) return;
+    clearTimeout(pending.timeout);
+    S.ablyPendingCommands.delete(requestId);
+    if (payload.ok === true) pending.resolve(true);
+    else pending.reject(Error(payload.message || "Androidで命令を適用できませんでした。"));
+    return;
+  }
+  if (message.sessionId !== S.session) return;
   if (message.messageType === "answer" && peer && !peer.remoteDescription) {
     const description = payload.description;
     if (!description || description.type !== "answer" || !description.sdp) throw Error("Androidから不正なSDP Answerを受信しました。");
