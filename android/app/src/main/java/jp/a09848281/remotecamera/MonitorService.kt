@@ -675,9 +675,9 @@ class MonitorService : Service() {
             java.time.Instant.parse(expiresAtIso).toEpochMilli()
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Could not parse server pairing-code expiry; using local estimate", error)
-            lastCodeRefresh + 120_000L
+            lastCodeRefresh + 600_000L
         }
-        val issuedAtMs = expiresAtMs - 120_000L
+        val issuedAtMs = expiresAtMs - 600_000L
         prefs.edit()
             .putString("registrationCode", code)
             .putLong("codeRefreshedAt", lastCodeRefresh)
