@@ -7,7 +7,7 @@ const S = {
   cfg: null,
   apiVersion: "",
   ably: null, ablyDeviceId: "", ablySendChannel: null, ablyReceiveChannel: null, ablySubscribed: false,
-  ablyReady: null, ablySeenMessages: new Set(), pendingRemoteIce: [], pairQrStream: null, pairQrTimer: null, pairBarcodeDetector: null, pairQrBusy: false,
+  ablyReady: null, ablySeenMessages: new Set(), ablyPendingCommands: new Map(), pendingRemoteIce: [], pairQrStream: null, pairQrTimer: null, pairBarcodeDetector: null, pairQrBusy: false,
   lastGasTimingMs: null,
   devices: [],
   device: null,
@@ -761,12 +761,15 @@ function api(action, data = {}) {
 }
 
 /* ---------------- Web3 Ably signalling ---------------- */
-function makeSignalEnvelope(messageType, payload) {
+function makeSignalEnvelope(messageType, payload, sessionId = S.session) {
   const device = S.device;
-  if (!device || !S.session) throw Error("WebRTCセッションが開始されていません。");
+  const messageSession = sessionId || rid();
+  if (!device || !device.controllerId || !device.receiveChannel || !messageSession) {
+    throw Error("ペアリングまたはシグナリングセッションがありません。");
+  }
   const now = Date.now();
   return { protocolVersion: 3, messageId: rid(), messageType, deviceId: device.deviceId,
-    sessionId: S.session, senderId: "controller-" + device.controllerId,
+    sessionId: messageSession, senderId: "controller-" + device.controllerId,
     replyChannel: device.receiveChannel, timestamp: now, expiresAt: now + 30000, payload: payload || {} };
 }
 
