@@ -30,7 +30,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "1.2.0";
+  const version = "3.0.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
