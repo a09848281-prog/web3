@@ -883,7 +883,7 @@ async function handleAblySignal(data) {
     if (!pending || pending.sessionId !== message.sessionId) return;
     clearTimeout(pending.timeout);
     S.ablyPendingCommands.delete(requestId);
-    if (payload.ok === true) pending.resolve(true);
+    if (payload.ok === true) pending.resolve(payload.data ?? true);
     else pending.reject(Error(payload.message || "Androidで命令を適用できませんでした。"));
     return;
   }
@@ -1730,9 +1730,9 @@ async function command(name,payload={}) {
     toast("DataChannelでAndroidへ直接送信しました。");
     return true;
   }
-  await sendAblyCommand(name,payload);
+  const result = await sendAblyCommand(name,payload);
   toast("Ablyリアルタイム通信でAndroidへ送信しました。");
-  return true;
+  return result;
 }
 
 async function unpairSelectedDevice() {
@@ -2151,7 +2151,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     saveSettings().then(() => toast("マイク集音モードは次回接続から反映します。"))
       .catch(error => toast(error.message));
   });
-  $("diagnostics").addEventListener("click",()=>command("diagnostics").catch(e=>toast(e.message)));
+  $("diagnostics").addEventListener("click",()=>command("diagnostics").then(data=>{
+    if(data && typeof data === "object"){
+      S.deviceDiagnostics = data;
+      $("diagnosticOutput").textContent = JSON.stringify(data,null,2);
+      if ($("deviceInfoDialog").open) renderDeviceInfo();
+    }
+  }).catch(e=>toast(e.message)));
   $("torch").addEventListener("click",()=>{S.torchEnabled=!S.torchEnabled;command("torch",{enabled:S.torchEnabled}).then(()=>{$("torch").textContent=S.torchEnabled?"ライトをOFF":"ライトをON";}).catch(e=>{S.torchEnabled=!S.torchEnabled;toast(e.message);});});
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);
