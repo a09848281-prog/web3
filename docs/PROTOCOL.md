@@ -49,7 +49,7 @@ Messages expire after 30 seconds. QR pairing tokens are one-use and expire after
 - `hangup`: closes only the identified viewer session
 - `error`: `payload.reason` provides a short diagnostic message
 
-Both sides gather ICE candidates before publishing the complete SDP description. The Android implementation also accepts late ICE candidates and queues candidates received before the remote description is installed.
+Both peers publish the SDP offer/answer as soon as the local description is installed, then trickle ICE candidates as they are discovered. Either side can receive candidates before or after the remote description is installed; candidates received early are queued until the description is ready. This avoids waiting for full ICE gathering and avoids losing candidates when gathering takes longer than a fixed timeout.
 
 ## Media policy
 
