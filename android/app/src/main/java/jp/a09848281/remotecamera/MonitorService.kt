@@ -822,8 +822,18 @@ class MonitorService : Service() {
                         .putLong("connectedInterval", connectedInterval)
                         .putLong("idleInterval", idleInterval).apply()
                 }
-                "camera" -> (rtc ?: error("映像接続中ではありません。")).switchCamera(payload.optString("facing", "back"))
-                "volume" -> {
+                "camera" -> {
+                    val engine = rtc ?: error("映像接続中ではありません。")
+                    val cameraId = payload.optString("cameraId", "")
+                    if (cameraId.isNotBlank() && cameraId != "back" && cameraId != "front") {
+                        engine.selectCamera(cameraId)
+                    } else {
+                        engine.switchCamera(payload.optString("facing", cameraId.ifBlank { "back" }))
+                    }
+                }
+                "torch" -> setTorch(payload.optBoolean("enabled", false))
+                "diagnostics" -> Unit
+                "speaker_volume", "volume" -> {
                     val percent = payload.optInt("percent", 70).coerceIn(0, 100)
                     val audio = getSystemService(AUDIO_SERVICE) as AudioManager
                     val stream = AudioManager.STREAM_MUSIC
@@ -832,7 +842,13 @@ class MonitorService : Service() {
                     audio.setStreamVolume(stream, (max * percent / 100.0).toInt(), 0)
                 }
                 "adaptive_quality" -> applyAdaptiveQuality(payload)
-                "quality", "data_mode" -> applyVideoSettings(payload)
+                "quality", "data_mode", "settings_update" -> {
+                    applySettings(payload)
+                }
+                "mic_noise" -> rtc?.setNoiseSuppressionLevel(payload.optInt("strength", 70))
+                "mic_sensitivity" -> rtc?.setMicSensitivity(payload.optInt("percent", 70))
+                "mic_gain" -> rtc?.setMicGain(payload.optInt("percent", 100))
+                "night_mode" -> rtc?.setNightMode(payload.optBoolean("enabled", false))
                 "disconnect" -> {
                     val sessionId = payload.optString("sessionId", "")
                     if (sessionId.isNotBlank()) {
@@ -901,8 +917,10 @@ class MonitorService : Service() {
                     val commandName = payload.optString("command", "")
                     val commandPayload = payload.optJSONObject("payload") ?: JSONObject()
                     val allowed = commandName in setOf(
-                        "location_once", "location_settings", "camera", "volume",
-                        "adaptive_quality", "quality", "data_mode", "disconnect"
+                        "location_once", "location_settings", "camera", "torch", "volume",
+                        "speaker_volume", "diagnostics", "adaptive_quality", "quality",
+                        "data_mode", "settings_update", "mic_noise", "mic_sensitivity",
+                        "mic_gain", "night_mode", "disconnect"
                     )
                     val ok = if (requestId.isNotBlank() && allowed) {
                         processCommand(JSONObject().put("command", commandName).put("payload", commandPayload))
@@ -911,6 +929,14 @@ class MonitorService : Service() {
                         .put("requestId", requestId)
                         .put("ok", ok)
                         .put("message", if (ok) "Androidへ適用しました。" else "命令を適用できませんでした。接続状態を確認してください。")
+                    if (ok && commandName == "diagnostics") {
+                        acknowledgement.put("data", networkInfo()
+                            .put("androidVersion", Build.VERSION.RELEASE)
+                            .put("apiLevel", Build.VERSION.SDK_INT)
+                            .put("deviceModel", Build.MODEL ?: "Android")
+                            .put("rtcControlChannelOpen", rtc?.hasOpenControlChannel() == true)
+                            .put("recentError", lastNetworkError))
+                    }
                     try {
                         ablySignal?.publish(replyChannel, sessionId, "ack", acknowledgement)
                     } catch (error: Exception) {
