@@ -33,6 +33,9 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 class MonitorService : Service() {
@@ -55,6 +58,8 @@ class MonitorService : Service() {
     private var gasUrl = ""
     private var api: ApiClient? = null
     private var rtc: RtcEngine? = null
+    private val motionMonitorLock = Any()
+    private var motionMonitorCamera: MotionMonitorCamera? = null
     private val rtcEngineLock = Any()
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
@@ -199,10 +204,12 @@ class MonitorService : Service() {
 
     private fun stopActionPendingIntent(): PendingIntent {
         val intent = Intent(this, MonitorService::class.java).setAction(ACTION_STOP)
-        return PendingIntent.getService(
-            this, 2, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 2, intent, flags)
+        } else {
+            PendingIntent.getService(this, 2, intent, flags)
+        }
     }
 
     private fun notification(text: String): Notification {
@@ -215,7 +222,8 @@ class MonitorService : Service() {
             .setContentTitle("Remote Camera")
             .setContentText(text)
             .setContentIntent(pending)
-            .addAction(android.R.drawable.ic_media_pause, "待機を停止", stopActionPendingIntent())
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(android.R.drawable.ic_media_pause, "監視を停止", stopActionPendingIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -230,6 +238,7 @@ class MonitorService : Service() {
         locationJob = null
         rtc?.dispose()
         rtc = null
+        releaseMotionMonitorCamera()
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         try { setTorch(false) } catch (_: Exception) {}
@@ -240,6 +249,50 @@ class MonitorService : Service() {
         stopSelf(startId)
     }
 
+    private fun syncMotionMonitorCamera() {
+        val shouldRun = prefs.getBoolean("monitoringEnabled", false) &&
+            prefs.getBoolean("serverPaired", false) &&
+            prefs.getBoolean("motionPushEnabled", false) &&
+            rtc?.hasPeers() != true
+        synchronized(motionMonitorLock) {
+            if (!shouldRun) {
+                motionMonitorCamera?.stop()
+                return
+            }
+            if (motionMonitorCamera == null) {
+                motionMonitorCamera = MotionMonitorCamera(applicationContext) {
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            val currentApi = api ?: return@launch
+                            val deviceId = prefs.getString("deviceId", "") ?: ""
+                            val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
+                            if (deviceId.isNotBlank() && deviceSecret.isNotBlank()) {
+                                currentApi.call(
+                                    "push_motion",
+                                    JSONObject().put("deviceId", deviceId).put("deviceSecret", deviceSecret)
+                                )
+                            }
+                        } catch (error: Exception) {
+                            Log.w("RemoteCameraService", "Motion Push publish failed", error)
+                        }
+                    }
+                }
+            }
+            if (motionMonitorCamera?.isRunning != true) motionMonitorCamera?.start()
+        }
+    }
+
+    private fun stopMotionMonitorCamera() {
+        synchronized(motionMonitorLock) { motionMonitorCamera?.stop() }
+    }
+
+    private fun releaseMotionMonitorCamera() {
+        synchronized(motionMonitorLock) {
+            motionMonitorCamera?.release()
+            motionMonitorCamera = null
+        }
+    }
+
     private fun notifyState(text: String) {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
@@ -248,6 +301,7 @@ class MonitorService : Service() {
         try {
             api = ApiClient(gasUrl)
             ensureDevice()
+            syncMotionMonitorCamera()
             // Get ICE servers before the Ably inbox can receive the first offer.
             try {
                 val deviceId = prefs.getString("deviceId", "") ?: ""
@@ -312,12 +366,14 @@ class MonitorService : Service() {
                         latestIceServers = servers
                         rtc?.setIceServers(servers)
                     }
+                    updateMonthlyUsage()
                     if (!response.optBoolean("registered", false)) {
                         prefs.edit().putBoolean("serverPaired", false).apply()
                         // A controller can revoke pairing remotely. Stop media immediately on the next poll.
                         rtc?.dispose()
                         rtc = null
                         updateStreamWakeLock(false)
+                        syncMotionMonitorCamera()
                         val pairingCodeActive = response.optBoolean("pairingCodeActive", false)
                         if (!pairingCodeActive || System.currentTimeMillis() - lastCodeRefresh > 8 * 60 * 1000L) {
                             refreshCode()
@@ -342,14 +398,11 @@ class MonitorService : Service() {
                             prefs.edit().remove("registrationCode").apply()
                             broadcastCode("", deviceId)
                         }
-                        applySettings(response.optJSONObject("settings") ?: JSONObject())
-                        // Ignore pending offers/commands once all Web controllers have been revoked.
-                        // SDP and ICE are received over Ably, not GAS polling.
-                        val commands = if (needsPairing) JSONArray() else (response.optJSONArray("commands") ?: JSONArray())
-                        for (i in 0 until commands.length()) processCommand(commands.optJSONObject(i) ?: continue)
-                        // Advance only after this poll's signals and commands have been handed to the handlers.
+                        // Live settings and commands are received only over RTC DataChannel.
+                        // GAS remains a low-rate registration, pairing and revocation fallback.
                         afterSeq = maxOf(afterSeq, response.optInt("latestSeq", afterSeq))
                         prefs.edit().putInt("afterSeq", afterSeq).apply()
+                        syncMotionMonitorCamera()
                         notifyState(if (rtc?.hasPeers() == true) "監視中・接続済み" else "監視待機中")
                     }
                 } catch (e: Exception) {
@@ -368,7 +421,8 @@ class MonitorService : Service() {
                     }
                     notifyState("通信または接続処理に失敗しました。待機を継続して再試行します")
                 }
-                // Ably handles realtime controls; GAS is a low-rate state fallback.
+                // Ably handles pairing and SDP/ICE signalling. Live controls use RTC DataChannel.
+                // GAS remains a low-rate registration/revocation fallback.
                 delay(if (rtc?.hasOpenControlChannel()==true) 250L else pollIntervalSeconds*1000L)
             }
         } catch (e: Exception) {
@@ -419,6 +473,7 @@ class MonitorService : Service() {
                         }
                         updateStreamWakeLock(rtc?.hasPeers() == true)
                     }
+                    syncMotionMonitorCamera()
                 }
             }
         }
@@ -428,10 +483,9 @@ class MonitorService : Service() {
             sessionReplyChannels.remove(sessionId)
             val engine = rtc ?: return
             engine.closeSession(sessionId)
-            updateStreamWakeLock(engine.hasPeers())
-            // AudioDeviceModule presets are fixed at PeerConnectionFactory creation.
-            // Dispose the empty engine so the next viewer receives the selected preset.
-            if (!engine.hasPeers()) {
+            val hasPeers = engine.hasPeers()
+            updateStreamWakeLock(hasPeers)
+            if (!hasPeers) {
                 engine.dispose()
                 if (rtc === engine) rtc = null
                 try { setTorch(false) } catch (error: Exception) {
@@ -440,6 +494,8 @@ class MonitorService : Service() {
                 updateStreamWakeLock(false)
             }
         }
+        // Re-open the low-resolution motion sampler only after WebRTC has released the camera.
+        syncMotionMonitorCamera()
     }
 
     private fun publishAblyErrorAndClear(sessionId: String, reason: String) {
@@ -451,17 +507,6 @@ class MonitorService : Service() {
         } finally {
             sessionReplyChannels.remove(sessionId, target)
         }
-    }
-
-    private fun applyMicModeSetting(settings: JSONObject): String {
-        val requested = settings.optString("micMode", prefs.getString("micMode", "ambient") ?: "ambient")
-        val mode = if (requested in setOf("ambient", "balanced", "voice")) requested else "ambient"
-        prefs.edit().putString("micMode", mode).apply()
-        return "マイク集音モードを" + when (mode) {
-            "voice" -> "声重視"
-            "balanced" -> "バランス"
-            else -> "環境音重視"
-        } + "に設定しました。次回接続から反映します。"
     }
 
     private fun handleDataChannelMessage(sessionId:String,raw:String) {
@@ -509,28 +554,8 @@ class MonitorService : Service() {
             "adaptive_quality" -> {
                 if (!powerSaveActive) applyAdaptiveQuality(payload)
             }
-            "quality","data_mode","settings_update" -> {
-                applyVideoSettings(payload)
-                rtc?.setNoiseSuppressionLevel(payload.optInt("micNoise",prefs.getInt("micNoise",70)))
-                rtc?.setMicSensitivity(payload.optInt("micSensitivity",prefs.getInt("micSensitivity",70)))
-                rtc?.setMicGain(payload.optInt("micGain",prefs.getInt("micGain",100)))
-                val pct=payload.optInt("speakerVolume",70).coerceIn(0,100)
-                val audio=getSystemService(AUDIO_SERVICE) as AudioManager
-                val stream=AudioManager.STREAM_MUSIC
-                audio.mode = AudioManager.MODE_NORMAL
-                audio.setStreamVolume(stream,(audio.getStreamMaxVolume(stream)*pct/100.0).toInt(),0)
-                rtc?.setNightMode(payload.optBoolean("nightMode",false))
-                val micModeMessage = applyMicModeSetting(payload)
-                prefs.edit().putString("quality",currentQuality).putString("dataMode",currentDataMode)
-                    .putInt("fps",currentFps)
-                    .putString("aspectRatio",payload.optString("aspectRatio","16:9"))
-                    .putInt("micNoise",payload.optInt("micNoise",70).coerceIn(0,100))
-                    .putInt("micSensitivity",payload.optInt("micSensitivity",70).coerceIn(0,100))
-                    .putInt("micGain",payload.optInt("micGain",100).coerceIn(0,100))
-                    .putInt("speakerVolume",pct)
-                    .putBoolean("nightMode",payload.optBoolean("nightMode",false)).apply()
-                if (payload.has("micMode")) return "$micModeMessage Android設定を保存しました。"
-            }
+            "quality","data_mode" -> applyVideoSettings(payload)
+            "settings_update" -> applySettings(payload)
             "mic_noise" -> rtc?.setNoiseSuppressionLevel(payload.optInt("strength",70))
             "mic_sensitivity" -> rtc?.setMicSensitivity(payload.optInt("percent",70))
             "mic_gain" -> rtc?.setMicGain(payload.optInt("percent",100))
@@ -605,6 +630,35 @@ class MonitorService : Service() {
         rtc?.sendControl(sessionId,JSONObject().put("type","network_diagnostic").put("data",data))
         lastNetworkError=""
     }
+    private fun updateMonthlyUsage(): JSONObject {
+        val monthId=SimpleDateFormat("yyyy-MM",Locale.US).format(Date())
+        val txNow=TrafficStats.getUidTxBytes(Process.myUid())
+        val rxNow=TrafficStats.getUidRxBytes(Process.myUid())
+        val savedMonth=prefs.getString("usageMonthId","") ?: ""
+        var monthTx=prefs.getLong("usageMonthTx",0L)
+        var monthRx=prefs.getLong("usageMonthRx",0L)
+        if(savedMonth!=monthId){
+            monthTx=0L;monthRx=0L
+            prefs.edit().putString("usageMonthId",monthId)
+                .putLong("usageLastRawTx",txNow.coerceAtLeast(0L))
+                .putLong("usageLastRawRx",rxNow.coerceAtLeast(0L))
+                .putLong("usageMonthTx",0L).putLong("usageMonthRx",0L).apply()
+        }else if(txNow>=0L&&rxNow>=0L){
+            val previousTx=prefs.getLong("usageLastRawTx",txNow)
+            val previousRx=prefs.getLong("usageLastRawRx",rxNow)
+            val deltaTx=if(txNow>=previousTx)txNow-previousTx else txNow
+            val deltaRx=if(rxNow>=previousRx)rxNow-previousRx else rxNow
+            monthTx+=deltaTx.coerceAtLeast(0L);monthRx+=deltaRx.coerceAtLeast(0L)
+            prefs.edit().putLong("usageLastRawTx",txNow).putLong("usageLastRawRx",rxNow)
+                .putLong("usageMonthTx",monthTx).putLong("usageMonthRx",monthRx).apply()
+        }
+        val total=if(txNow<0L||rxNow<0L)-1L else monthTx+monthRx
+        return JSONObject().put("monthId",monthId)
+            .put("monthlyTxBytes",if(txNow<0L)-1L else monthTx)
+            .put("monthlyRxBytes",if(rxNow<0L)-1L else monthRx)
+            .put("monthlyTotalBytes",total)
+    }
+
     private fun sendTelemetry() {
         val uid=Process.myUid()
         val txNow=TrafficStats.getUidTxBytes(uid);val rxNow=TrafficStats.getUidRxBytes(uid)
@@ -645,7 +699,12 @@ class MonitorService : Service() {
             Log.w("RemoteCameraService", "Could not query flash availability", error)
             false.also { flashAvailableCache = it }
         }
+        val monthly=updateMonthlyUsage()
         val data=JSONObject().put("type","telemetry").put("txBytesSinceConnect",tx).put("rxBytesSinceConnect",rx)
+            .put("monthId",monthly.optString("monthId"))
+            .put("monthlyTxBytes",monthly.optLong("monthlyTxBytes",-1L))
+            .put("monthlyRxBytes",monthly.optLong("monthlyRxBytes",-1L))
+            .put("monthlyTotalBytes",monthly.optLong("monthlyTotalBytes",-1L))
             .put("txBytesPerSecond",txSpeed).put("rxBytesPerSecond",rxSpeed).put("batteryPercent",percent)
             .put("batteryCharging",charging).put("batteryTempC",temp).put("thermalStatus",thermal)
             .put("androidVersion",Build.VERSION.RELEASE).put("deviceModel",Build.MODEL ?: "Android")
@@ -779,107 +838,28 @@ class MonitorService : Service() {
     }
 
     private fun applySettings(settings: JSONObject) {
-        connectedLocationEnabled = settings.optBoolean("connectedLocationEnabled", false)
-        idleLocationEnabled = settings.optBoolean("idleLocationEnabled", false)
-        connectedInterval = settings.optLong("connectedInterval", 30).coerceIn(10, 3600)
-        idleInterval = settings.optLong("idleInterval", 300).coerceIn(10, 3600)
+        connectedLocationEnabled=settings.optBoolean("connectedLocationEnabled",connectedLocationEnabled)
+        idleLocationEnabled=settings.optBoolean("idleLocationEnabled",idleLocationEnabled)
+        connectedInterval=settings.optLong("connectedInterval",connectedInterval).coerceIn(10,3600)
+        idleInterval=settings.optLong("idleInterval",idleInterval).coerceIn(10,3600)
+        val speakerVolume=settings.optInt("speakerVolume",prefs.getInt("speakerVolume",70)).coerceIn(0,100)
+        val micMode=if(settings.optString("micMode",prefs.getString("micMode","ambient")?:"ambient")=="voice")"voice" else "ambient"
+        val motionPushEnabled=settings.optBoolean("motionPushEnabled",prefs.getBoolean("motionPushEnabled",false))
+        prefs.edit().putBoolean("connectedLocationEnabled",connectedLocationEnabled)
+            .putBoolean("idleLocationEnabled",idleLocationEnabled)
+            .putLong("connectedInterval",connectedInterval).putLong("idleInterval",idleInterval)
+            .putInt("speakerVolume",speakerVolume).putString("micMode",micMode)
+            .putBoolean("motionPushEnabled",motionPushEnabled).apply()
         applyVideoSettings(settings)
-        val micNoise = settings.optInt("micNoise", prefs.getInt("micNoise", 0)).coerceIn(0, 100)
-        val micSensitivity = settings.optInt("micSensitivity", prefs.getInt("micSensitivity", 0)).coerceIn(0, 100)
-        val micGain = settings.optInt("micGain", prefs.getInt("micGain", 100)).coerceIn(0, 100)
-        val speakerVolume = settings.optInt("speakerVolume", prefs.getInt("speakerVolume", 70)).coerceIn(0, 100)
-        val nightMode = settings.optBoolean("nightMode", prefs.getBoolean("nightMode", false))
-        val micMode = settings.optString("micMode", prefs.getString("micMode", "ambient") ?: "ambient")
-            .takeIf { it in setOf("ambient", "balanced", "voice") } ?: "ambient"
-        prefs.edit().putInt("micNoise", micNoise)
-            .putInt("micSensitivity", micSensitivity).putInt("micGain", micGain)
-            .putInt("speakerVolume", speakerVolume).putBoolean("nightMode", nightMode)
-            .putString("micMode", micMode).apply()
-        rtc?.setNoiseSuppressionLevel(micNoise)
-        rtc?.setMicSensitivity(micSensitivity)
-        rtc?.setMicGain(micGain)
-        rtc?.setNightMode(nightMode)
         try {
-            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-            audio.mode = AudioManager.MODE_NORMAL
-            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * speakerVolume / 100.0).toInt(), 0)
-        } catch (_: Exception) {}
-    }
-
-    private suspend fun processCommand(command: JSONObject): Boolean {
-        val name = command.optString("command")
-        val commandId = command.optString("commandId")
-        val payload = command.optJSONObject("payload") ?: JSONObject()
-        var succeeded = true
-        try {
-            when (name) {
-                "location_once" -> requestLocation("manual")
-                "location_settings" -> {
-                    applySettings(payload)
-                    prefs.edit().putBoolean("connectedLocationEnabled", connectedLocationEnabled)
-                        .putBoolean("idleLocationEnabled", idleLocationEnabled)
-                        .putLong("connectedInterval", connectedInterval)
-                        .putLong("idleInterval", idleInterval).apply()
-                }
-                "camera" -> {
-                    val engine = rtc ?: error("映像接続中ではありません。")
-                    val cameraId = payload.optString("cameraId", "")
-                    if (cameraId.isNotBlank() && cameraId != "back" && cameraId != "front") {
-                        engine.selectCamera(cameraId)
-                    } else {
-                        engine.switchCamera(payload.optString("facing", cameraId.ifBlank { "back" }))
-                    }
-                }
-                "torch" -> setTorch(payload.optBoolean("enabled", false))
-                "diagnostics" -> Unit
-                "speaker_volume", "volume" -> {
-                    val percent = payload.optInt("percent", 70).coerceIn(0, 100)
-                    val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                    val stream = AudioManager.STREAM_MUSIC
-                    audio.mode = AudioManager.MODE_NORMAL
-                    val max = audio.getStreamMaxVolume(stream)
-                    audio.setStreamVolume(stream, (max * percent / 100.0).toInt(), 0)
-                }
-                "adaptive_quality" -> applyAdaptiveQuality(payload)
-                "quality", "data_mode" -> applyVideoSettings(payload)
-                "settings_update" -> applySettings(payload)
-                "mic_noise" -> rtc?.setNoiseSuppressionLevel(payload.optInt("strength", 70))
-                "mic_sensitivity" -> rtc?.setMicSensitivity(payload.optInt("percent", 70))
-                "mic_gain" -> rtc?.setMicGain(payload.optInt("percent", 100))
-                "night_mode" -> rtc?.setNightMode(payload.optBoolean("enabled", false))
-                "disconnect" -> {
-                    val sessionId = payload.optString("sessionId", "")
-                    if (sessionId.isNotBlank()) {
-                        closeRtcViewerSession(sessionId)
-                    } else {
-                        synchronized(rtcEngineLock) {
-                            rtc?.dispose()
-                            rtc = null
-                            updateStreamWakeLock(false)
-                        }
-                    }
-                    updateStreamWakeLock(rtc?.hasPeers() == true)
-                    notifyState(if (rtc?.hasPeers() == true) "ほかのWeb端末は監視を継続中" else "監視待機中")
-                }
-                else -> throw IllegalArgumentException("未対応の命令です: " + name)
-            }
-        } catch (e: Exception) {
-            succeeded = false
-            notifyState("命令実行失敗：" + (e.message ?: name))
+            val audio=getSystemService(AUDIO_SERVICE) as AudioManager
+            audio.mode=AudioManager.MODE_NORMAL
+            val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC,(max*speakerVolume/100.0).toInt(),0)
+        } catch(error:Exception) {
+            Log.w("RemoteCameraService","Could not apply speaker volume",error)
         }
-        if (commandId.isNotBlank()) {
-            try {
-                api?.call("ack_command", JSONObject()
-                    .put("deviceId", prefs.getString("deviceId", ""))
-                    .put("deviceSecret", prefs.getString("deviceSecret", ""))
-                    .put("commandId", commandId)
-                    .put("success", succeeded))
-            } catch (_: Exception) {
-                notifyState("命令の結果をGASへ送信できませんでした")
-            }
-        }
-        return succeeded
+        syncMotionMonitorCamera()
     }
 
     private fun handleAblySignal(message: JSONObject) {
@@ -910,40 +890,6 @@ class MonitorService : Service() {
             if (message.optString("_ablyClientId") != "controller-$controllerId") return
             val payload = message.optJSONObject("payload") ?: JSONObject()
             when (message.optString("messageType")) {
-                "command" -> scope.launch {
-                    sessionReplyChannels[sessionId] = replyChannel
-                    val requestId = payload.optString("requestId", "")
-                    val commandName = payload.optString("command", "")
-                    val commandPayload = payload.optJSONObject("payload") ?: JSONObject()
-                    val allowed = commandName in setOf(
-                        "location_once", "location_settings", "camera", "torch", "volume",
-                        "speaker_volume", "diagnostics", "adaptive_quality", "quality",
-                        "data_mode", "settings_update", "mic_noise", "mic_sensitivity",
-                        "mic_gain", "night_mode", "disconnect"
-                    )
-                    val ok = if (requestId.isNotBlank() && allowed) {
-                        processCommand(JSONObject().put("command", commandName).put("payload", commandPayload))
-                    } else false
-                    val acknowledgement = JSONObject()
-                        .put("requestId", requestId)
-                        .put("ok", ok)
-                        .put("message", if (ok) "Androidへ適用しました。" else "命令を適用できませんでした。接続状態を確認してください。")
-                    if (ok && commandName == "diagnostics") {
-                        acknowledgement.put("data", networkInfo()
-                            .put("androidVersion", Build.VERSION.RELEASE)
-                            .put("apiLevel", Build.VERSION.SDK_INT)
-                            .put("deviceModel", Build.MODEL ?: "Android")
-                            .put("rtcControlChannelOpen", rtc?.hasOpenControlChannel() == true)
-                            .put("recentError", lastNetworkError))
-                    }
-                    try {
-                        ablySignal?.publish(replyChannel, sessionId, "ack", acknowledgement)
-                    } catch (error: Exception) {
-                        Log.w("RemoteCameraService", "Realtime command acknowledgement failed", error)
-                    } finally {
-                        sessionReplyChannels.remove(sessionId, replyChannel)
-                    }
-                }
                 "unpair" -> scope.launch {
                     try {
                         synchronized(rtcEngineLock) {
@@ -953,6 +899,7 @@ class MonitorService : Service() {
                             updateStreamWakeLock(false)
                         }
                         prefs.edit().putBoolean("serverPaired", false).apply()
+                        releaseMotionMonitorCamera()
                         notifyState("Web端末からペアリング解除を受信しました")
                         delay(1200L)
                         try { refreshCode() } catch (refreshError: Exception) {
@@ -966,11 +913,13 @@ class MonitorService : Service() {
                 "offer" -> scope.launch {
                     sessionReplyChannels[sessionId] = replyChannel
                     try {
+                        stopMotionMonitorCamera()
                         val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                         if (!cameraGranted || !micGranted) {
                             val reason = "カメラ・マイクの権限を確認してください"
                             publishAblyErrorAndClear(sessionId, reason)
+                            syncMotionMonitorCamera()
                             notifyState("接続できません：" + reason)
                             return@launch
                         }
@@ -1015,6 +964,7 @@ class MonitorService : Service() {
                     } catch (error: Exception) {
                         Log.e("RemoteCameraService", "Ably offer processing failed", error)
                         publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
+                        syncMotionMonitorCamera()
                         notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
                     }
                 }
@@ -1106,6 +1056,7 @@ class MonitorService : Service() {
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         try { updateStreamWakeLock(false) } catch (_: Exception) {}
+        releaseMotionMonitorCamera()
         scope.cancel()
         super.onDestroy()
     }

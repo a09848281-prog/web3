@@ -8,18 +8,18 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.2</title>
-<link rel="stylesheet" href="./app.css?v=3.2.0">
+<title>Remote Camera Web3 · 3.3</title>
+<link rel="stylesheet" href="./app.css?v=3.3.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 <script defer src="./motion-core.js?v=1.2"></script>
 <script defer src="./audio-utils.js?v=1.2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.2.0"></script>
+<script defer src="./app.js?v=3.3.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.2</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.3</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -79,18 +79,12 @@
       </label>
       <div class="audioMeterPanel"><div><b>Androidマイク音声レベル</b><span id="audioLevelText">待機中</span></div><progress id="audioLevel" max="1" value="0"></progress></div>
       <button id="remoteMute" type="button" class="wide" disabled>🔊 Android音声 ON</button>
-      <label>Androidマイク集音モード
-        <select id="micMode"><option value="ambient" selected>環境音重視</option><option value="balanced">バランス</option><option value="voice">声重視</option></select>
-        <small class="fieldHint">集音モードは次回接続から反映します。</small>
-      </label>
-      <label>マイクのノイズ抑制 <output id="micNoiseValue">70%</output>
-        <input id="micNoise" type="range" min="0" max="100" value="70">
-      </label>
-      <label>マイク感度（自動ゲイン要求） <output id="micSensitivityValue">70%</output>
-        <input id="micSensitivity" type="range" min="0" max="100" value="70">
-      </label>
-      <label>マイク送信ゲイン <output id="micGainValue">100%</output>
-        <input id="micGain" type="range" min="0" max="100" value="100">
+      <label>Androidマイク
+        <select id="micMode">
+          <option value="ambient" selected>環境音をそのまま</option>
+          <option value="voice">声を聞き取りやすく</option>
+        </select>
+        <small class="fieldHint">設定はRTC DataChannelで送信し、次回接続時にも適用されます。</small>
       </label>
       <p class="hint">マイクのノイズ抑制・感度は端末が対応する範囲で適用されます。設定値と実際の処理強度が完全に比例するとは限りません。</p>
     </details>
@@ -101,7 +95,10 @@
       <label>検知感度
         <select id="motionSensitivity"><option value="1">高感度</option><option value="2">やや高感度</option><option value="3" selected>標準</option><option value="4">低感度</option><option value="5">最低感度</option></select>
       </label>
-      <button id="motionNotify" type="button" class="wide">検知通知を有効にする</button>
+      <button id="motionNotify" type="button" class="wide">画面を開いている間の通知</button>
+      <label class="check"><input id="motionPushEnabled" type="checkbox"> Android待機中も動体検知する</label>
+      <button id="motionPushNotify" type="button" class="wide">PWAバックグラウンド通知を設定</button>
+      <small class="fieldHint">iPadではホーム画面に追加したPWAを開き、通知を許可してください。</small>
       <button id="motionHistory" type="button" class="wide" disabled>動体検知履歴</button>
       <button id="motionExport" type="button" class="wide" disabled>検知履歴をCSV出力</button>
       <button id="motionClear" type="button" class="wide danger" disabled>検知履歴を削除</button>
@@ -154,7 +151,7 @@
       <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
     </div>
     <section class="telemetry">
-<div><b>Android通信量（接続開始から）</b><span id="deviceTx">送信 --</span><span id="deviceRx">受信 --</span><span id="deviceTxSpeed">送信速度 --</span><span id="deviceRxSpeed">受信速度 --</span><strong id="deviceTotal">合計 --</strong></div>
+<div><b>Android通信量（接続開始から）</b><span id="deviceTx">送信 --</span><span id="deviceRx">受信 --</span><span id="deviceTxSpeed">送信速度 --</span><span id="deviceRxSpeed">受信速度 --</span><strong id="deviceTotal">合計 --</strong><span id="monthDataUsage">今月 --</span></div>
 <div><b>WebRTC通信</b><span id="rtcStats">RTT -- / 損失 --</span><span id="networkSummary">ネットワーク情報待ち</span></div>
 <div><b>Android端末</b><span id="deviceHealth">バッテリー -- / 温度 --</span><button id="deviceInfo" type="button" class="smallAction" disabled>端末情報を詳しく見る</button></div>
 <div><b>ネットワーク診断</b><pre id="diagnosticOutput">接続後に診断情報を表示します。</pre></div>
@@ -172,7 +169,7 @@
 </main>
 <dialog id="pairDialog">
   <form method="dialog" class="dialog">
-    <button class="close" aria-label="閉じる">×</button>
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
     <h2>Androidをペアリング</h2>
     <p>QRコードなら読み取りだけで登録できます。手入力の場合は8桁コードを使います。QRコードと8桁コードは10分で期限切れになります。</p>
     <div class="qrScannerPanel">
@@ -190,7 +187,7 @@
 </dialog>
 <dialog id="historyDialog">
   <form method="dialog" class="dialog">
-    <button class="close" aria-label="閉じる">×</button>
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
     <h2>位置情報履歴</h2>
     <div id="historyRows"></div>
     <button class="wide">閉じる</button>
@@ -198,7 +195,7 @@
 </dialog>
 <dialog id="bookmarkDialog">
   <form method="dialog" class="dialog">
-    <button class="close" aria-label="閉じる">×</button>
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
     <h2>ブックマークレット</h2>
     <p>下のコードをブックマークのURL欄へ登録すると、どのページからでもWeb3を開けます。認証情報はコードに含まれません。</p>
     <textarea id="bookmarkletCode" rows="4" readonly></textarea>
@@ -208,7 +205,7 @@
 </dialog>
 <dialog id="motionDialog">
   <form method="dialog" class="dialog">
-    <button class="close" aria-label="閉じる">×</button>
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
     <h2>動体検知履歴</h2>
     <p>検知時刻と動きの強さのみを記録しています。映像・画像・音声は保存していません。</p>
     <div id="motionRows" class="motionRows"></div>
@@ -217,7 +214,7 @@
 </dialog>
 <dialog id="deviceInfoDialog">
   <form method="dialog" class="dialog">
-    <button class="close" aria-label="閉じる">×</button>
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
     <h2>Android端末情報</h2>
     <p>接続中の端末から受け取った情報です。取得できない項目は表示されません。</p>
     <pre id="deviceInfoOutput" class="deviceInfoOutput">端末接続後に表示します。</pre>

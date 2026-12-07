@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.2
+ * Remote Camera GAS API v3.3
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
@@ -30,7 +30,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.0.0";
+  const version = "3.3.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -129,6 +129,7 @@ function dispatch_(r) {
     case "get_motion_events": return getMotionEvents_(r);
     case "delete_motion_events": return deleteMotionEvents_(r);
     case "get_ice_config": return getIceConfig_(r);
+    case "push_motion": return pushMotion_(r);
     default: throw Error("未対応のAPIです: " + r.action);
   }
 }
@@ -749,60 +750,56 @@ function deleteMotionEvents_(r) {
 }
 
 function iceServers_() {
-  // Public STUN is always available. Optional TURN uses time-limited
-  // coturn REST credentials; the shared secret never leaves Script Properties.
-  const servers = [
+  // TURN is disabled. STUN discovers public candidates; no media relay is used.
+  return [
     { urls: ["stun:stun.l.google.com:19302"] },
     { urls: ["stun:stun1.l.google.com:19302"] }
   ];
-  const props = PropertiesService.getScriptProperties();
-  const rawUrls = String(props.getProperty("TURN_URLS") || "").trim();
-  if (!rawUrls) return servers;
-
-  const urls = rawUrls.split(/[;,\n\r]+/).map(function(value) {
-    return value.trim();
-  }).filter(Boolean);
-  if (!urls.length || urls.some(function(value) {
-    return !/^turns?:/i.test(value);
-  })) {
-    throw Error("TURN_URLSには turn: または turns: で始まるURLを設定してください。");
-  }
-
-  const sharedSecret = String(props.getProperty("TURN_SHARED_SECRET") || "");
-  if (!sharedSecret) {
-    throw Error("TURN_URLSを設定した場合はTURN_SHARED_SECRETも設定してください。");
-  }
-  const configuredTtl = Number(props.getProperty("TURN_CREDENTIAL_TTL_SECONDS") || 3600);
-  if (!Number.isFinite(configuredTtl) || configuredTtl < 300 || configuredTtl > 86400) {
-    throw Error("TURN_CREDENTIAL_TTL_SECONDSは300～86400秒に設定してください。");
-  }
-
-  // coturn REST API: username is "<expiry-unix>:<opaque-id>" and password
-  // is Base64(HMAC-SHA1(username, shared-secret)). Only this temporary
-  // credential is returned to an already authenticated camera/controller.
-  const expiresAt = Math.floor(Date.now() / 1000) + Math.floor(configuredTtl);
-  const username = String(expiresAt) + ":" + Utilities.getUuid();
-  const signature = Utilities.computeHmacSha1Signature(username, sharedSecret);
-  const credential = Utilities.base64Encode(signature);
-  servers.push({ urls: urls, username: username, credential: credential });
-  return servers;
 }
 
 function getIceConfig_(r) {
   authController_(r);
-  const servers = iceServers_();
-  const turnConfigured = servers.some(function(server) {
-    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
-    return urls.some(function(url) { return /^turns?:/i.test(String(url)); });
-  });
-  return { ok: true, iceServers: servers, turnConfigured: turnConfigured, relayAllowed: turnConfigured };
+  return { ok:true, iceServers:iceServers_(), turnConfigured:false, relayAllowed:false };
 }
 
+/** Authenticated Android motion detector -> Ably channel Web Push. */
+function pushMotion_(r) {
+  const deviceId=String(r.deviceId||"");
+  authDevice_(deviceId,String(r.deviceSecret||""));
+  const cache=CacheService.getScriptCache();
+  const throttleKey="motion_push_"+hash_(deviceId).slice(0,24);
+  if(cache.get(throttleKey))return {ok:true,throttled:true};
+  cache.put(throttleKey,"1",20);
 
-/**
- * v3.0 QR claim: pairId is bound to the Android device ID; the 8-digit token
- * is random, hashed at rest, one-use, and expires after ten minutes.
- */
+  const apiKey=String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY")||"");
+  if(apiKey.indexOf(":")<1)throw Error("ABLY_API_KEYが設定されていません。");
+  const controllers=rows_("Controllers").filter(row=>String(row[1])===deviceId&&String(row[5])==="active");
+  let sent=0;
+  controllers.forEach(row=>{
+    const controllerId=String(row[0]||"");
+    if(!/^[A-Za-z0-9-]{20,64}$/.test(controllerId))return;
+    const channel="camera:"+deviceId+":to-controller:"+controllerId;
+    const message={
+      name:"motion",
+      data:{type:"motion",deviceId:deviceId,detectedAt:new Date().toISOString()},
+      extras:{push:{
+        notification:{title:"Remote Camera",body:"Androidカメラが動きを検知しました。",ttl:3600},
+        data:{url:"https://a09848281-prog.github.io/web3/",type:"motion",deviceId:deviceId}
+      }}
+    };
+    const response=UrlFetchApp.fetch("https://main.realtime.ably.net/channels/"+encodeURIComponent(channel)+"/messages",{
+      method:"post",contentType:"application/json",
+      headers:{Authorization:"Basic "+Utilities.base64Encode(apiKey)},
+      payload:JSON.stringify(message),muteHttpExceptions:true
+    });
+    const status=response.getResponseCode();
+    if(status<200||status>=300)throw Error("Ably Push送信失敗（HTTP "+status+"）。AblyチャンネルのPush Ruleを確認してください。");
+    sent++;
+  });
+  log_(deviceId,"motion_push",true,"sent="+sent);
+  return {ok:true,sent:sent};
+}
+
 function pairClaimQr_(r) {
   const deviceId = String(r.deviceId || "");
   const pairId = String(r.pairId || "");
@@ -854,7 +851,7 @@ function ablyToken_(r) {
     if (!controller.controllerId) throw Error("このペアリング情報は新しいQR方式に対応していません。Androidでコードを再発行してください。");
     clientId = "controller-" + controller.controllerId;
     capability[namespace + ":from-controller"] = ["publish"];
-    capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe"];
+    capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe", "push-subscribe"];
   }
   const apiKey = String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY") || "");
   const splitAt = apiKey.indexOf(":");

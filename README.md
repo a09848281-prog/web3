@@ -1,55 +1,48 @@
-# Remote Camera Web3 3.2
+# Remote Camera Web3 3.3
 
-Androidスマートフォンをカメラにし、iPad / PC のWeb・PWAから遠隔監視するサービス基盤です。旧 `web2` は変更せず参照用として保持しています。
+Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠隔監視する個人向け監視システムです。旧 `web2` は変更せず参照用として保持します。
 
-> **開発状態:** 3.2のコード変更・自動テスト・APKビルドを確認する段階です。CI成功は実機での映像・音声・別ネットワーク接続を保証するものではありません。
+> **開発状態:** 3.3の自動検査とDebug APKビルドを実施する段階です。CI成功はGalaxy A22・iPad Safari・別ネットワーク上での実動作を保証しません。
 
 ## アーキテクチャ
 
 - Android: Kotlin APK + Foreground Service
-- Viewer: HTML / CSS / JavaScript、レスポンシブWeb・PWA
-- Pairing: QRコードまたは8桁コード。1回限り、10分有効
-- Realtime signalling / idle commands: Ably Pub/Sub（WebSocket系のリアルタイム通信）
-- Connected controls: WebRTC DataChannel
-- Media: WebRTC + trickle ICE。STUNを使用し、任意TURNを設定可能
-- Management: Google Apps Script + Google Sheets（登録・認証・設定・履歴などの管理メタデータ）
+- Viewer: HTML / CSS / JavaScript、Web・PWA・ブックマークレット
+- Pairing: QRコードまたは8桁コード、1回限り・10分有効
+- Signalling: Ably Pub/Sub（offer / answer / ICE / hangup / unpair）
+- Connected controls: WebRTC DataChannel（通常操作・ACK・テレメトリ）
+- Media: WebRTC + STUNによる直接ICE接続
+- Management: Google Apps Script + Google Sheets
 - Hosting / build: GitHub Pages / GitHub Actions
 
-## 通信の役割
+## 通信経路
 
-1. **GAS** は初回登録、ペアリング、Ably短命JWT、設定・位置履歴などの管理を担当します。
-2. **Ably** はWebSocket系のリアルタイム経路です。接続前の命令、接続要求、SDP / ICE、命令応答を運びます。通常のWeb操作をGASのCommands表へ逐次登録する方式は使いません。
-3. **WebRTC DataChannel** は映像接続後の高頻度コントロールとテレメトリに使います。
-4. AndroidはDataChannelが開いていない間、登録状態・設定・失効を確認するためGASへ低頻度（標準60秒間隔）で確認します。リアルタイム命令を待つためのGASポーリングではありません。
-
-映像・音声そのものはAblyやGASを通りません。Google Sheetsへメディアを保存しません。
+1. **GAS** は端末登録、ペアリング、権限確認、5分有効のAbly JWT、位置履歴などの管理を担当します。
+2. **Ably** は接続要求とSDP / ICEなどのセッションシグナリングを運びます。通常のAndroid操作命令はAblyへ送らず、GASのCommands表もリアルタイム操作には使いません。
+3. **WebRTC DataChannel** は接続後のカメラ切替、ライト、音量、画質、位置取得、設定、ACK、通信統計を運びます。
+4. RTC未接続中は、AndroidがGASへ標準60秒間隔で登録・ペアリング失効状態を確認します。接続中はDataChannelの統計を送るため、このGAS確認は停止します。
+5. **Ably Push** は待機中の動体検知通知だけに利用します。Androidは低解像度の画像サンプルを端末内で比較し、検知したときに「動きを検知しました」という通知だけを送ります。画像・映像・音声は送信・保存しません。
 
 ## 機能
 
-ライブ映像、受信映像のネイティブサイズ表示（表示領域に収まらない場合だけ縮小）、画質・FPS・通信量モード、カメラ切替、ライト、ズーム、双方向音声、PTT・送話ロック、音量・マイク調整、動体検知、位置情報・地図・履歴、端末診断、通信量・RTC統計、自動再接続、3ビューアー、ブックマークレットを含みます。
+ライブ映像、元解像度優先の表示、画質/FPS/通信量モード、カメラ切替、ライト、ズーム、双方向音声、PTT、シンプルなマイク設定、動体検知、PWA通知、位置情報/地図/履歴、端末診断、通信量統計、自動再接続、最大3ビューアー、ブックマークレット。
 
-Androidアプリでは開始時刻・終了時刻を `HH:mm:ss` で指定できます。日付をまたぐ予約も扱います。「今すぐ開始」も利用できます。
+Androidアプリでは開始・終了時刻を `HH:mm:ss` で指定できます。日付をまたぐ予約と「今すぐ開始」に対応します。通知欄の「監視を停止」からForeground Serviceを停止できます。
 
-## セキュリティと通信制限
+## セットアップ
 
-- Ably API Keyの秘密部分はApps Script Script Propertiesの `ABLY_API_KEY` のみに置きます。
-- TURNを使う場合、共有秘密は `TURN_SHARED_SECRET` に保存し、GASが短命のcoturn REST認証情報を生成します。
-- TURN未設定時はSTUNによる直接ICE接続です。NAT / ファイアウォール次第で接続できないネットワークがあり、全環境での接続は保証しません。
-- Ablyはメディア中継をしません。TURNを設定した場合だけTURNサーバーがメディアを中継します。
+手順は [`docs/SETUP.md`](docs/SETUP.md) を参照してください。25項目の監査記録は [`docs/BUG-AUDIT-3.3.md`](docs/BUG-AUDIT-3.3.md) にあります。
+
+## ネットワーク制約
+
+- TURN / SFU / メディア中継サーバーは使用しません。STUNで直接接続します。
+- AblyはシグナリングとPushのみで、映像・音声を中継しません。
+- NAT・キャリア網・ファイアウォールの組合せによっては、別ネットワーク間のWebRTC接続に失敗します。全ネットワークでの接続は保証できません。
 - Firebase / FCM、独自VPS、Socket.IOサーバーは使いません。
 
-## セットアップと監査
+## 重要な制約
 
-1. [セットアップ手順](docs/SETUP.md)
-2. [通信プロトコル](docs/PROTOCOL.md)
-3. [実装計画](docs/IMPLEMENTATION-PLAN.md)
-4. [3.2不具合・リスク監査（20項目）](docs/BUG-AUDIT-3.2.md)
-
-公開設定の `config.json` にはGASの `/exec` URLなど公開してよい値だけを入れます。Ably API Secret、TURN共有秘密、端末秘密、controllerTokenはコミットしないでください。
-
-## ブランチ方針
-
-- 開発: `feature/v3.0-ably-qr-p2p`
-- 統合: `main`
-- 旧 `web2` repoは参照専用。変更しません。
-- 実機試験を終える前にmainへ統合・正式配布しないでください。
+- iPadでバックグラウンドPushを受け取るには、対応iPadOSのホーム画面に追加したPWAから通知設定を行う必要があります。通常のSafariタブでは通知できない場合があります。
+- 動体検知は待機中のカメラを使用するため、RTC映像配信中は停止します。
+- Androidの強制停止、OSによるサービス終了、端末再起動後の自動復帰は保証されません。
+- Debug APKはテスト用です。既存Debug版からの更新で署名不一致になる場合があります。アプリを削除する前に、既存のペアリング情報を保護してください。

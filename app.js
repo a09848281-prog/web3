@@ -7,7 +7,7 @@ const S = {
   cfg: null,
   apiVersion: "",
   ably: null, ablyDeviceId: "", ablySendChannel: null, ablyReceiveChannel: null, ablySubscribed: false,
-  ablyReady: null, ablySeenMessages: new Set(), ablyPendingCommands: new Map(), pendingRemoteIce: [], pairQrStream: null, pairQrTimer: null, pairBarcodeDetector: null, pairQrBusy: false,
+  ablyReady: null, ablySeenMessages: new Set(), dcPendingCommands: new Map(), pendingRemoteIce: [], pairQrStream: null, pairQrTimer: null, pairBarcodeDetector: null, pairQrBusy: false,
   lastGasTimingMs: null,
   devices: [],
   device: null,
@@ -26,7 +26,7 @@ const S = {
   followMap: true,
   locationRefreshTimer: null,
   deviceTelemetry: null,
-  deviceDiagnostics: null, control: null, statsTimer: null, statsLast: null, reconnectTimer: null, reconnectAttempts: 0, everConnected: false, torchEnabled: false, reservationTimer: null,
+  deviceDiagnostics: null, control: null, statsTimer: null, statsLast: null, reconnectTimer: null, reconnectAttempts: 0, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false,
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   motion: { enabled: false, sensitivity: 3, timer: null, previous: null, streak: 0, lastEventAt: 0, sendingDevices: new Set(), retryTimer: null },
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
@@ -800,10 +800,16 @@ async function ensureAblyInternal(device) {
     S.ablyDeviceId = ""; S.ablySubscribed = false;
   }
   if (!S.ably) {
-    const sdk = await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/+esm");
-    const createClient = sdk.createClient || sdk.default?.createClient;
+    const sdk=await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/+esm");
+    const createClient=sdk.createClient||sdk.default?.createClient;
+    let Push=null;
+    try{
+      const pushSdk=await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/push/+esm");
+      Push=pushSdk.Push||pushSdk.default?.Push||null;
+    }catch(pushError){console.warn("Ably Push SDK is unavailable; normal RTC signalling remains enabled",pushError);}
     if (typeof createClient !== "function") throw Error("Ably Pub/Sub Device SDKを読み込めませんでした。");
-    S.ably = createClient({
+    S.ably=createClient({
+      ...(Push?{plugins:{Push},pushServiceWorkerUrl:new URL("./sw.js",location.href).pathname}:{}),
       authCallback: async (_params, callback) => {
         try {
           const token = await api("ably_token", { role:"controller", deviceId:device.deviceId, controllerToken:device.controllerToken });
@@ -848,27 +854,6 @@ async function publishAblySignal(messageType, payload) {
   await S.ablySendChannel.publish("signal", makeSignalEnvelope(messageType, payload));
 }
 
-async function sendAblyCommand(command, payload = {}) {
-  const device = S.device;
-  if (!device) throw Error("Android端末をペアリングしてください。");
-  await ensureAbly(device);
-  const requestId = rid();
-  const sessionId = rid();
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      S.ablyPendingCommands.delete(requestId);
-      reject(Error("Androidから応答がありません。待機状態とネットワークを確認してください。"));
-    }, command === "location_once" ? 30000 : 15000);
-    S.ablyPendingCommands.set(requestId, { sessionId, timeout, resolve, reject });
-    const envelope = makeSignalEnvelope("command", { requestId, command, payload }, sessionId);
-    S.ablySendChannel.publish("signal", envelope).catch(error => {
-      clearTimeout(timeout);
-      S.ablyPendingCommands.delete(requestId);
-      reject(error);
-    });
-  });
-}
-
 async function publishAblyDeviceEvent(messageType, payload = {}) {
   const device = S.device;
   if (!device) throw Error("Android端末をペアリングしてください。");
@@ -890,16 +875,6 @@ async function handleAblySignal(data) {
   S.ablySeenMessages.add(message.messageId);
   if (S.ablySeenMessages.size > 500) S.ablySeenMessages.delete(S.ablySeenMessages.values().next().value);
   const peer = S.pc, payload = message.payload || {};
-  if (message.messageType === "ack") {
-    const requestId = String(payload.requestId || "");
-    const pending = S.ablyPendingCommands.get(requestId);
-    if (!pending || pending.sessionId !== message.sessionId) return;
-    clearTimeout(pending.timeout);
-    S.ablyPendingCommands.delete(requestId);
-    if (payload.ok === true) pending.resolve(payload.data ?? true);
-    else pending.reject(Error(payload.message || "Androidで命令を適用できませんでした。"));
-    return;
-  }
   if (message.sessionId !== S.session) return;
   if (message.messageType === "answer" && peer && !peer.remoteDescription) {
     const description = payload.description;
@@ -916,6 +891,20 @@ async function handleAblySignal(data) {
   else if (message.messageType === "hangup") { toast("Androidから切断されました。"); await disconnect(false, false, false); }
 }
 
+async function enablePushNotifications(){
+  if(!S.device)throw Error("先にAndroid端末をペアリングしてください。");
+  if(!("serviceWorker" in navigator)||!("PushManager" in window))throw Error("このブラウザーはWeb Pushに対応していません。");
+  await navigator.serviceWorker.register("./sw.js");
+  await ensureAbly(S.device);
+  if(!S.ably?.push)throw Error("Ably Pushプラグインを読み込めませんでした。通常のRTC接続は利用できます。");
+  await S.ably.connection.whenState("connected");
+  await S.ably.push.activate();
+  const channel=S.ably.channels.get(S.device.receiveChannel);
+  await channel.push.subscribeClient();
+  storageSet("rc_web3_push_"+S.device.deviceId,"enabled");
+  $("motionPushNotify").textContent="PWA通知 有効";
+  toast("バックグラウンド通知を有効にしました。");
+}
 function decodePairQrUrl(value) {
   const url = new URL(value, window.location.href);
   if (url.origin !== window.location.origin || !url.hash.startsWith("#pair=")) {
@@ -1217,12 +1206,18 @@ async function connect(automatic = false) {
     try {
       const iceConfig = await api("get_ice_config", { controllerToken:device.controllerToken, deviceId:device.deviceId });
       if (!S.device || S.device.deviceId !== device.deviceId) throw Error("接続先端末が変更されました。");
-      if (Array.isArray(iceConfig.iceServers) && iceConfig.iceServers.length) S.iceServers = iceConfig.iceServers;
+      if(Array.isArray(iceConfig.iceServers)&&iceConfig.iceServers.length){
+        S.iceServers=iceConfig.iceServers.filter(server=>{
+          const urls=Array.isArray(server.urls)?server.urls:[server.urls];
+          return urls.some(url=>typeof url==="string"&&url.toLowerCase().startsWith("stun:"));
+        }).map(server=>({urls:(Array.isArray(server.urls)?server.urls:[server.urls]).filter(url=>String(url).toLowerCase().startsWith("stun:"))}));
+      }
+      if(!S.iceServers.length)S.iceServers=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"}];
     } catch (iceError) {
       console.warn("STUN configuration unavailable; continue with public STUN", iceError);
       S.iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
     }
-    const pc = new RTCPeerConnection({ iceServers: S.iceServers });
+    const pc = new RTCPeerConnection({ iceServers:S.iceServers,iceCandidatePoolSize:4,iceTransportPolicy:"all" });
     S.pc = pc;
     const control = pc.createDataChannel("remote-control", { ordered: true });
     S.control = control;
@@ -1234,7 +1229,7 @@ async function connect(automatic = false) {
       $("streamState").textContent = "映像・音声・DataChannel接続中";
       startRtcStats();
       startVideoWatchdog(pc);
-      sendControl("settings_update", readLiveSettings());
+      sendDataChannelCommand("settings_update",readLiveSettings()).catch(error=>console.warn("Initial Android settings could not be applied",error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
       $("keepAwake").disabled = false;
@@ -1250,6 +1245,7 @@ async function connect(automatic = false) {
       S.pttLocked = false;
       $("pttLock").textContent = "送話ロック OFF";
       $("pttLock").classList.remove("active");
+      rejectPendingDataChannelCommands("RTC DataChannelが切断されました。");
       stopRtcStats();
       status("制御チャネル切断");
       if (S.pc === pc && S.everConnected && !S.manualDisconnect) scheduleReconnect(pc);
@@ -1366,26 +1362,21 @@ async function connect(automatic = false) {
     $("connect").disabled = !S.device || !!S.pc;
   }
 }
-function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = null) {
-  if (S.manualDisconnect || S.reconnectTimer || !S.everConnected || !S.device) return;
-  const waits = [2500, 5000, 10000, 15000, 20000];
-  if (S.reconnectAttempts >= waits.length) {
-    toast("自動再接続を5回試しました。回線とAndroidの待機状態を確認してください。");
-    return;
-  }
-  const attempt = S.reconnectAttempts + 1;
-  const wait = initialWait === null ? waits[S.reconnectAttempts] : initialWait;
-  status("再接続を準備中");
-  $("streamState").textContent = "再接続 " + attempt + "/" + waits.length;
-  S.reconnectTimer = setTimeout(async () => {
-    S.reconnectTimer = null;
-    if (S.manualDisconnect || !S.device || (expectedPc && S.pc !== expectedPc)) return;
-    if (expectedPc && expectedPc.connectionState === "connected" && !forceReconnect) return;
-    S.reconnectAttempts = attempt;
-    const ok = await connect(true);
-    if (!ok && !S.reconnectTimer) scheduleReconnect(null);
-  }, wait);
+function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
+  if(S.manualDisconnect||S.reconnectTimer||!S.device)return;
+  const waits=[1500,3000,5000,10000,20000,30000,45000,60000],attempt=S.reconnectAttempts+1;
+  const wait=initialWait===null?waits[Math.min(S.reconnectAttempts,waits.length-1)]:initialWait;
+  status("再接続を準備中");$("streamState").textContent="再接続 "+attempt+"回目（自動継続）";
+  S.reconnectTimer=setTimeout(async()=>{
+    S.reconnectTimer=null;
+    if(S.manualDisconnect||!S.device||(expectedPc&&S.pc!==expectedPc))return;
+    if(expectedPc&&expectedPc.connectionState==="connected"&&!forceReconnect)return;
+    S.reconnectAttempts=attempt;
+    const ok=await connect(true);
+    if(!ok&&!S.reconnectTimer)scheduleReconnect(null);
+  },wait);
 }
+
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
   if (sendCommand) {
     S.manualDisconnect = true;
@@ -1400,20 +1391,12 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   const device = S.device;
   const sessionId = S.session;
   const old = S.pc;
-  if (notifyRemote && old && device && sessionId) {
-    const channelOpen = S.control && S.control.readyState === "open";
-    if (channelOpen) sendControl("disconnect", {});
-    try {
-      await publishAblySignal("hangup", {});
-    } catch (error) {
-      console.warn("Ably hangup signal failed", error);
-      if (!channelOpen) {
-        try { await sendAblyCommand("disconnect", { sessionId });
-        } catch (commandError) { console.warn("Realtime session disconnect fallback failed", commandError); }
-      }
-    }
+  if(notifyRemote&&old&&device&&sessionId){
+    try{await publishAblySignal("hangup",{});}
+    catch(error){console.warn("Ably hangup signal failed",error);}
   }
 
+  rejectPendingDataChannelCommands();
   stopRtcStats();
   stopVideoWatchdog();
   stopSessionClock();
@@ -1493,18 +1476,20 @@ async function loadSettings() {
     deviceId: device.deviceId
   });
   if (!S.device || S.device.deviceId !== device.deviceId) return;
-  const settings = result.settings || {};
+  const settings = { ...(result.settings || {}) };
+  try {
+    const cached = storageGet("rc_live_settings_" + device.deviceId);
+    if (cached) Object.assign(settings, JSON.parse(cached));
+  } catch (error) { console.warn("Cached settings could not be restored", error); }
   $("quality").value = settings.quality || "720";
   $("dataMode").value = settings.dataMode || "standard";
   $("connectedLoc").checked = !!settings.connectedLocationEnabled;
   $("idleLoc").checked = !!settings.idleLocationEnabled;
   $("connectedInterval").value = String(settings.connectedInterval || 30);
   $("idleInterval").value = String(settings.idleInterval || 300);
-  $("micNoise").value=String(settings.micNoise ?? 0);
-  $("micSensitivity").value=String(settings.micSensitivity ?? 0);
-  $("micGain").value=String(settings.micGain ?? 100);
   $("androidSpeakerVolume").value=String(settings.speakerVolume ?? 70);
-  $("micMode").value=["ambient","balanced","voice"].includes(settings.micMode) ? settings.micMode : "ambient";
+  $("micMode").value=settings.micMode==="voice"?"voice":"ambient";
+  $("motionPushEnabled").checked=settings.motionPushEnabled===true;
   const storedReceive = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedReceive === null ? 70 : Number(storedReceive), false);
   $("nightMode").checked=storageGet(nightViewStorageKey()) === "true";
@@ -1514,60 +1499,42 @@ async function loadSettings() {
   applyAspectRatio($("aspectRatio").value);
   updateSliderLabels();
 }
-function queueDeviceSettingsSave(device, settings) {
-  const work = () => api("save_settings", {
-    controllerToken: device.controllerToken,
-    deviceId: device.deviceId,
-    settings: settings
-  });
-  const next = S.settingsSaveQueue.catch(() => {}).then(work);
-  S.settingsSaveQueue = next.catch(() => {});
-  return next;
+async function saveSettings(){
+  const device=S.device;
+  if(!device)return toast("Android端末をペアリングしてください。");
+  const settings=readLiveSettings();
+  try{storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings));}catch(error){console.warn("Could not cache settings",error);}
+  if(S.control?.readyState==="open"){
+    await sendDataChannelCommand("settings_update",settings);
+    toast("Android設定をRTC DataChannelで反映しました。");
+  }else toast("設定を保存しました。Androidへの反映はRTC接続後に行います。");
 }
-
-async function saveSettings() {
-  const device = S.device;
-  if (!device) return toast("Android端末をペアリングしてください。");
-  const settings = {
-    quality: $("quality").value,
-    dataMode: $("dataMode").value,
-    fps: Number($("fps").value),
-    aspectRatio: $("aspectRatio").value,
-    connectedLocationEnabled: $("connectedLoc").checked,
-    idleLocationEnabled: $("idleLoc").checked,
-    connectedInterval: Number($("connectedInterval").value),
-    idleInterval: Number($("idleInterval").value),
-    micNoise:Number($("micNoise").value), micSensitivity:Number($("micSensitivity").value),
-    micGain:Number($("micGain").value), speakerVolume:Number($("androidSpeakerVolume").value),
-    micMode:$("micMode").value
-  };
-  if(S.control?.readyState==="open") {
-    if (!sendControl("settings_update",settings)) throw Error("DataChannelへの設定送信に失敗しました。");
-    try { storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings)); }
-    catch (storageError) { console.warn("Local setting cache unavailable", storageError); }
-    queueDeviceSettingsSave(device, settings)
-      .then(()=>toast(settings.micMode !== "ambient" ? "設定を保存しました。マイク集音モードは次回接続から反映します。" : "設定をDataChannelで反映し、GASへ保存しました。"))
-      .catch(error=>toast("設定は反映済みですが、GAS保存に失敗しました: "+error.message));
-  } else {
-    await queueDeviceSettingsSave(device, settings);
-    if (S.device && S.device.deviceId === device.deviceId) {
-      await sendAblyCommand("location_settings", settings);
+function sendControl(name,payload={},requestId=rid()){
+  if(!S.control||S.control.readyState!=="open")return false;
+  try{S.control.send(JSON.stringify({type:"command",command:name,requestId,payload}));return requestId;}
+  catch(error){console.warn("DataChannel send failed",error);return false;}
+}
+function sendDataChannelCommand(name,payload={},timeoutMs=12000){
+  if(!S.control||S.control.readyState!=="open")return Promise.reject(Error("RTC DataChannelが未接続です。接続後に操作してください。"));
+  const requestId=rid();
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{S.dcPendingCommands.delete(requestId);reject(Error("Androidから応答がありません。通信状態を確認してください。"));},timeoutMs);
+    S.dcPendingCommands.set(requestId,{timer,resolve,reject});
+    if(!sendControl(name,payload,requestId)){
+      clearTimeout(timer);S.dcPendingCommands.delete(requestId);reject(Error("RTC DataChannelへの送信に失敗しました。"));
     }
-    toast("設定を保存し、Ably経由でAndroidへ反映しました。");
-  }
+  });
 }
-function sendControl(name,payload={}) {
-  if(!S.control||S.control.readyState!=="open"){toast("DataChannelが未接続です。");return false;}
-  try {
-    S.control.send(JSON.stringify({type:"command",command:name,requestId:rid(),payload}));
-    return true;
-  } catch (error) {
-    console.warn("DataChannel send failed", error);
-    toast("DataChannelへの送信に失敗しました。");
-    return false;
-  }
+function rejectPendingDataChannelCommands(reason="RTC DataChannelが切断されました。"){
+  for(const [id,pending] of S.dcPendingCommands){clearTimeout(pending.timer);pending.reject(Error(reason));S.dcPendingCommands.delete(id);}
 }
-function readLiveSettings(){return {quality:$("quality").value,dataMode:$("dataMode").value,fps:Number($("fps").value),aspectRatio:$("aspectRatio").value,micNoise:Number($("micNoise").value),micSensitivity:Number($("micSensitivity").value),micGain:Number($("micGain").value),speakerVolume:Number($("androidSpeakerVolume").value),micMode:$("micMode").value};}
+function readLiveSettings(){return {
+  quality:$("quality").value,dataMode:$("dataMode").value,fps:Number($("fps").value),
+  aspectRatio:$("aspectRatio").value,connectedLocationEnabled:$("connectedLoc").checked,
+  idleLocationEnabled:$("idleLoc").checked,connectedInterval:Number($("connectedInterval").value),
+  idleInterval:Number($("idleInterval").value),speakerVolume:Number($("androidSpeakerVolume").value),
+  micMode:$("micMode").value,motionPushEnabled:$("motionPushEnabled").checked
+};}
 function bytesText(value){const b=Math.max(0,Number(value)||0);if(b<1024)return b.toFixed(0)+" B";if(b<1048576)return (b/1024).toFixed(1)+" KB";return (b/1048576).toFixed(2)+" MB";}
 function renderDeviceInfo() {
   const telemetry = S.deviceTelemetry || {};
@@ -1598,9 +1565,14 @@ function renderDeviceInfo() {
   $("deviceInfoOutput").textContent = JSON.stringify(safe, null, 2);
 }
 
-function updateSliderLabels(){$("androidSpeakerVolumeValue").value=$("androidSpeakerVolume").value+"%";$("micNoiseValue").value=$("micNoise").value+"%";$("micSensitivityValue").value=$("micSensitivity").value+"%";$("micGainValue").value=$("micGain").value+"%";$("receiveVolumeValue").value=S.receiveVolume+"%";}
+function updateSliderLabels(){$("androidSpeakerVolumeValue").value=$("androidSpeakerVolume").value+"%";$("receiveVolumeValue").value=S.receiveVolume+"%";}
 function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;}
- if(d.type==="ack"){$("networkSummary").textContent=d.message||(d.ok?"Android受信済み":"適用失敗");if(!d.ok)toast(d.message||"Android側で適用失敗");}
+ if(d.type==="ack"){
+    $("networkSummary").textContent=d.message||(d.ok?"Android受信済み":"適用失敗");
+    const requestId=String(d.requestId||""),pending=S.dcPendingCommands.get(requestId);
+    if(pending){clearTimeout(pending.timer);S.dcPendingCommands.delete(requestId);if(d.ok===true)pending.resolve(d.message||true);else pending.reject(Error(d.message||"Android側で適用失敗"));}
+    if(!d.ok)toast(d.message||"Android側で適用失敗");
+  }
  else if(d.type==="camera_capabilities"){
   const select=$("camera");
   const cameras=Array.isArray(d.cameras)?d.cameras:[];
@@ -1628,6 +1600,9 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   $("deviceTxSpeed").textContent="送信速度 "+(Number(d.txBytesPerSecond)<0?"取得不可":bytesText(d.txBytesPerSecond)+"/s");
   $("deviceRxSpeed").textContent="受信速度 "+(Number(d.rxBytesPerSecond)<0?"取得不可":bytesText(d.rxBytesPerSecond)+"/s");
   $("deviceTotal").textContent="合計 "+(tx<0||rx<0?"取得不可":bytesText(tx+rx));
+   const monthTotal=Number(d.monthlyTotalBytes);
+   $("monthDataUsage").textContent="今月 "+(monthTotal<0||!Number.isFinite(monthTotal)?"取得不可":bytesText(monthTotal));
+   $("monthDataUsage").title="送信 "+bytesText(Number(d.monthlyTxBytes)||0)+" / 受信 "+bytesText(Number(d.monthlyRxBytes)||0)+(d.monthId?" / "+d.monthId:"");
   const charging=d.batteryCharging===true?"・充電中":"";
   const thermal=d.thermalStatus>=4?"・高温注意":"";
   $("deviceHealth").textContent=(d.deviceModel||"Android")+" / 電池 "+(d.batteryPercent>=0?d.batteryPercent+"%":"--")+charging+" / 温度 "+(d.batteryTempC>=0?d.batteryTempC+"℃":"--")+thermal;
@@ -1735,16 +1710,10 @@ function startRtcStats() {
   update();
   S.statsTimer = setInterval(update, 2000);
 }
-async function command(name,payload={}) {
-  if (!S.device) throw Error("Android端末をペアリングしてください。");
-  if (S.control?.readyState === "open") {
-    if (!sendControl(name,payload)) throw Error("DataChannelへの送信に失敗しました。");
-    toast("DataChannelでAndroidへ直接送信しました。");
-    return true;
-  }
-  const result = await sendAblyCommand(name,payload);
-  toast("Ablyリアルタイム通信でAndroidへ送信しました。");
-  return result;
+async function command(name,payload={}){
+  if(!S.device)throw Error("Android端末をペアリングしてください。");
+  if(S.control?.readyState!=="open")throw Error("RTC DataChannelが未接続です。接続してから操作してください。");
+  return await sendDataChannelCommand(name,payload);
 }
 
 async function unpairSelectedDevice() {
@@ -1837,22 +1806,32 @@ function applyAspectRatio(value) {
     pane.style.maxHeight = "calc(100vh - 220px)";
   }
 }
-async function toggleFullscreen() {
-  const pane = $("videoPane");
-  try {
-    if (document.fullscreenElement || document.webkitFullscreenElement) {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-      return;
+function updateFullscreenButton(){
+  const active=!!(document.fullscreenElement||document.webkitFullscreenElement||$("remoteVideo")?.webkitDisplayingFullscreen||S.fullscreenFallback);
+  $("fullscreen").textContent=active?"全画面を終了":"全画面";
+}
+async function toggleFullscreen(){
+  const pane=$("videoPane"),video=$("remoteVideo");
+  try{
+    if(S.fullscreenFallback){
+      S.fullscreenFallback=false;pane.classList.remove("fullscreen-fallback");document.body.classList.remove("fullscreen-open");
+      updateFullscreenButton();restoreRemotePlayback();return;
     }
-    if (pane.requestFullscreen) await pane.requestFullscreen();
-    else if (pane.webkitRequestFullscreen) pane.webkitRequestFullscreen();
-    else if ($("remoteVideo").webkitEnterFullscreen) $("remoteVideo").webkitEnterFullscreen();
-    else toast("このブラウザーでは全画面表示を利用できません。");
-  } catch (error) {
-    toast("全画面表示に失敗しました: " + (error.message || "ブラウザーの制限"));
+    if(document.fullscreenElement||document.webkitFullscreenElement){
+      if(document.exitFullscreen)await document.exitFullscreen();else if(document.webkitExitFullscreen)await document.webkitExitFullscreen();
+      updateFullscreenButton();return;
+    }
+    if(pane.requestFullscreen)await pane.requestFullscreen();
+    else if(pane.webkitRequestFullscreen)await pane.webkitRequestFullscreen();
+    else if(video.webkitEnterFullscreen)await video.webkitEnterFullscreen();
+    else throw Error("Fullscreen API unavailable");
+    updateFullscreenButton();
+  }catch(error){
+    S.fullscreenFallback=true;pane.classList.add("fullscreen-fallback");document.body.classList.add("fullscreen-open");
+    updateFullscreenButton();restoreRemotePlayback();
   }
 }
+
 async function refreshLatestLocation() {
   const device = S.device;
   if (!device) return;
@@ -2019,11 +1998,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   $("refresh").addEventListener("click", refreshDeviceList);
   $("pair").addEventListener("click", () => $("pairDialog").showModal());
+  document.addEventListener("click",event=>{
+    const button=event.target.closest("[data-dialog-close]");if(!button)return;
+    event.preventDefault();const dialog=button.closest("dialog");if(dialog?.open)dialog.close();
+  });
   $("unpair").addEventListener("click", () => unpairSelectedDevice());
   $("claim").addEventListener("click", claimDevice);
   $("pairScanStart").addEventListener("click", startPairQrScanner);
   $("pairScanStop").addEventListener("click", stopPairQrScanner);
   $("pairDialog").addEventListener("close", stopPairQrScanner);
+  $("pairDialog").addEventListener("cancel",stopPairQrScanner);
   $("connect").addEventListener("click", () => connect(false));
   $("disconnect").addEventListener("click", () => disconnect(true));
   $("ptt").addEventListener("pointerdown", event => {
@@ -2086,9 +2070,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("fullscreen").addEventListener("click", toggleFullscreen);
   $("motionEnabled").addEventListener("change", saveMotionSettings);
   $("motionSensitivity").addEventListener("change", saveMotionSettings);
-  window.addEventListener("online", () => {
-    if (S.device) flushMotionEvents(S.device).catch(error => console.warn("Motion retry after network recovery failed", error));
+  window.addEventListener("online",()=>{
+    if(S.device){
+      flushMotionEvents(S.device).catch(error=>console.warn("Motion retry after network recovery failed",error));
+      if(S.everConnected&&!S.manualDisconnect&&S.pc?.connectionState!=="connected")scheduleReconnect(S.pc,true,500);
+    }
   });
+  window.addEventListener("offline",()=>{if(S.pc)status("ネットワーク復帰を待機中");});
   if (!S.motion.retryTimer) {
     S.motion.retryTimer = setInterval(() => {
       if (navigator.onLine && S.device) {
@@ -2097,6 +2085,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }, 30000);
   }
   $("motionNotify").addEventListener("click", enableMotionNotifications);
+  $("motionPushNotify").addEventListener("click",()=>enablePushNotifications().catch(error=>toast("通知設定に失敗しました: "+error.message)));
   $("motionHistory").addEventListener("click", () => loadMotionHistory().catch(error => toast(error.message)));
   $("motionExport").addEventListener("click", () => exportMotionCsv().catch(error => toast(error.message)));
   $("motionClear").addEventListener("click", () => clearMotionHistory().catch(error => toast(error.message)));
@@ -2131,8 +2120,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       restoreRemotePlayback();
     }, 180);
   };
-  document.addEventListener("fullscreenchange", restoreAfterViewportChange);
-  document.addEventListener("webkitfullscreenchange", restoreAfterViewportChange);
+  document.addEventListener("fullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
+  document.addEventListener("webkitfullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
   $("remoteVideo").addEventListener("webkitendfullscreen", restoreAfterViewportChange);
   window.addEventListener("pageshow", restoreAfterViewportChange);
   window.addEventListener("resize", () => {
@@ -2157,12 +2146,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("fps").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
   $("aspectRatio").addEventListener("change", () => { applyAspectRatio($("aspectRatio").value); saveSettings().catch(error => toast(error.message)); });
   $("androidSpeakerVolume").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
-  ["androidSpeakerVolume","micNoise","micSensitivity","micGain"].forEach(id=>$(id).addEventListener("input",updateSliderLabels));
+  $("androidSpeakerVolume").addEventListener("input",updateSliderLabels);
   $("receiveVolume").addEventListener("input", event => setReceiveVolume(event.target.value, true));
-  $("micMode").addEventListener("change", () => {
-    saveSettings().then(() => toast("マイク集音モードは次回接続から反映します。"))
-      .catch(error => toast(error.message));
-  });
+  // Microphone mode is stored locally and sent by DataChannel when connected.
   $("diagnostics").addEventListener("click",()=>command("diagnostics").then(data=>{
     if(data && typeof data === "object"){
       S.deviceDiagnostics = data;
@@ -2170,12 +2156,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       if ($("deviceInfoDialog").open) renderDeviceInfo();
     }
   }).catch(e=>toast(e.message)));
-  $("torch").addEventListener("click",()=>{S.torchEnabled=!S.torchEnabled;command("torch",{enabled:S.torchEnabled}).then(()=>{$("torch").textContent=S.torchEnabled?"ライトをOFF":"ライトをON";}).catch(e=>{S.torchEnabled=!S.torchEnabled;toast(e.message);});});
+  $("torch").addEventListener("click",()=>{
+    const wanted=!S.torchEnabled;$("torch").disabled=true;
+    command("torch",{enabled:wanted}).then(()=>{S.torchEnabled=wanted;})
+      .catch(error=>toast("ライトを変更できません: "+error.message))
+      .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
+  });
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);
-  $("micNoise").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
-  $("micSensitivity").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
-  $("micGain").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
+  $("micMode").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
+  $("motionPushEnabled").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
   $("nightMode").addEventListener("change",()=>{applyNightViewFilter();storageSet(nightViewStorageKey(),String($("nightMode").checked));});
   updateSliderLabels();
   applyAspectRatio($("aspectRatio").value);

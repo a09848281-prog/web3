@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
 const gas = read("../gas/Code.gs");
 const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const motionCamera = read("../android/app/src/main/java/jp/a09848281/remotecamera/MotionMonitorCamera.kt");
 const html = read("../index.html");
 const bookmarklet = read("../bookmarklet/bookmarklet.txt");
 const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
@@ -17,12 +18,11 @@ const androidConfig = read("../android/app/src/main/java/jp/a09848281/remotecame
 const mainActivity = read("../android/app/src/main/java/jp/a09848281/remotecamera/MainActivity.kt");
 const serviceWorker = read("../sw.js");
 
-test("Web viewer uses split Ably channels and DataChannel controls", () => {
+test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC controls", () => {
   assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
   assert.match(app, /device\.sendChannel/);
   assert.match(app, /device\.receiveChannel/);
   assert.match(app, /connection\.whenState\("connected"\)/);
-  assert.match(app, /oldAblyState === "failed"/);
   assert.match(app, /ablySubscribed/);
   assert.match(app, /createDataChannel\("remote-control"/);
   assert.match(app, /pc\.onicecandidate/);
@@ -33,7 +33,7 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
 });
 
-test("QR and numeric pairing share a ten-minute lifetime", () => {
+test("QR and numeric pairing share a one-use ten-minute lifetime", () => {
   assert.match(bookmarklet, /frame\.allow="camera; microphone/);
   assert.match(app, /claimPairQr/);
   assert.match(app, /window\.jsQR\(pixels\.data/);
@@ -57,7 +57,7 @@ test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /30 \* 60 \* 1000/);
 });
 
-test("Android consumes Web3 Ably offers and publishes responses privately", () => {
+test("Android receives only Ably signalling messages, not remote control commands", () => {
   assert.match(ably, /PubSubDevice\.clientBuilder/);
   assert.match(ably, /camera:\$deviceId:from-controller/);
   assert.match(monitor, /sessionReplyChannels\[sessionId\]/);
@@ -69,17 +69,64 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
   assert.match(ably, /Failed to close partially initialized Ably client/);
   assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
-  assert.match(monitor, /DataChannel carries all live controls and telemetry/);
+  assert.doesNotMatch(monitor, /"command" -> scope\.launch/);
+  assert.doesNotMatch(monitor, /processCommand\(command: JSONObject\)/);
 });
 
-test("Android ICE engine accepts optional TURN relay URLs", () => {
-  assert.ok(rtc.includes('it.startsWith("turn:", true)'));
-  assert.ok(rtc.includes('it.startsWith("turns:", true)'));
-  assert.match(rtc, /setUsername/);
-  assert.match(rtc, /setPassword/);
+test("All ordinary Android commands use correlated RTC DataChannel ACKs only", () => {
+  assert.match(app, /function sendDataChannelCommand\(/);
+  assert.match(app, /dcPendingCommands\.get\(requestId\)/);
+  assert.match(app, /pending\.resolve\(d\.message\|\|true\)/);
+  assert.match(app, /async function command\(name,payload=\{\}\)/);
+  const commandStart = app.indexOf("async function command(name,payload={})");
+  const commandBody = app.slice(commandStart, commandStart + 500);
+  assert.match(commandBody, /sendDataChannelCommand/);
+  assert.doesNotMatch(commandBody, /Ably|api\(/);
+  assert.doesNotMatch(app, /sendAblyCommand|ablyPendingCommands|makeSignalEnvelope\("command"/);
+  assert.doesNotMatch(app, /api\(["']send_command["']/);
+  assert.match(monitor, /handleDataChannelMessage\(/);
+  assert.match(monitor, /executeDataChannelCommand\(/);
+  assert.match(monitor, /"requestId",requestId/);
+  assert.match(monitor, /"ok",true/);
+  assert.doesNotMatch(monitor, /response\.optJSONArray\("commands"\)/);
 });
 
-test("PWA JavaScript DOM references all exist and are unique", () => {
+test("Ably browser push activation and private channel subscriptions are implemented", () => {
+  assert.match(app, /@ably\/pubsub-device@3\.3\.0\/push\/\+esm/);
+  assert.match(app, /plugins:\{Push\}/);
+  assert.match(app, /pushServiceWorkerUrl/);
+  assert.match(app, /\.push\.activate\(\)/);
+  assert.match(app, /\.push\.subscribeClient\(\)/);
+  assert.match(gas, /"push-subscribe"/);
+  assert.match(gas, /function pushMotion_\(r\)/);
+  assert.match(gas, /authDevice_\(deviceId/);
+  assert.match(gas, /CacheService\.getScriptCache\(\)/);
+  assert.match(gas, /Authorization\s*:\s*"Basic "/);
+  assert.match(gas, /extras:\{push:/);
+  assert.match(serviceWorker, /addEventListener\("push"/);
+  assert.match(serviceWorker, /showNotification/);
+  assert.match(serviceWorker, /addEventListener\("notificationclick"/);
+});
+
+test("Background motion detection is local-only and stops before WebRTC camera capture", () => {
+  assert.match(html, /id="motionPushEnabled"/);
+  assert.match(html, /id="motionPushNotify"/);
+  assert.match(app, /motionPushEnabled/);
+  assert.match(app, /storageGet\("rc_live_settings_"/);
+  assert.match(monitor, /MotionMonitorCamera/);
+  assert.match(monitor, /stopMotionMonitorCamera\(\)/);
+  assert.match(monitor, /syncMotionMonitorCamera\(\)/);
+  assert.match(monitor, /releaseMotionMonitorCamera\(\)/);
+  assert.match(monitor, /stopMotionMonitorCamera\(\)[\s\S]{0,200}val cameraGranted/);
+  assert.match(motionCamera, /CameraManager/);
+  assert.match(motionCamera, /ImageFormat\.YUV_420_888/);
+  assert.match(motionCamera, /SAMPLE_COLUMNS=32/);
+  assert.match(motionCamera, /SAMPLE_ROWS=18/);
+  assert.match(motionCamera, /MOTION_COOLDOWN_MS=20_000L/);
+  assert.doesNotMatch(motionCamera, /FileOutputStream|MediaRecorder|MediaStore/);
+});
+
+test("PWA element IDs are unique and every statically referenced ID exists", () => {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   const unique = new Set(ids);
   assert.equal(ids.length, unique.size, "HTML contains duplicate element IDs");
@@ -88,11 +135,12 @@ test("PWA JavaScript DOM references all exist and are unique", () => {
   assert.deepEqual(missing, [], "app.js references missing HTML elements");
 });
 
-test("PWA preserves active pairings when local storage is unavailable", () => {
+test("PWA preserves paired devices and local preferences when browser storage is limited", () => {
   assert.match(app, /function storageGet\(/);
   assert.match(app, /function storageSet\(/);
   assert.match(app, /storageWriteUnavailable/);
   assert.match(app, /const merged = new Map\(savedDevices/);
+  assert.match(app, /rc_live_settings_/);
 });
 
 test("GitHub Pages refuses to publish without a configured GAS URL", () => {
@@ -100,11 +148,13 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
   assert.match(workflow, /GAS_EXEC_URL_HERE/);
 });
 
-test("Web3 APK installs alongside the stable Android app", () => {
+test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
+  assert.match(androidBuild, /versionCode = 503/);
+  assert.match(androidBuild, /versionName = "3\.3\.0"/);
 });
 
-test("Android loads the same published config as the PWA and has a cache fallback", () => {
+test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
   assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
   assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
@@ -114,58 +164,39 @@ test("Android loads the same published config as the PWA and has a cache fallbac
   assert.ok(mainActivity.includes("ScrollView(this)"));
 });
 
-test("service worker cleanup is scoped to this app's cache namespace", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.2.0"));
+test("Service worker cache cleanup is scoped and Push events are supported", () => {
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.3.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
+  assert.match(serviceWorker, /addEventListener\("push"/);
 });
 
-test("optional TURN is injected only by authenticated GAS responses", () => {
-  assert.match(gas, /TURN_URLS/);
-  assert.match(gas, /TURN_SHARED_SECRET/);
-  assert.match(gas, /TURN_CREDENTIAL_TTL_SECONDS/);
-  assert.match(gas, /computeHmacSha1Signature/);
-  assert.ok(gas.includes("function getIceConfig_(r)"));
-  assert.ok(gas.includes("authController_(r)"));
+test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () => {
+  const iceFunction = gas.match(/function iceServers_\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(iceFunction.length > 0);
+  assert.match(iceFunction, /stun:/);
+  assert.doesNotMatch(iceFunction, /turns?:/i);
+  assert.doesNotMatch(gas, /TURN_URLS|TURN_SHARED_SECRET|computeHmacSha1Signature/);
+  assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
+  assert.doesNotMatch(rtc, /startsWith\("turns?:/);
+  assert.match(app, /startsWith\("stun:"\)/);
+  assert.match(app, /iceCandidatePoolSize:4/);
 });
 
-test("Ably client initialization is serialized across concurrent commands", () => {
+test("Ably client initialization is serialized to avoid duplicate clients", () => {
   assert.match(app, /function ensureAbly\(device\)/);
   assert.match(app, /async function ensureAblyInternal\(device\)/);
   assert.match(app, /const previous = S\.ablyReady \|\| Promise\.resolve\(\)/);
   assert.match(app, /S\.ablyReady = task/);
 });
 
-test("idle browser commands use Ably sockets rather than the GAS command queue", () => {
-  assert.match(app, /async function sendAblyCommand/);
-  assert.match(app, /makeSignalEnvelope\("command"/);
-  assert.match(app, /ablyPendingCommands/);
-  assert.match(app, /message.messageType === "ack"/);
-  const commandStart = app.indexOf("async function command(name,payload={}) {");
-  assert.ok(commandStart >= 0);
-  const commandBody = app.slice(commandStart, commandStart + 500);
-  assert.ok(commandBody.includes("await sendAblyCommand(name,payload);"));
-  assert.doesNotMatch(commandBody, /send_command/);
-  assert.doesNotMatch(app, /api\(["']send_command["']/);
-  assert.match(app, /sendAblyCommand\("disconnect"/);
-  assert.match(monitor, /"command" -> scope\.launch/);
-  assert.match(monitor, /ablySignal\?\.publish\(replyChannel, sessionId, "ack"/);
+test("iPad fullscreen has a CSS fallback when Safari rejects the Fullscreen API", () => {
+  assert.match(app, /function updateFullscreenButton\(/);
+  assert.match(app, /fullscreen-fallback/);
+  assert.match(read("../app.css"), /body\.fullscreen-open/);
+  assert.match(html, /id="fullscreen"/);
 });
 
-test("Ably pre-connect commands cover supported Android operations and diagnostics", () => {
-  for (const name of ["torch", "diagnostics", "speaker_volume", "settings_update", "mic_noise", "mic_sensitivity", "mic_gain", "night_mode"]) {
-    assert.ok(monitor.includes('"' + name + '"') || monitor.includes('"' + name + '",'));
-  }
-  assert.match(monitor, /acknowledgement\.put\("data", networkInfo\(\)/);
-  assert.match(app, /pending\.resolve\(payload\.data \?\? true\)/);
-});
-
-test("Android keeps ICE server config before creating a PeerConnection", () => {
-  assert.match(monitor, /latestIceServers = bootstrap\.optJSONArray\("iceServers"\)/);
-  assert.match(monitor, /engine\.setIceServers\(latestIceServers\)/);
-  assert.match(rtc, /it\.startsWith\("turns:", true\)/);
-});
-
-test("Android scheduler accepts second-precision start and end times", () => {
+test("Android scheduler accepts seconds precision and handles date rollover", () => {
   assert.match(mainActivity, /HH:mm:ss/);
   assert.match(mainActivity, /parseClockSeconds/);
   assert.match(mainActivity, /Calendar\.DAY_OF_YEAR/);
@@ -175,31 +206,42 @@ test("Android scheduler accepts second-precision start and end times", () => {
   assert.doesNotMatch(mainActivity, /pollIntervalInput|startDelayInput|runDurationInput/);
 });
 
-test("Android config no longer resolves raw GitHub content hosts", () => {
-  assert.ok(androidConfig.includes("REMOTE_CONFIG_URL"));
-  assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
-  assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
-  assert.match(mainActivity, /connectTimeout = 7000/);
+test("Android notification action stops the foreground monitor safely", () => {
+  assert.match(mainActivity, /notificationOk/);
+  assert.match(mainActivity, /ContextCompat\.startForegroundService\(this, stopIntent\)/);
+  assert.match(monitor, /PendingIntent\.getForegroundService/);
+  assert.match(monitor, /\.addAction\(android\.R\.drawable\.ic_media_pause, "監視を停止"/);
+  assert.match(monitor, /stopMonitoringNow\(startId\)/);
 });
 
-test("remote video is displayed at intrinsic size and only shrunk to fit", () => {
-  assert.match(read("../app.css"), /width:auto!important/);
-  assert.match(read("../app.css"), /height:auto!important/);
-  assert.match(read("../app.css"), /max-width:100%/);
-  assert.match(read("../app.css"), /max-height:100%/);
-});
-
-test("Android keeps GAS polling low-rate while realtime transport is used", () => {
+test("Android keeps GAS polling low-rate for registration and revocation only", () => {
   assert.match(androidConfig, /POLL_SECONDS = 60L/);
-  assert.match(monitor, /delay\(if \(rtc\?\.hasOpenControlChannel\(\)==true\) 250L else pollIntervalSeconds\*1000L\)/);
-  assert.match(monitor, /DataChannel carries all live controls and telemetry/);
-  assert.match(monitor, /"command" -> scope\.launch/);
+  assert.match(monitor, /pollIntervalSeconds\*1000L/);
+  assert.match(monitor, /GAS remains a low-rate registration, pairing and revocation fallback/);
+  assert.doesNotMatch(monitor, /processCommand|optJSONArray\("commands"\)/);
 });
 
-test("public client config contains no relay credentials or API key", () => {
+test("Monthly app traffic is persisted locally and shown in the PWA", () => {
+  assert.match(monitor, /TrafficStats\.getUidTxBytes/);
+  assert.match(monitor, /usageMonthId/);
+  assert.match(monitor, /usageMonthTx/);
+  assert.match(monitor, /monthlyTotalBytes/);
+  assert.match(html, /id="monthDataUsage"/);
+  assert.match(app, /monthDataUsage/);
+});
+
+test("PWA exposes a simple microphone preset instead of advanced controls", () => {
+  assert.match(html, /id="micMode"/);
+  assert.match(html, /value="ambient"/);
+  assert.match(html, /value="voice"/);
+  assert.doesNotMatch(html, /id="micNoise"|id="micSensitivity"|id="micGain"/);
+  assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
+});
+
+test("Public client config contains no API secret, TURN, or media relay endpoint", () => {
+  assert.equal(config.appVersion, "3.3.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 600);
-  assert.equal(config.appVersion, "3.2.0");
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
   assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
   assert.doesNotMatch(config.gasUrl, /:\w{8,}/);

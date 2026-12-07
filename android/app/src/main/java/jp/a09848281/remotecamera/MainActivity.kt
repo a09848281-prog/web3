@@ -355,28 +355,41 @@ class MainActivity : Activity() {
         if (requestCode == 310) {
             val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (cameraOk && micOk) {
-                if (pendingRefreshCode) {
+            val notificationOk = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            when {
+                !cameraOk || !micOk ->
+                    Toast.makeText(this, "カメラとマイクの権限が必要です。", Toast.LENGTH_LONG).show()
+                !notificationOk ->
+                    Toast.makeText(this, "通知を許可してください。通知欄の「監視を停止」から安全に停止できます。", Toast.LENGTH_LONG).show()
+                pendingRefreshCode -> {
                     pendingRefreshCode = false
                     requestRefreshCode()
-                } else {
-                    startMonitoring(pendingStartImmediately)
                 }
-            } else {
-                Toast.makeText(this, "カメラとマイクの権限が必要です。位置情報は任意です。", Toast.LENGTH_LONG).show()
+                else -> startMonitoring(pendingStartImmediately)
             }
             pendingStartImmediately = false
             pendingRefreshCode = false
+            refreshMonitoringButtons()
         }
     }
 
     private fun refreshMonitoringButtons() {
         val running = prefs.getBoolean("monitoringEnabled", false)
         val scheduled = prefs.getLong("scheduledStartAtMs", 0L) > 0L
-        val canStart = gasUrl.isNotBlank() && !running && !scheduled
+        val configReady = isValidGasUrl(gasUrl)
+        val canStart = configReady && !running && !scheduled
+        val canStop = running || scheduled
         startButton.isEnabled = canStart
         startNowButton.isEnabled = canStart
-        stopButton.isEnabled = running || scheduled
+        stopButton.isEnabled = canStop
+        refreshCodeButton.isEnabled = configReady
+        startButton.alpha = if (canStart) 1f else 0.52f
+        startNowButton.alpha = if (canStart) 1f else 0.52f
+        stopButton.alpha = if (canStop) 1f else 0.52f
+        startButton.contentDescription = if (!configReady) "接続先を読み込み中" else "指定時刻に監視を予約"
+        startNowButton.contentDescription = if (!configReady) "接続先を読み込み中" else "監視を今すぐ開始"
+        stopButton.contentDescription = if (canStop) "監視または予約を停止" else "現在停止中"
     }
 
     private fun parseClockSeconds(input: EditText, label: String): Int? {
@@ -511,8 +524,10 @@ class MainActivity : Activity() {
         }
         val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (!cameraOk || !micOk) {
-            Toast.makeText(this, "カメラとマイクの権限を許可してから操作してください。位置情報は任意です。", Toast.LENGTH_LONG).show()
+        val notificationOk = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!cameraOk || !micOk || !notificationOk) {
+            Toast.makeText(this, "カメラ・マイク・通知の権限を許可してください。", Toast.LENGTH_LONG).show()
             pendingRefreshCode = true
             val requested = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33) requested.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -544,8 +559,8 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("monitoringEnabled", false)) { status.text = "開始予約をキャンセルしました。"; refreshMonitoringButtons(); return }
         val stopIntent = Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP)
         try {
-            // Ask the running foreground service to execute its full shutdown path.
-            startService(stopIntent)
+            // This explicit foreground-service action is also used by the notification stop button.
+            ContextCompat.startForegroundService(this, stopIntent)
             prefs.edit().putBoolean("monitoringEnabled", false).apply()
             status.text = "監視待機の停止を要求しました。カメラ・マイク・通信を終了しています。"
         } catch (error: Exception) {

@@ -90,35 +90,26 @@ class RtcEngine(
             val item = iceServerConfig.optJSONObject(index) ?: continue
             val rawUrls = item.opt("urls")
             val urls = when (rawUrls) {
-                is JSONArray -> (0 until rawUrls.length()).mapNotNull { index ->
-                    rawUrls.optString(index).takeIf { it.isNotBlank() }
+                is JSONArray -> (0 until rawUrls.length()).mapNotNull { i ->
+                    rawUrls.optString(i).takeIf { it.isNotBlank() }
                 }
                 is String -> listOf(rawUrls).filter { it.isNotBlank() }
                 else -> emptyList()
             }
-            val username = item.optString("username", "")
-            val credential = item.optString("credential", "")
-            urls.filter {
-                it.startsWith("stun:", true) ||
-                    it.startsWith("turn:", true) ||
-                    it.startsWith("turns:", true)
-            }.forEach { url ->
-                    try {
-                        val builder = PeerConnection.IceServer.builder(url)
-                        if (username.isNotBlank()) builder.setUsername(username)
-                        if (credential.isNotBlank()) builder.setPassword(credential)
-                        result.add(builder.createIceServer())
-                        if (url.startsWith("stun:", true)) hasStun = true
-                    } catch (error: Exception) {
-                        Log.w("RemoteCameraRTC", "Ignoring invalid ICE server entry", error)
-                    }
+            // This application is TURN-free: credentials and relay URLs are ignored.
+            urls.filter { it.startsWith("stun:", true) }.forEach { url ->
+                try {
+                    result.add(PeerConnection.IceServer.builder(url).createIceServer())
+                    hasStun = true
+                } catch (error: Exception) {
+                    Log.w("RemoteCameraRTC", "Ignoring invalid STUN URL", error)
                 }
+            }
         }
-        if (!hasStun) {
-            result.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
-        }
+        if (!hasStun) result.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
         return result
     }
+
     private data class VideoProfile(
         val width: Int, val height: Int, val fps: Int, val bitrate: Int
     )

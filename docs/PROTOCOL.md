@@ -1,93 +1,55 @@
-# Remote Camera Web3 3.2 signalling and media protocol
+# Remote Camera Web3 3.3 Signalling / Media Protocol
 
-## Connection roles
+## Roles
 
-- Android APK is the camera peer and owns the foreground capture service.
-- Browser/PWA is a controller. Each successful pairing creates one controller ID.
-- Ably Pub/Sub is the realtime socket transport for signalling and pre-connect commands.
-- WebRTC DataChannel `remote-control` carries high-frequency controls, acknowledgements and telemetry after the peer connection is established.
-- GAS authenticates pairing, issues short-lived Ably tokens and manages metadata/settings/history.
-- Video and audio media use WebRTC directly or optional TURN relay. They are not sent through Ably or GAS.
+- Android APK is the camera peer and owns the foreground monitoring service.
+- Browser/PWA is a controller. Pairing creates a controller ID.
+- Ably Pub/Sub transports offer / answer / ICE / hangup / unpair signalling.
+- WebRTC DataChannel `remote-control` transports ordinary commands, correlated ACKs and telemetry after the peer connection is established.
+- GAS authenticates pairing, issues short-lived Ably tokens, manages metadata and sends motion push notifications.
+- Video and audio use WebRTC ICE direct connectivity with STUN only. No TURN/SFU relay is configured.
 
 ## Channel isolation
 
-For device ID `D` and controller ID `C`:
-
 | Channel | Publisher | Subscriber | Use |
 |---|---|---|---|
-| `camera:D:from-controller` | Paired browser controllers | Android camera | Offers, ICE, hangup, commands, unpair |
-| `camera:D:to-controller:C` | Android camera | Only controller C | Answer, ICE, errors, command acknowledgements |
+| `camera:D:from-controller` | paired browser | Android camera | offer, ICE, hangup, unpair |
+| `camera:D:to-controller:C` | Android camera / GAS Push REST | controller C | answer, ICE, errors, motion Push |
 
-GAS authenticates each caller and issues a five-minute Ably JWT. Controller JWT capabilities permit publishing to the shared device inbox and subscribing only to that controller's response channel. The Android JWT can subscribe to the device inbox and publish to the device's controller-response namespace. The raw Ably API key is stored only in Apps Script Script Properties.
+GAS issues a five-minute JWT. The controller can publish to its device inbox and subscribe to its own response channel. Its response channel also grants `push-subscribe` so that the browser can register for Ably Push. Android can subscribe to the device inbox and publish only to the device's controller-response namespace.
 
-Every accepted event is validated against the Ably-authenticated `clientId`, channel suffix, device ID, session ID, protocol version, timestamp, expiry and duplicate message ID. Messages expire after 30 seconds. GAS revokes controller records on unpair. Unused controller records are released after 30 minutes without authenticated activity/token refresh.
+## Event model
+
+Ably carries only session events:
+
+- `offer`, `ice`, `answer`, `error`, `hangup`, `unpair`
+
+The ordinary Android command allowlist is carried only inside DataChannel `remote-control` messages. Each command contains a random `requestId`; Android returns an `ack` with the same ID and an `ok` flag. The PWA rejects outstanding promises when the DataChannel closes or its response timeout expires.
+
+GAS `device_poll` is not used to deliver ordinary commands. It remains a low-rate registration, pairing-state and revocation fallback while no DataChannel is open. It is paused while RTC DataChannel is open.
 
 ## Pairing
 
-- QR and 8-digit code are one-use and valid for ten minutes.
-- QR payload includes `pairId`, `token`, `deviceId`, `issuedAt`, and `expiresAt`.
-- Pairing token hashes are stored in Sheets. Raw Ably API keys and TURN shared secrets are never stored there.
-- The PWA removes the URL fragment after reading the QR payload.
+- QR and 8-digit pairing codes are one-use, valid for ten minutes.
+- QR payload contains `pairId`, `token`, `deviceId`, `issuedAt`, and `expiresAt`.
+- Pairing hashes and controller-token hashes are stored in Sheets.
+- Ably API key secret stays in GAS Script Properties.
 
-## Envelope
+## Motion Push
 
-Each Ably `signal` event contains:
+The Android foreground monitor may optionally run a low-resolution Camera2 sampler while no WebRTC viewer is connected. The sampler compares a 32x18 luma sample locally and retains no image file. The detector is stopped before the WebRTC camera session starts and restarted only after the final RTC viewer is gone.
 
-```json
-{
-  "protocolVersion": 3,
-  "messageId": "random-unique-id",
-  "messageType": "offer | ice | command | hangup | unpair",
-  "deviceId": "device-id",
-  "sessionId": "unique-session-id",
-  "senderId": "controller-id",
-  "replyChannel": "camera:device-id:to-controller:controller-id",
-  "timestamp": 0,
-  "expiresAt": 0,
-  "payload": {}
-}
-```
+When motion is detected, Android calls authenticated GAS `push_motion`. GAS rate-limits the device event, enumerates active paired controllers, and publishes a small Ably message with a generic notification body to each controller's response channel. The notification includes no image, video, audio or location content.
 
-A realtime command payload is:
+The browser activates Web Push using the Ably device SDK Push plugin and subscribes the controller client to its response channel. The service worker displays the notification and focuses/opens the PWA when tapped. Ably Push channel rules must be enabled in the Dashboard.
 
-```json
-{
-  "requestId": "unique-request-id",
-  "command": "location_once",
-  "payload": {}
-}
-```
+## Media transport
 
-Android responds to the same session with `messageType: "ack"`, `requestId`, `ok`, and a short user-facing message. The browser resolves the matching pending command by request ID. Unknown commands are rejected.
+The ICE server list is STUN-only. Ably and GAS never carry video/audio RTP. Networks whose NAT/firewall policy prevents a direct ICE path may fail to connect in this TURN-free version.
 
-## Message types
+## Time and cleanup
 
-- `offer`: `payload.description = { type: "offer", sdp }`
-- `answer`: `payload.description = { type: "answer", sdp }`
-- `ice`: `payload.candidate` is an RTCIceCandidate JSON object
-- `command`: a pre-connect operation; the Android allowlist validates supported command names
-- `ack`: acknowledgement for a realtime command
-- `hangup`: closes only the identified viewer session
-- `unpair`: closes camera peer sessions and triggers cleanup after controller revocation
-- `error`: `payload.reason` provides a short diagnostic message
-
-Both peers publish the SDP offer/answer as soon as the local description is installed, then trickle ICE candidates as discovered. Either side can receive candidates before or after the remote description; candidates received early are queued until the description is ready.
-
-## Media and relay policy
-
-- Public STUN servers are always returned by GAS. Android retrieves ICE settings before subscribing to the Ably inbox, so an early first offer does not lose configured ICE servers.
-- Optional TURN is configured only in Apps Script Script Properties: `TURN_URLS`, `TURN_SHARED_SECRET`, and optionally `TURN_CREDENTIAL_TTL_SECONDS`.
-- TURN must support coturn REST / shared-secret authentication. GAS derives a time-limited username and HMAC-SHA1 credential for authenticated camera/controller clients. Shared secret is never delivered to clients.
-- Without TURN, media attempts direct STUN ICE. A direct path cannot be guaranteed across all NAT/firewall combinations.
-- Ably remains signalling only; it does not relay media.
-- One independent PeerConnection is created per browser viewer, up to three viewers.
-- Video/audio are never written to Google Sheets or uploaded to GAS.
-- Received video is rendered at its natural intrinsic size where possible, and only reduced when it exceeds the available viewing area.
-
-## Polling and traffic
-
-- Before a DataChannel is open, ordinary camera commands use Ably realtime messages and receive Ably acknowledgements. They are not queued in GAS for the Android client to poll.
-- After a DataChannel opens, controls and telemetry use the DataChannel.
-- Android performs a low-rate GAS state/settings/revocation check, nominally once every 60 seconds, while no DataChannel is open. This is a fallback/state-sync check, not the realtime command path.
-- While a DataChannel is open, telemetry is sent over that channel and GAS polling pauses.
-- Location sampling remains opt-in and follows the configured interval.
+- Ably signalling envelopes have protocolVersion 3, message ID, session ID, timestamp and an expiry window.
+- Controller revocation remains authoritative in GAS.
+- Android foreground notification includes an explicit stop action.
+- Android schedule uses local wall-clock `HH:mm:ss` values, including next-day rollover.
