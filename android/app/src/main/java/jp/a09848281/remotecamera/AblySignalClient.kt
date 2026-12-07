@@ -5,6 +5,8 @@ import io.ably.pubsub.device.PubSubDevice
 import io.ably.pubsub.http.Auth
 import io.ably.pubsub.realtime.Channel
 import io.ably.pubsub.realtime.ChannelBase
+import io.ably.pubsub.realtime.ConnectionState
+import io.ably.pubsub.realtime.ConnectionStateListener
 import io.ably.pubsub.realtime.PubSubRealtimeClient
 import io.ably.pubsub.types.Message
 import org.json.JSONObject
@@ -36,6 +38,7 @@ class AblySignalClient(
     @Volatile private var realtime: PubSubRealtimeClient? = null
     @Volatile private var inputChannel: Channel? = null
     @Volatile private var listener: ChannelBase.MessageListener? = null
+    @Volatile private var terminalFailure = false
     private val outputChannels = ConcurrentHashMap<String, Channel>()
 
     @Synchronized
@@ -58,6 +61,16 @@ class AblySignalClient(
             .build()
 
         realtime = client
+        terminalFailure = false
+        client.connection.on(ConnectionStateListener { change ->
+            terminalFailure = change.current == ConnectionState.failed
+            when (change.current) {
+                ConnectionState.connected -> onState("Ably接続済み")
+                ConnectionState.failed -> onState("Ably接続失敗：認証情報または権限を確認してください")
+                ConnectionState.disconnected, ConnectionState.suspended -> onState("Ably再接続中")
+                else -> Unit
+            }
+        })
         val channelName = "camera:$deviceId:from-controller"
         val inbox = client.channels.get(channelName)
             ?: throw IllegalStateException("Ablyチャンネルを作成できません。")
@@ -82,6 +95,8 @@ class AblySignalClient(
         inbox.subscribe("signal", messageListener)
         onState("Ably接続を開始しました")
     }
+
+    fun isTerminalFailure(): Boolean = terminalFailure
 
     fun publish(responseChannel: String, sessionId: String, messageType: String, payload: JSONObject) {
         if (closed.get()) throw IllegalStateException("Ably signalling is closed")
@@ -130,6 +145,7 @@ class AblySignalClient(
             Log.w(TAG, "Ably client cleanup failed", error)
         }
         realtime = null
+        terminalFailure = false
         onState("Ably切断")
     }
 }
