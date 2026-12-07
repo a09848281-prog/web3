@@ -42,6 +42,7 @@ class MonitorService : Service() {
         const val ACTION_CODE = "jp.a09848281.remotecamera.CODE"
         const val EXTRA_GAS_URL = "gas_url"
         const val EXTRA_POLL_INTERVAL_SECONDS = "poll_interval_seconds"
+        const val EXTRA_RUN_DURATION_SECONDS = "run_duration_seconds"
         const val EXTRA_CODE = "registration_code"
         const val EXTRA_DEVICE_ID = "device_id"
         private const val CHANNEL = "remote_camera_monitor"
@@ -54,6 +55,8 @@ class MonitorService : Service() {
     private var api: ApiClient? = null
     private var rtc: RtcEngine? = null
     private var pollJob: Job? = null
+    private var runLimitJob: Job? = null
+    private var latestStartId: Int = 0
     private var locationJob: Job? = null
     private var afterSeq = 0
     private var connectedLocationEnabled = false
@@ -87,6 +90,7 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val action = intent?.action
         val restoredAfterProcessDeath = intent == null && prefs.getBoolean("monitoringEnabled", false)
         if (intent == null && !restoredAfterProcessDeath) {
@@ -118,6 +122,27 @@ class MonitorService : Service() {
         ) ?: prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
         pollIntervalSeconds = requestedPoll.coerceIn(AppConfig.MIN_POLL_SECONDS,AppConfig.MAX_POLL_SECONDS).toLong()
         prefs.edit().putInt("pollIntervalSeconds",pollIntervalSeconds.toInt()).apply()
+        if (action == ACTION_START) {
+            val runSeconds = intent?.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0) ?: 0
+            val editor = prefs.edit()
+            if (runSeconds > 0) editor.putLong("runDeadlineAtMs", System.currentTimeMillis() + runSeconds * 1000L)
+            else editor.remove("runDeadlineAtMs")
+            editor.apply()
+        }
+        val savedDeadline = prefs.getLong("runDeadlineAtMs", 0L)
+        runLimitJob?.cancel()
+        if (savedDeadline > 0L) {
+            val remainingMs = savedDeadline - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                stopMonitoringNow(startId)
+                return START_NOT_STICKY
+            }
+            runLimitJob = scope.launch {
+                delay(remainingMs)
+                notifyState("設定された稼働時間に達したため自動停止しました")
+                stopMonitoringNow(latestStartId)
+            }
+        }
         try { startMonitoringForeground() } catch(e:Exception) {
             Log.e("RemoteCameraService","Foreground startup rejected by Android",e)
             prefs.edit().putBoolean("monitoringEnabled",false).apply()
@@ -190,6 +215,8 @@ class MonitorService : Service() {
     }
 
     private fun stopMonitoringNow(startId: Int) {
+        runLimitJob?.cancel()
+        runLimitJob = null
         pollJob?.cancel()
         pollJob = null
         locationJob?.cancel()
@@ -198,7 +225,7 @@ class MonitorService : Service() {
         rtc = null
         try { setTorch(false) } catch (_: Exception) {}
         updateStreamWakeLock(false)
-        prefs.edit().putBoolean("monitoringEnabled", false).apply()
+        prefs.edit().putBoolean("monitoringEnabled", false).remove("runDeadlineAtMs").apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopSelf(startId)
@@ -883,6 +910,7 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        runLimitJob?.cancel()
         pollJob?.cancel()
         locationJob?.cancel()
         rtc?.dispose()
