@@ -3,7 +3,7 @@
 ## 1. GitHub Pages
 
 1. GitHubで `a09848281-prog/web3` を開く。
-2. Settings → Pages → Build and deployment で GitHub Actions を選ぶ。
+2. Settings → Pages → Build and deployment で GitHub Actions を選ぶ。mainにマージされると、Webファイルだけをdistにまとめて自動公開する。
 3. `main` は統合用。開発中は `feature/v3.0-ably-qr-p2p` を使う。
 4. feature branch のプレビューは Pages に自動公開されない。PR作成後、CIで静的検査する。プレビュー公開前に main へのマージが必要。
 
