@@ -27,6 +27,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
 
 class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -36,132 +37,240 @@ class MainActivity : Activity() {
     private lateinit var startButton: Button
     private lateinit var refreshCodeButton: Button
     private lateinit var stopButton: Button
-    private lateinit var pollIntervalInput: EditText
-    private lateinit var startDelayInput: EditText
-    private lateinit var runDurationInput: EditText
+    private lateinit var startNowButton: Button
+    private lateinit var startTimeInput: EditText
+    private lateinit var endTimeInput: EditText
+    private var pendingStartImmediately = false
     private var scheduleJob: Job? = null
     private var gasUrl = ""
     private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        fun cardBackground(fill: Int = 0xFFFFFFFF.toInt()): GradientDrawable =
+            GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(fill)
+                setStroke(dp(1), 0xFFE1E8F1.toInt())
+            }
+
+        fun label(text: String): TextView = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(0xFF62748D.toInt())
+            setPadding(0, dp(6), 0, dp(4))
+        }
+
+        fun timeField(value: String): EditText = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 19f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setText(value)
+            hint = "HH:mm:ss"
+            setSelectAllOnFocus(true)
+            background = cardBackground(0xFFF8FAFD.toInt())
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(28), dp(20), dp(24))
-            setBackgroundColor(0xFFF2F5FA.toInt())
-        }
-        root.addView(TextView(this).apply {
-            text = "REMOTE CAMERA"
-            textSize = 25f
-            letterSpacing = 0.025f
-            setTextColor(0xFF17365D.toInt())
-            setPadding(0, dp(4), 0, dp(4))
-        })
-        root.addView(TextView(this).apply {
-            text = "SECURE CAMERA MONITORING"
-            textSize = 11f
-            letterSpacing = 0.13f
-            setTextColor(0xFF7B8CA3.toInt())
-            setPadding(0, 0, 0, dp(18))
-        })
-        status = TextView(this).apply {
-            text = "設定を読み込んでいます…"
-            textSize = 15f
-            setTextColor(0xFF586980.toInt())
             setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xFFFFFFFF.toInt())
-                setStroke(dp(1), 0xFFE2E9F2.toInt())
-            }
-            elevation = dp(2).toFloat()
+            setBackgroundColor(0xFFF3F6FB.toInt())
         }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(12))
+            addView(TextView(this@MainActivity).apply {
+                text = "REMOTE CAMERA"
+                textSize = 23f
+                letterSpacing = 0.04f
+                setTextColor(0xFF17365D.toInt())
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "SMART MONITORING  ·  WEB3"
+                textSize = 10f
+                letterSpacing = 0.14f
+                setTextColor(0xFF8190A5.toInt())
+            })
+        }
+        root.addView(header)
+
+        status = TextView(this).apply {
+            text = "公開設定を確認しています…"
+            textSize = 13f
+            setTextColor(0xFF40536E.toInt())
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+            background = cardBackground()
+            elevation = dp(1).toFloat()
+        }
+        root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val pairingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(9), dp(9))
+            background = cardBackground()
+        }
+        val pairInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pairInfo.addView(TextView(this).apply {
+            text = "SECURE PAIRING"
+            textSize = 10f
+            letterSpacing = 0.12f
+            setTextColor(0xFF8492A6.toInt())
+        })
         codeView = TextView(this).apply {
-            text = "ペアリングコード：--"
-            textSize = 22f
-            setTextColor(0xFF2862C8.toInt())
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xFFFFFFFF.toInt())
-                setStroke(dp(1), 0xFFE2E9F2.toInt())
-            }
+            text = "ペアリングコード\n--------"
+            textSize = 18f
+            setTextColor(0xFF245FB5.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(6), dp(4), dp(6))
         }
+        pairInfo.addView(codeView)
+        pairInfo.addView(TextView(this).apply {
+            text = "QR / 8桁コード · 10分有効"
+            textSize = 10f
+            setTextColor(0xFF8592A5.toInt())
+        })
+        refreshCodeButton = Button(this).apply {
+            text = "コード再発行"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(42)
+            textSize = 12f
+            backgroundTintList = ColorStateList.valueOf(0xFFE8EFF9.toInt())
+            setTextColor(0xFF204C86.toInt())
+            setOnClickListener { requestRefreshCode() }
+        }
+        pairInfo.addView(refreshCodeButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        pairingCard.addView(pairInfo, LinearLayout.LayoutParams(0, -2, 1f))
+
         qrImageView = ImageView(this).apply {
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
             contentDescription = "Web3ペアリング用QRコード"
         }
+        pairingCard.addView(qrImageView, LinearLayout.LayoutParams(dp(138), dp(138)).apply {
+            leftMargin = dp(8)
+        })
+        root.addView(pairingCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        refreshCodeButton = Button(this).apply {
-            text = "ペアリングコードを発行・再発行"
+        val scheduleCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
+            background = cardBackground()
+        }
+        scheduleCard.addView(TextView(this).apply {
+            text = "監視スケジュール"
+            textSize = 15f
+            setTextColor(0xFF203B5F.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        scheduleCard.addView(TextView(this).apply {
+            text = "開始と終了を秒単位で指定できます。日付をまたぐ予約にも対応します。"
+            textSize = 11f
+            setTextColor(0xFF7C8BA1.toInt())
+            setPadding(0, dp(2), 0, dp(7))
+        })
+
+        val startEndRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val now = Calendar.getInstance()
+        val startDefault = (now.clone() as Calendar).apply { add(Calendar.MINUTE, 1) }
+        val endDefault = (now.clone() as Calendar).apply { add(Calendar.MINUTE, 31) }
+        fun formatClock(calendar: Calendar): String =
+            String.format(
+                java.util.Locale.US, "%02d:%02d:%02d",
+                calendar.get(Calendar.HOUR_OF_DAY),
+                calendar.get(Calendar.MINUTE),
+                calendar.get(Calendar.SECOND)
+            )
+
+        val startColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        startColumn.addView(label("開始時刻（秒まで）"))
+        startTimeInput = timeField(
+            prefs.getString("scheduleStartTime", formatClock(startDefault)) ?: formatClock(startDefault)
+        )
+        startColumn.addView(startTimeInput, LinearLayout.LayoutParams(-1, dp(48)))
+        startEndRow.addView(startColumn, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val endColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        endColumn.addView(label("終了時刻（秒まで）"))
+        endTimeInput = timeField(
+            prefs.getString("scheduleEndTime", formatClock(endDefault)) ?: formatClock(endDefault)
+        )
+        endColumn.addView(endTimeInput, LinearLayout.LayoutParams(-1, dp(48)))
+        startEndRow.addView(endColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        scheduleCard.addView(startEndRow)
+
+        startButton = Button(this).apply {
+            text = "指定時刻に予約"
             isEnabled = false
             isAllCaps = false
-            minHeight = dp(50)
+            minHeight = dp(48)
+            textSize = 13f
+            backgroundTintList = ColorStateList.valueOf(0xFF245FB5.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            elevation = dp(1).toFloat()
+            setOnClickListener { requestStart(false) }
+        }
+        startNowButton = Button(this).apply {
+            text = "今すぐ開始"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(46)
+            textSize = 13f
             backgroundTintList = ColorStateList.valueOf(0xFFE8EFF9.toInt())
             setTextColor(0xFF204C86.toInt())
-            setOnClickListener { requestRefreshCode() }
-        }
-        startButton = Button(this).apply {
-            text = "監視待機を開始"
-            isEnabled = false
-            isAllCaps = false
-            minHeight = dp(54)
-            backgroundTintList = ColorStateList.valueOf(0xFF2563C8.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
-            elevation = dp(2).toFloat()
-            setOnClickListener { requestStart() }
+            setOnClickListener { requestStart(true) }
         }
         stopButton = Button(this).apply {
-            text = "監視待機を停止"
+            text = "予約・監視を停止"
             isEnabled = false
             isAllCaps = false
-            minHeight = dp(50)
+            minHeight = dp(44)
+            textSize = 12f
             backgroundTintList = ColorStateList.valueOf(0xFFFFECEE.toInt())
             setTextColor(0xFF9B3040.toInt())
             setOnClickListener { stopMonitoring() }
         }
-        root.addView(status)
-        root.addView(codeView)
-        root.addView(qrImageView, LinearLayout.LayoutParams(240, 240))
-        root.addView(TextView(this).apply {
-            text = "GASへの問い合わせ間隔（1～50秒）"
-            textSize = 14f
-            setTextColor(0xFF586980.toInt())
-            setPadding(0, 8, 0, 4)
-        })
-        pollIntervalInput = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true)
-            setText(prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt()).toString())
-            hint = "例：10"
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(pollIntervalInput, LinearLayout.LayoutParams(-1, -2))
-        root.addView(TextView(this).apply { text = "待機開始まで（秒・0はすぐ開始）"; textSize = 14f; setTextColor(0xFF586980.toInt()); setPadding(0, 14, 0, 4) })
-        startDelayInput = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); setText(prefs.getInt("startDelaySeconds", 0).toString()); hint = "例：30" }
-        root.addView(startDelayInput, LinearLayout.LayoutParams(-1, -2))
-        root.addView(TextView(this).apply { text = "待機稼働時間（秒・0は無制限）"; textSize = 14f; setTextColor(0xFF586980.toInt()); setPadding(0, 14, 0, 4) })
-        runDurationInput = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); setText(prefs.getInt("runDurationSeconds", 0).toString()); hint = "例：3600（1時間）" }
-        root.addView(runDurationInput, LinearLayout.LayoutParams(-1, -2))
-        root.addView(refreshCodeButton, LinearLayout.LayoutParams(-1, -2))
-        root.addView(startButton, LinearLayout.LayoutParams(-1, -2))
-        root.addView(stopButton, LinearLayout.LayoutParams(-1, -2))
+        actionRow.addView(startButton, LinearLayout.LayoutParams(0, -2, 1f))
+        actionRow.addView(startNowButton, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(7) })
+        scheduleCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        scheduleCard.addView(stopButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        root.addView(scheduleCard, LinearLayout.LayoutParams(-1, -2))
+
         root.addView(TextView(this).apply {
-            text = "開始ボタンを押すと通知欄に待機状態が表示されます。アプリを表示した状態でカメラ・マイクなどの権限を許可してから待機を開始してください。強制停止・再起動・権限取消後の自動復帰は保証されません。"
-            textSize = 13f
-            setTextColor(0xFF66758B.toInt())
-            setPadding(0, 22, 0, 0)
+            text = "待機中は通知が表示されます。カメラ・マイク権限を許可してください。強制停止・再起動後の自動復帰は保証されません。"
+            textSize = 10f
+            setTextColor(0xFF8491A4.toInt())
+            setPadding(dp(3), dp(9), dp(3), 0)
         })
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(8))
             addView(root, -1, -2)
         }
         setContentView(scroll)
         loadRemoteConfig()
+        refreshMonitoringButtons()
     }
 
     private fun isValidGasUrl(value: String): Boolean =
