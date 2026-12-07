@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var startTimeInput: EditText
     private lateinit var endTimeInput: EditText
     private var pendingStartImmediately = false
+    private var pendingRefreshCode = false
     private var scheduleJob: Job? = null
     private var gasUrl = ""
     private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, MODE_PRIVATE) }
@@ -331,6 +332,7 @@ class MainActivity : Activity() {
     }
 
     private fun requestStart(immediately: Boolean) {
+        pendingRefreshCode = false
         pendingStartImmediately = immediately
         val requested = mutableListOf(
             Manifest.permission.CAMERA,
@@ -353,9 +355,18 @@ class MainActivity : Activity() {
         if (requestCode == 310) {
             val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (cameraOk && micOk) startMonitoring(pendingStartImmediately)
-            else Toast.makeText(this, "カメラとマイクの権限が必要です。位置情報は任意です。", Toast.LENGTH_LONG).show()
+            if (cameraOk && micOk) {
+                if (pendingRefreshCode) {
+                    pendingRefreshCode = false
+                    requestRefreshCode()
+                } else {
+                    startMonitoring(pendingStartImmediately)
+                }
+            } else {
+                Toast.makeText(this, "カメラとマイクの権限が必要です。位置情報は任意です。", Toast.LENGTH_LONG).show()
+            }
             pendingStartImmediately = false
+            pendingRefreshCode = false
         }
     }
 
@@ -502,7 +513,17 @@ class MainActivity : Activity() {
         val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!cameraOk || !micOk) {
             Toast.makeText(this, "カメラとマイクの権限を許可してから操作してください。位置情報は任意です。", Toast.LENGTH_LONG).show()
-            requestStart(false)
+            pendingRefreshCode = true
+            val requested = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) requested.add(Manifest.permission.POST_NOTIFICATIONS)
+            val missing = requested.filter {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 310)
+            else {
+                pendingRefreshCode = false
+                requestRefreshCode()
+            }
             return
         }
         val intent = Intent(this, MonitorService::class.java).apply {
