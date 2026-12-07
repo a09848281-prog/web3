@@ -1,7 +1,7 @@
 {
   "name": "remote-camera-web3",
   "private": true,
-  "version": "3.0.0-dev.1",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "check": "node --check app.js && node --test tests/*.test.mjs"
