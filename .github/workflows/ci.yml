@@ -58,6 +58,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Validate GAS deployment URL before publishing
+        run: |
+          node - <<'NODE'
+          const config = require("./config.json");
+          const valid = typeof config.gasUrl === "string" &&
+            /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(config.gasUrl) &&
+            !config.gasUrl.includes("GAS_EXEC_URL_HERE");
+          if (!valid) {
+            console.error("Pages deployment blocked: set config.json gasUrl to the deployed Apps Script /exec URL.");
+            process.exit(1);
+          }
+          NODE
       - name: Prepare web-only site
         run: |
           mkdir -p dist
