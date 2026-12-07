@@ -93,9 +93,9 @@ test("Web3 APK installs alongside the stable Android app", () => {
 test("Android loads the same published config as the PWA and has a cache fallback", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
   assert.ok(androidConfig.includes("raw.githubusercontent.com/a09848281-prog/web3/feature/v3.0-ably-qr-p2p/config.json"));
-  assert.match(mainActivity, /Pair\\(cached, true\\)/);
-  assert.match(mainActivity, /private fun isValidGasUrl/);
-  assert.match(mainActivity, /ScrollView\\(this\\)/);
+  assert.ok(mainActivity.includes("Pair(cached, true)"));
+  assert.ok(mainActivity.includes("private fun isValidGasUrl"));
+  assert.ok(mainActivity.includes("ScrollView(this)"));
 });
 
 test("service worker cleanup is scoped to this app's cache namespace", () => {
@@ -107,8 +107,8 @@ test("optional TURN is injected only by authenticated GAS responses", () => {
   assert.match(gas, /TURN_URLS/);
   assert.match(gas, /TURN_USERNAME/);
   assert.match(gas, /TURN_CREDENTIAL/);
-  assert.match(gas, /function getIceConfig_\\(r\\)/);
-  assert.match(gas, /authController_\\(r\\)/);
+  assert.ok(gas.includes("function getIceConfig_(r)"));
+  assert.ok(gas.includes("authController_(r)"));
 });
 
 test("public client config contains no relay credentials or API key", () => {
