@@ -6,6 +6,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
 const gas = read("../gas/Code.gs");
 const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const html = read("../index.html");
 const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
 const config = JSON.parse(read("../config.json"));
 
@@ -21,6 +22,8 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
 
 test("QR pairing is versioned and expires within two minutes", () => {
   assert.match(app, /claimPairQr/);
+  assert.match(app, /window\.jsQR\(pixels\.data/);
+  assert.match(html, /jsQR\.min\.js/);
   assert.match(app, /expiresAt.*120000|120000/);
   assert.match(gas, /const CODE_MINUTES = 2/);
   assert.match(gas, /function pairClaimQr_/);
