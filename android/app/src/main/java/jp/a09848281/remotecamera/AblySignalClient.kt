@@ -9,13 +9,15 @@ import io.ably.pubsub.realtime.PubSubRealtimeClient
 import io.ably.pubsub.types.Message
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Ably Pub/Sub signalling transport for the Android camera device.
+ * Ably Pub/Sub signalling transport for an Android camera.
  *
- * The API key never leaves GAS. The Ably device SDK receives a short-lived,
- * per-device capability token through the Auth.TokenCallback.
+ * Android subscribes only to the shared device inbox. Every paired browser
+ * receives a separate response channel, so browsers cannot read each other's
+ * SDP answers or ICE candidates.
  */
 class AblySignalClient(
     private val api: ApiClient,
@@ -32,8 +34,9 @@ class AblySignalClient(
 
     private val closed = AtomicBoolean(false)
     @Volatile private var realtime: PubSubRealtimeClient? = null
-    @Volatile private var channel: Channel? = null
+    @Volatile private var inputChannel: Channel? = null
     @Volatile private var listener: ChannelBase.MessageListener? = null
+    private val outputChannels = ConcurrentHashMap<String, Channel>()
 
     @Synchronized
     fun connect() {
@@ -55,10 +58,10 @@ class AblySignalClient(
             .build()
 
         realtime = client
-        val channelName = "camera:$deviceId:signal"
-        val signalChannel = client.channels.get(channelName)
+        val channelName = "camera:$deviceId:from-controller"
+        val inbox = client.channels.get(channelName)
             ?: throw IllegalStateException("Ablyチャンネルを作成できません。")
-        channel = signalChannel
+        inputChannel = inbox
 
         val messageListener = ChannelBase.MessageListener { message: Message ->
             try {
@@ -73,14 +76,26 @@ class AblySignalClient(
             }
         }
         listener = messageListener
-        signalChannel.subscribe("signal", messageListener)
+
         client.connect()
-        onState("Ably接続中")
+        inbox.subscribe("signal", messageListener)
+        onState("Ably接続を開始しました")
     }
 
-    fun publish(sessionId: String, messageType: String, payload: JSONObject) {
+    fun publish(responseChannel: String, sessionId: String, messageType: String, payload: JSONObject) {
         if (closed.get()) throw IllegalStateException("Ably signalling is closed")
-        val signalChannel = channel ?: throw IllegalStateException("Ably channel is not connected")
+        require(responseChannel.startsWith("camera:$deviceId:to-controller:")) {
+            "応答チャンネルがこのAndroid端末のものではありません。"
+        }
+        val controllerId = responseChannel.removePrefix("camera:$deviceId:to-controller:")
+        require(controllerId.matches(Regex("[A-Za-z0-9-]{20,64}"))) {
+            "応答チャンネルIDが正しくありません。"
+        }
+        val client = realtime ?: throw IllegalStateException("Ably client is not connected")
+        val channel = outputChannels.computeIfAbsent(responseChannel) {
+            client.channels.get(responseChannel)
+                ?: throw IllegalStateException("Ably応答チャンネルを作成できません。")
+        }
         val now = System.currentTimeMillis()
         val envelope = JSONObject()
             .put("protocolVersion", PROTOCOL_VERSION)
@@ -92,23 +107,23 @@ class AblySignalClient(
             .put("timestamp", now)
             .put("expiresAt", now + SIGNAL_TTL_MS)
             .put("payload", payload)
-        signalChannel.publish("signal", envelope.toString())
+        channel.publish("signal", envelope.toString())
     }
 
     @Synchronized
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
-            val signalChannel = channel
+            val inbox = inputChannel
             val messageListener = listener
-            if (signalChannel != null) {
-                if (messageListener != null) signalChannel.unsubscribe("signal", messageListener)
-                try { signalChannel.detach() } catch (_: Exception) {}
+            if (inbox != null && messageListener != null) {
+                inbox.unsubscribe("signal", messageListener)
             }
         } catch (error: Exception) {
-            Log.w(TAG, "Ably channel cleanup failed", error)
+            Log.w(TAG, "Ably subscription cleanup failed", error)
         }
-        channel = null
+        outputChannels.clear()
+        inputChannel = null
         listener = null
         try { realtime?.close() } catch (error: Exception) {
             Log.w(TAG, "Ably client cleanup failed", error)
