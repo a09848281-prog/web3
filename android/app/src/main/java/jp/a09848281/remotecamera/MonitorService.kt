@@ -427,6 +427,17 @@ class MonitorService : Service() {
         }
     }
 
+    private fun publishAblyErrorAndClear(sessionId: String, reason: String) {
+        val target = sessionReplyChannels[sessionId] ?: return
+        try {
+            ablySignal?.publish(target, sessionId, "error", JSONObject().put("reason", reason.take(400)))
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Could not publish session error to controller", error)
+        } finally {
+            sessionReplyChannels.remove(sessionId, target)
+        }
+    }
+
     private fun applyMicModeSetting(settings: JSONObject): String {
         val requested = settings.optString("micMode", prefs.getString("micMode", "ambient") ?: "ambient")
         val mode = if (requested in setOf("ambient", "balanced", "voice")) requested else "ambient"
@@ -875,7 +886,9 @@ class MonitorService : Service() {
                         val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                         if (!cameraGranted || !micGranted) {
-                            notifyState("接続できません：カメラ・マイクの権限を確認してください")
+                            val reason = "カメラ・マイクの権限を確認してください"
+                            publishAblyErrorAndClear(sessionId, reason)
+                            notifyState("接続できません：" + reason)
                             return@launch
                         }
                         val description = payload.optJSONObject("description")
@@ -900,6 +913,7 @@ class MonitorService : Service() {
                                         if (target != null) {
                                             try { ablySignal?.publish(target, sid, type, data) }
                                             catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
+                                            finally { if (type == "error") sessionReplyChannels.remove(sid, target) }
                                         }
                                     }
                                 )
@@ -917,6 +931,7 @@ class MonitorService : Service() {
                         notifyState("Ably経由で接続要求を受信しました")
                     } catch (error: Exception) {
                         Log.e("RemoteCameraService", "Ably offer processing failed", error)
+                        publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
                         notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
                     }
                 }
