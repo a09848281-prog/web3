@@ -29,7 +29,8 @@ class RtcEngine(
     private val onDataChannelMessage: (String, String) -> Unit,
     private val onConnectionState: (String, String) -> Unit,
     private val microphoneMode: String = "ambient",
-    private val captureAspectRatio: String = "16:9"
+    private val captureAspectRatio: String = "16:9",
+    private val onSignal: (String, String, JSONObject) -> Unit = { _, _, _ -> }
 ) {
     companion object {
         private val initializationLock = Any()
@@ -51,6 +52,8 @@ class RtcEngine(
     private val peers = ConcurrentHashMap<String, PeerConnection>()
     private val videoSenders = ConcurrentHashMap<String, RtpSender>()
     private val controlChannels = ConcurrentHashMap<String, DataChannel>()
+    private val pendingRemoteIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
+    private val remoteDescriptionReady = ConcurrentHashMap.newKeySet<String>()
     private val disposed = AtomicBoolean(false)
     @Volatile private var noiseSuppressionLevel=70
     @Volatile private var micSensitivity=70
@@ -389,12 +392,15 @@ class RtcEngine(
                         val local = peer.localDescription
                         if (local != null) scope.launch(Dispatchers.IO) {
                             try {
-                                api.call("send_signal", JSONObject()
-                                    .put("deviceId", deviceId).put("deviceSecret", secret)
-                                    .put("sessionId", sessionId).put("recipient", "viewer")
-                                    .put("kind", "answer").put("sdp", local.description))
+                                onSignal(
+                                    sessionId,
+                                    "answer",
+                                    JSONObject().put("description", JSONObject()
+                                        .put("type", "answer")
+                                        .put("sdp", local.description))
+                                )
                             } catch (e: Exception) {
-                                onState("応答送信失敗: " + (e.message ?: "通信エラー"))
+                                onState("Ably応答送信失敗: " + (e.message ?: "通信エラー"))
                             }
                         }
                     }
@@ -432,6 +438,12 @@ class RtcEngine(
             peer.addTrack(audioTrack, listOf("remote-camera"))
             peer.setRemoteDescription(object : SdpObserver {
                 override fun onSetSuccess() {
+                    remoteDescriptionReady.add(sessionId)
+                    pendingRemoteIce.remove(sessionId)?.forEach { candidate ->
+                        try { peer.addIceCandidate(candidate) } catch (error: Exception) {
+                            Log.w("RemoteCameraRTC", "Queued ICE candidate rejected", error)
+                        }
+                    }
                     peer.createAnswer(object : SdpObserver {
                         override fun onCreateSuccess(answer: SessionDescription) {
                             peer.setLocalDescription(object : SdpObserver {
@@ -475,9 +487,35 @@ class RtcEngine(
         }
     }
 
+    fun addRemoteIceCandidate(sessionId: String, value: JSONObject) {
+        val candidateText = value.optString("candidate", "")
+        if (sessionId.isBlank() || candidateText.isBlank()) return
+        val ice = IceCandidate(
+            value.optString("sdpMid").takeIf { it.isNotBlank() },
+            value.optInt("sdpMLineIndex", 0),
+            candidateText
+        )
+        val peer = peers[sessionId]
+        if (peer != null && remoteDescriptionReady.contains(sessionId)) {
+            try {
+                if (!peer.addIceCandidate(ice)) Log.w("RemoteCameraRTC", "ICE candidate was not accepted")
+            } catch (error: Exception) {
+                Log.w("RemoteCameraRTC", "ICE candidate add failed", error)
+            }
+        } else {
+            pendingRemoteIce.compute(sessionId) { _, existing ->
+                val list = existing ?: mutableListOf()
+                synchronized(list) { if (list.size < 128) list.add(ice) }
+                list
+            }
+        }
+    }
+
     private fun failSession(sessionId: String, peer: PeerConnection, reason: String) {
         if (peers[sessionId] !== peer) return
         peers.remove(sessionId, peer)
+        remoteDescriptionReady.remove(sessionId)
+        pendingRemoteIce.remove(sessionId)
         videoSenders.remove(sessionId)
         try { controlChannels.remove(sessionId)?.dispose() } catch (_: Exception) {}
         try { peer.close() } catch (_: Exception) {}
