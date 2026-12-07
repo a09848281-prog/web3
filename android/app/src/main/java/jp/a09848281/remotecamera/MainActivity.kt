@@ -158,10 +158,7 @@ class MainActivity : Activity() {
             isFillViewport = true
             clipToPadding = false
             setPadding(0, 0, 0, dp(16))
-            addView(root, ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT
-            ))
+            addView(root, -1, -2)
         }
         setContentView(scroll)
         loadRemoteConfig()
