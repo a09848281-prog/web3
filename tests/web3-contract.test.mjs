@@ -11,6 +11,7 @@ const bookmarklet = read("../bookmarklet/bookmarklet.txt");
 const ably = read("../android/app/src/main/java/jp/a09848281/remotecamera/AblySignalClient.kt");
 const rtc = read("../android/app/src/main/java/jp/a09848281/remotecamera/RtcEngine.kt");
 const config = JSON.parse(read("../config.json"));
+const workflow = read("../.github/workflows/ci.yml");
 
 test("Web viewer uses split Ably channels and DataChannel controls", () => {
   assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
@@ -72,6 +73,11 @@ test("PWA JavaScript DOM references all exist and are unique", () => {
   const referenced = [...new Set([...app.matchAll(/\$\("([^"]+)"\)/g)].map(match => match[1]))];
   const missing = referenced.filter(id => !unique.has(id));
   assert.deepEqual(missing, [], "app.js references missing HTML elements");
+});
+
+test("GitHub Pages refuses to publish without a configured GAS URL", () => {
+  assert.match(workflow, /Validate GAS deployment URL before publishing/);
+  assert.match(workflow, /GAS_EXEC_URL_HERE/);
 });
 
 test("runtime media config is STUN only and contains no API key", () => {
