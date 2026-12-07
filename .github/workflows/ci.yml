@@ -1,4 +1,4 @@
-name: Web3 validation
+name: Web3 validation and Pages deployment
 on:
   push:
     branches: ["main", "feature/**"]
@@ -7,6 +7,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: "web3-pages"
+  cancel-in-progress: true
 jobs:
   web-check:
     runs-on: ubuntu-latest
@@ -43,3 +48,25 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+  deploy-pages:
+    if: github.ref == 'refs/heads/main'
+    needs: [web-check, android-build]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Prepare web-only site
+        run: |
+          mkdir -p dist
+          cp index.html app.js app.css audio-utils.js motion-core.js config.json manifest.webmanifest sw.js icon.svg dist/
+          cp -R bookmarklet dist/bookmarklet
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
