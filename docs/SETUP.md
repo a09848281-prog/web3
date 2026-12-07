@@ -17,13 +17,14 @@
 
 ## 3. GAS
 
-1. script.google.com で新しいApps Scriptプロジェクトを作成する。
-2. このリポジトリの `gas/Code.gs` を貼り付ける。
-3. Project Settings → Script Properties に `ABLY_API_KEY` を追加する。
-4. `SPREADSHEET_ID` を追加し、Google Sheetsに空の管理用スプレッドシートを作成してIDを設定する。
-5. Deploy → New deployment → Web app。Execute as: Me。アクセス範囲は用途とGoogleアカウントの制約に合わせて設定する。
-6. /exec URLを `config.json` の `gasUrl` に設定する。
-7. 初回テストではテスト用端末・テスト用QRだけを使う。公開前にレート制限・認可・ログマスキングを確認する。
+1. Google Sheetsで管理用の新しいスプレッドシートを作成し、Extensions → Apps Scriptから紐づいたApps Scriptを開く。
+2. このリポジトリの `gas/Code.gs` を貼り付けて保存する。
+3. Apps Scriptのプロジェクト設定 → スクリプト プロパティに `ABLY_API_KEY` を設定する。値はAbly DashboardのAPI Key文字列 `keyName:keySecret` 全体。鍵の秘密部分はGitHubやWebに置かない。
+4. Script Property `DB_SPREADSHEET_ID` にスプレッドシートIDを設定する。IDはスプレッドシートURLの `/d/` と次の `/edit` の間にある部分。
+5. Apps Scriptエディタで関数 `setupDatabase` を選んで実行し、Google Sheetsへのアクセスを許可する。既存データは初期化しない。
+6. Deploy → New deployment → Web app。Execute as: Me。アクセス範囲は用途とGoogleアカウントの制約に合わせて設定する。
+7. 発行された `/exec` URLを `config.json` の `gasUrl` に設定し、GitHubへ保存する。URLはAPKもこのファイルから読み込むため、mainに反映されてからAPKを配布する。
+8. 初回テストではテスト用端末・テスト用QRだけを使う。公開前にレート制限・認可・ログマスキングを確認する。Ably API Keyはpublish/subscribeを含む必要な範囲を設定するが、発行される端末JWTは端末IDとペアリングごとのチャンネルに限定される。
 
 ## 4. QRペアリング形式
 
