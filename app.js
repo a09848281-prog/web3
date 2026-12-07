@@ -1395,9 +1395,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
     } catch (error) {
       console.warn("Ably hangup signal failed", error);
       if (!channelOpen) {
-        try { await api("send_command", { controllerToken:device.controllerToken, deviceId:device.deviceId,
-          command:"disconnect", payload:{sessionId:sessionId} }); }
-        catch (commandError) { console.warn("Session disconnect command failed", commandError); }
+        try { await sendAblyCommand("disconnect", { sessionId });
+        } catch (commandError) { console.warn("Realtime session disconnect fallback failed", commandError); }
       }
     }
   }
