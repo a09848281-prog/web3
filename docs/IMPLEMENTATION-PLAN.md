@@ -1,34 +1,49 @@
-# v3.0 Implementation Plan
+# Remote Camera Web3 3.2 Implementation / Release Plan
 
 ## Current branch status
 
-This branch is the initial v3 foundation. The web viewer shell, QR fragment parser, scanner fallback, Ably device SDK entry point, WebRTC offer creation, post-connect DataChannel command layer, PWA shell, and bookmarklet overlay are scaffolded. They are not yet end-to-end verified.
+Development branch: `feature/v3.0-ably-qr-p2p`. This branch contains the v3 Web/PWA + Kotlin Android implementation, Ably realtime signalling, WebRTC media, GAS/Sheets management, optional coturn REST credentials, compact Android time scheduler, and a commercial white/blue PWA theme.
 
-## Delivery phases
+Automated checks and Android APK build are run on GitHub Actions for each commit. Do not treat a green CI result as proof of actual camera, microphone, QR camera, NAT traversal, or background-service behavior.
 
-1. **Protocol and security**
-   - Finalize message envelope and channel naming.
-   - Implement pair issue/claim, token expiry, one-time use, controller revocation, rate limits.
-   - Issue per-device Ably JWTs with narrow capability and stable clientId.
-2. **Android signaling**
-   - Integrate MAU-compatible Ably Pub/Sub Android device SDK (Java 2.x+).
-   - Add QR generation and pairing issue flow.
-   - Implement Offer/Answer/ICE state machine and per-viewer PeerConnection isolation.
-3. **Media and control**
-   - P2P video/audio, PTT, ACK, command schema, reconnect and stats.
-   - Reject stale sessions and replayed messages.
-4. **Foreground scheduling**
-   - Seconds-based delayed start and run-duration cutoff.
-   - Persist schedule state and report Android OS limits. Do not bypass background-start restrictions.
-5. **Feature migration**
-   - Migrate v3.5–v4.5.1 controls, map, location, motion detection, history and traffic stats.
-6. **Quality**
-   - Automated protocol tests, Gradle build, 50 connect/disconnect cycles, A22/iPad/PC device verification.
-7. **Release**
-   - Security review, privacy/terms, cost/terms review, signed release APK, Pages rollout.
+## Architecture
 
-## Acceptance gates
+1. **Control plane**
+   - GAS: device bootstrap, one-time pairing issue/claim, controller revocation, short-lived Ably token, persisted settings/location/motion metadata.
+   - Ably Pub/Sub: websocket-based realtime signalling and pre-connect commands with requestId/sessionId correlation and ACK.
+   - Android fallback sync: low-rate GAS state/settings/revocation check while no DataChannel is open (default 60s).
+2. **Connected media and controls**
+   - WebRTC: video/audio P2P, trickle ICE and separate peer connection per viewer.
+   - Optional TURN: coturn REST credentials generated inside GAS from Script Properties. No static TURN secret embedded in APK or PWA.
+   - DataChannel: high-frequency commands and telemetry after connection.
+3. **Apps**
+   - Android Kotlin APK + foreground service.
+   - Browser Web/PWA, installable; iPad Safari and Windows Chrome are target clients.
+   - Bookmarklet opens the PWA in a floating panel.
 
-- CI green is build/syntax evidence only.
-- Pairing, actual ICE connectivity, Android foreground behavior, and iPad camera behavior require device tests.
-- With TURN/SFU disabled, some NAT/firewall combinations will fail by design.
+## Feature baseline
+
+- QR / 8-digit pairing, one-use, 10-minute expiry.
+- Live video, original-size presentation without upscaling, fit-to-area downscaling, aspect ratio and zoom.
+- Quality/FPS/data modes, camera selection, torch, two-way audio, PTT, mute and volume.
+- Motion detection, location/map/history, network diagnostics and traffic/RTC telemetry.
+- Up to three independent browser viewers.
+- Android scheduler: wall-clock start/end in HH:mm:ss, next-day handling, immediate start, end cutoff.
+- Compact Android UI and grouped Web dashboard controls.
+
+## Validation phases
+
+1. Web syntax, contract tests, DOM ID integrity, config and security-policy tests.
+2. Kotlin compile + debug APK build.
+3. Same-Wi-Fi pairing, video, audio, PTT, camera, torch, diagnostics, pre-connect Ably command/ACK, and disconnect.
+4. iPad Safari / home-screen PWA QR permission and scanner behavior.
+5. Android start/end scheduling including seconds, next-day reservations, and cancellation.
+6. Cross-network: Wi-Fi / cellular / separate cellular networks, with TURN unset and configured.
+7. Three viewers, long-running sessions, reconnect, screen lock and Android power-management behavior.
+
+## Release gates
+
+- CI success is build/syntax/test evidence only.
+- Real A22 / iPad / PC validation is required before merging to `main`.
+- TURN/SFU are optional. Without TURN, some NAT/firewall combinations fail by design.
+- Before commercial distribution, complete security review, privacy/terms review, load/cost review, signed Release APK, support/update policy and incident process.
