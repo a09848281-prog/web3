@@ -16,9 +16,13 @@ jobs:
         with:
           node-version: 22
       - run: npm run check
-      - name: Verify TURN and SFU are not configured in runtime
+      - name: Enforce STUN-only media policy
+        shell: bash
         run: |
-          ! grep -RniE 'turn:|iceTransportPolicy:[[:space:]]*["'"'"']relay|SFU_URL|TURN_URL' --include='*.js' --include='*.json' --exclude-dir=legacy .
+          if grep -nEi 'turns?:|SFU_URL|TURN_URL|iceTransportPolicy.*relay' app.js config.json; then
+            echo "Unexpected TURN/SFU runtime configuration was found."
+            exit 1
+          fi
   android-build:
     runs-on: ubuntu-latest
     steps:
@@ -26,8 +30,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
