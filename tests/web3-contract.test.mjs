@@ -72,6 +72,13 @@ test("Android consumes Web3 Ably offers and publishes responses privately", () =
   assert.match(monitor, /DataChannel carries all live controls and telemetry/);
 });
 
+test("Android ICE engine accepts optional TURN relay URLs", () => {
+  assert.ok(rtc.includes('it.startsWith("turn:", true)'));
+  assert.ok(rtc.includes('it.startsWith("turns:", true)'));
+  assert.match(rtc, /setUsername/);
+  assert.match(rtc, /setPassword/);
+});
+
 test("PWA JavaScript DOM references all exist and are unique", () => {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   const unique = new Set(ids);
