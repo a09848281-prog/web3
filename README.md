@@ -29,7 +29,7 @@ Direct P2P cannot traverse every NAT/firewall. When ICE cannot establish a direc
 
 ## Important behavior
 
-- QR pairing tokens are one-time and expire after 2 minutes.
+- QR pairing tokens are one-time and expire after 2 minutes. Web3 stores controller credentials under separate local-storage keys; pair the browser again after moving from Web2.
 - The web bookmarklet opens the PWA in a draggable, resizable floating panel. `Esc` closes it.
 - Android schedule settings use seconds for the start delay and run duration. Android background-start restrictions still apply; do not promise exact execution after force-stop, reboot, or OS restrictions.
 - The Android foreground service must expose a persistent stop notification.
