@@ -6,7 +6,7 @@ const SELECTED_KEY = "rc_selected_device_web3_v3";
 const S = {
   cfg: null,
   apiVersion: "",
-  ably: null, ablyDeviceId: "", ablySendChannel: null, ablyReceiveChannel: null,
+  ably: null, ablyDeviceId: "", ablySendChannel: null, ablyReceiveChannel: null, ablySubscribed: false,
   ablyReady: null, ablySeenMessages: new Set(), pendingRemoteIce: [], pairQrStream: null, pairQrTimer: null, pairBarcodeDetector: null, pairQrBusy: false,
   lastGasTimingMs: null,
   devices: [],
@@ -742,10 +742,14 @@ async function ensureAbly(device) {
   if (!device || !device.controllerId || !device.sendChannel || !device.receiveChannel) {
     throw Error("Web3形式のペアリング情報がありません。AndroidでQRコードを再発行してください。");
   }
-  if (S.ably && S.ablyDeviceId === device.deviceId && S.ably.connection?.state === "connected") return S.ably;
-  if (S.ably && S.ablyDeviceId !== device.deviceId) {
+  const oldAblyState = S.ably?.connection?.state;
+  if (S.ably && S.ablyDeviceId === device.deviceId &&
+      oldAblyState === "connected" && S.ablySubscribed) return S.ably;
+  if (S.ably && (S.ablyDeviceId !== device.deviceId ||
+      oldAblyState === "failed" || oldAblyState === "closed" || !S.ablySubscribed)) {
     try { S.ably.close(); } catch (_) {}
-    S.ably = null; S.ablySendChannel = null; S.ablyReceiveChannel = null; S.ablyDeviceId = "";
+    S.ably = null; S.ablySendChannel = null; S.ablyReceiveChannel = null;
+    S.ablyDeviceId = ""; S.ablySubscribed = false;
   }
   if (!S.ably) {
     const sdk = await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/+esm");
@@ -765,9 +769,20 @@ async function ensureAbly(device) {
     S.ablySendChannel = S.ably.channels.get(device.sendChannel);
     S.ablyReceiveChannel = S.ably.channels.get(device.receiveChannel);
     if (!S.ablySendChannel || !S.ablyReceiveChannel) throw Error("Ablyチャンネルを作成できません。");
-    await S.ablyReceiveChannel.subscribe("signal", message => {
-      handleAblySignal(message.data).catch(error => { console.warn("Ably signal handler failed", error); toast("シグナリング処理に失敗しました: " + error.message); });
-    });
+    try {
+      await S.ablyReceiveChannel.subscribe("signal", message => {
+        handleAblySignal(message.data).catch(error => {
+          console.warn("Ably signal handler failed", error);
+          toast("シグナリング処理に失敗しました: " + error.message);
+        });
+      });
+      S.ablySubscribed = true;
+    } catch (error) {
+      try { S.ably.close(); } catch (_) {}
+      S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null;
+      S.ablyReceiveChannel = null; S.ablySubscribed = false;
+      throw error;
+    }
   }
   const client = S.ably;
   if (!client?.connection) throw Error("Ablyクライアントが初期化されていません。");
@@ -1636,7 +1651,7 @@ async function unpairSelectedDevice() {
     S.devices = S.devices.filter(device => device.deviceId !== selected.deviceId);
     if (S.ably && S.ablyDeviceId === selected.deviceId) {
       try { S.ably.close(); } catch (_) {}
-      S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null; S.ablyReceiveChannel = null;
+      S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null; S.ablyReceiveChannel = null; S.ablySubscribed = false;
     }
     saveDevices();
     localStorage.removeItem(SELECTED_KEY);
