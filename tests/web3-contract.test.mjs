@@ -89,16 +89,16 @@ test("Web3 APK installs alongside the stable Android app", () => {
 });
 
 test("Android loads the same published config as the PWA and has a cache fallback", () => {
-  assert.match(androidConfig, /https:\\/\\/a09848281-prog\\.github\\.io\\/web3\\/config\\.json/);
-  assert.match(androidConfig, /raw\\.githubusercontent\\.com\\/a09848281-prog\\/web3\\/feature\\/v3\\.0-ably-qr-p2p\\/config\\.json/);
+  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
+  assert.ok(androidConfig.includes("raw.githubusercontent.com/a09848281-prog/web3/feature/v3.0-ably-qr-p2p/config.json"));
   assert.match(mainActivity, /Pair\\(cached, true\\)/);
   assert.match(mainActivity, /private fun isValidGasUrl/);
   assert.match(mainActivity, /ScrollView\\(this\\)/);
 });
 
 test("service worker cleanup is scoped to this app's cache namespace", () => {
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\\.1\\.0/);
-  assert.match(serviceWorker, /startsWith\\("remote-camera-web3-shell-"\\)/);
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.1.0"));
+  assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
 });
 
 test("optional TURN is injected only by authenticated GAS responses", () => {
