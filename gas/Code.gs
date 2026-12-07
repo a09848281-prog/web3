@@ -100,7 +100,7 @@ function bridge_(id, result) {
   }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
   return HtmlService.createHtmlOutput(
     "<!doctype html><html><head><meta charset='utf-8'></head><body>" +
-    "<script>window.top.postMessage(" + json + ",'https://a09848281-prog.github.io');</script>" +
+    "<script>window.parent.postMessage(" + json + ",'https://a09848281-prog.github.io');</script>" +
     "<p>処理が完了しました。</p></body></html>"
   ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -303,7 +303,7 @@ function authController_(r) {
     for (let i = 0; i < data.length; i++) {
       const row = data[i];
       if (String(row[1]) === id && String(row[2]) === tokenHash && String(row[5]) === "active") {
-        controllerHit = { row: i + 2 };
+        controllerHit = { row: i + 2, controllerId: String(row[0] || "") };
         break;
       }
     }
@@ -312,7 +312,7 @@ function authController_(r) {
   }
   if (controllerHit) {
     sheet_("Controllers").getRange(controllerHit.row, 5).setValue(now_());
-    return { deviceId: d.v[0], row: d.row, v: d.v, controllerId: true };
+    return { deviceId: d.v[0], row: d.row, v: d.v, controllerId: controllerHit.controllerId };
   }
   // Accept existing v4.0 single-controller tokens during migration.
   if (d.v[10] && tokenHash === d.v[10]) {
@@ -396,15 +396,16 @@ function claimDevice_(r) {
     }
     if (activeControllerCount_(deviceId) >= 3) throw Error("このAndroid端末はWeb操作端末を最大3台まで登録できます。使っていないブラウザーのペアリングを解除してください。");
     const controllerToken = randomToken_();
+    const controllerId = Utilities.getUuid();
     const sh = sheet_("Devices");
     sh.getRange(hit.row, 2).setValue("");
     sh.getRange(hit.row, 3).setValue(name);
     sh.getRange(hit.row, 5, 1, 2).setValues([["", ""]]); // one-time code is consumed
     sh.getRange(hit.row, 8, 1, 3).setValues([[now_(), hit.v[8], "active"]]);
-    append_("Controllers", [Utilities.getUuid(), deviceId, hash_(controllerToken), now_(), now_(), "active"]);
+    append_("Controllers", [controllerId, deviceId, hash_(controllerToken), now_(), now_(), "active"]);
     clearPairRate_();
     log_(deviceId, "pair_claim", true, "viewer paired; active viewers=" + activeControllerCount_(deviceId));
-    return { ok: true, deviceId: deviceId, deviceName: name, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId) };
+    return { ok: true, deviceId: deviceId, deviceName: name, controllerId: controllerId, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId) };
   } finally {
     lock.releaseLock();
   }
@@ -769,14 +770,16 @@ function pairClaimQr_(r) {
     throw Error("QRコードは無効または使用済みです。Android側で再発行してください。");
   }
   const result = claimDevice_({ code: token, deviceName: String(r.controllerName || "Web閲覧端末") });
-  result.channelName = "camera:" + result.deviceId + ":signal";
+  result.sendChannel = "camera:" + result.deviceId + ":from-controller";
+  result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
   return result;
 }
 
 function pairClaimCode_(r) {
   const result = claimDevice_({ code: String(r.code || ""), deviceName: String(r.controllerName || "Web閲覧端末") });
-  result.channelName = "camera:" + result.deviceId + ":signal";
+  result.sendChannel = "camera:" + result.deviceId + ":from-controller";
+  result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
   return result;
 }
@@ -786,12 +789,19 @@ function ablyToken_(r) {
   const deviceId = String(r.deviceId || "");
   if (!deviceId || !["camera", "controller"].includes(role)) throw Error("Ably認証要求が不正です。");
   let clientId = "";
+  let capability = {};
+  const namespace = "camera:" + deviceId;
   if (role === "camera") {
     authDevice_(deviceId, String(r.deviceSecret || ""));
     clientId = "camera-" + deviceId;
+    capability[namespace + ":from-controller"] = ["subscribe"];
+    capability[namespace + ":to-controller:*"] = ["publish"];
   } else {
-    authController_({ deviceId: deviceId, controllerToken: String(r.controllerToken || "") });
-    clientId = "controller-" + hash_(String(r.controllerToken)).slice(0, 24);
+    const controller = authController_({ deviceId: deviceId, controllerToken: String(r.controllerToken || "") });
+    if (!controller.controllerId) throw Error("このペアリング情報は新しいQR方式に対応していません。Androidでコードを再発行してください。");
+    clientId = "controller-" + controller.controllerId;
+    capability[namespace + ":from-controller"] = ["publish"];
+    capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe"];
   }
   const apiKey = String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY") || "");
   const splitAt = apiKey.indexOf(":");
@@ -800,7 +810,6 @@ function ablyToken_(r) {
   }
   const keyName = apiKey.slice(0, splitAt);
   const keySecret = apiKey.slice(splitAt + 1);
-  const channelName = "camera:" + deviceId + ":signal";
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = issuedAt + 3600;
   const header = { typ: "JWT", alg: "HS256", kid: keyName };
@@ -808,11 +817,7 @@ function ablyToken_(r) {
     iat: issuedAt,
     exp: expiresAt,
     "x-ably-clientId": clientId,
-    "x-ably-capability": JSON.stringify((function() {
-      const capability = {};
-      capability[channelName] = ["publish", "subscribe"];
-      return capability;
-    })())
+    "x-ably-capability": JSON.stringify(capability)
   };
   const signingInput = base64UrlJson_(header) + "." + base64UrlJson_(claims);
   const signature = Utilities.computeHmacSha256Signature(signingInput, keySecret);
