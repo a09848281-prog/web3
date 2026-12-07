@@ -10,7 +10,7 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  group: "web3-pages"
+  group: "web3-${{ github.ref }}"
   cancel-in-progress: true
 jobs:
   web-check:
