@@ -309,7 +309,7 @@ class MainActivity : Activity() {
         try {
             val fallbackIssuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
             val issuedAt = prefs.getLong("codeIssuedAtMs", fallbackIssuedAt)
-            val expiresAt = prefs.getLong("codeExpiresAtMs", issuedAt + 120_000L)
+            val expiresAt = prefs.getLong("codeExpiresAtMs", issuedAt + 600_000L)
             val payload = JSONObject()
                 .put("protocolVersion", 3)
                 .put("pairId", deviceId)
