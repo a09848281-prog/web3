@@ -383,7 +383,7 @@ class MainActivity : Activity() {
         val value = input.text?.toString()?.trim().orEmpty()
         val match = Regex("^(\\d{2}):(\\d{2}):(\\d{2})$").matchEntire(value)
         if (match == null) {
-            Toast.makeText(this, "$labelは HH:mm:ss 形式で入力してください。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "${label}は HH:mm:ss 形式で入力してください。", Toast.LENGTH_LONG).show()
             input.requestFocus()
             return null
         }
@@ -391,7 +391,7 @@ class MainActivity : Activity() {
         val minute = match.groupValues[2].toInt()
         val second = match.groupValues[3].toInt()
         if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
-            Toast.makeText(this, "$labelの時刻が範囲外です。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "${label}の時刻が範囲外です。", Toast.LENGTH_LONG).show()
             input.requestFocus()
             return null
         }
