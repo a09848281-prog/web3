@@ -19,7 +19,7 @@ test("Web viewer uses split Ably channels and DataChannel controls", () => {
 });
 
 test("QR pairing is versioned and expires within two minutes", () => {
-  assert.match(app, /pairClaimQr/);
+  assert.match(app, /claimPairQr/);
   assert.match(app, /expiresAt.*120000|120000/);
   assert.match(gas, /const CODE_MINUTES = 2/);
   assert.match(gas, /function pairClaimQr_/);
