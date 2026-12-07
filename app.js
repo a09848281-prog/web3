@@ -1,8 +1,8 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = "rc_paired_devices_v1";
-const SELECTED_KEY = "rc_selected_device_v1";
+const STORAGE_KEY = "rc_paired_devices_web3_v3";
+const SELECTED_KEY = "rc_selected_device_web3_v3";
 const S = {
   cfg: null,
   apiVersion: "",
