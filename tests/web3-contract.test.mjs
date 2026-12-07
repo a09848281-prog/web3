@@ -105,8 +105,9 @@ test("service worker cleanup is scoped to this app's cache namespace", () => {
 
 test("optional TURN is injected only by authenticated GAS responses", () => {
   assert.match(gas, /TURN_URLS/);
-  assert.match(gas, /TURN_USERNAME/);
-  assert.match(gas, /TURN_CREDENTIAL/);
+  assert.match(gas, /TURN_SHARED_SECRET/);
+  assert.match(gas, /TURN_CREDENTIAL_TTL_SECONDS/);
+  assert.match(gas, /computeHmacSha1Signature/);
   assert.ok(gas.includes("function getIceConfig_(r)"));
   assert.ok(gas.includes("authController_(r)"));
 });
