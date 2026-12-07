@@ -148,7 +148,7 @@ function setReceiveVolume(value, persist = true) {
     $("remoteVideo").volume = Math.min(1, AudioUtils.receiveGain(S.receiveVolume));
   }
   if (persist) {
-    try { localStorage.setItem("rc_receive_volume_v1", String(S.receiveVolume)); }
+    try { storageSet("rc_receive_volume_v1", String(S.receiveVolume)); }
     catch (error) { console.warn("Could not persist received volume", error); }
   }
 }
@@ -413,7 +413,7 @@ function motionPendingKey(deviceId) {
 }
 function loadMotionSettings() {
   try {
-    const saved = JSON.parse(localStorage.getItem(MOTION_SETTINGS_KEY) || "{}");
+    const saved = JSON.parse(storageGet(MOTION_SETTINGS_KEY) || "{}");
     S.motion.enabled = saved.enabled === true;
     S.motion.sensitivity = Math.max(1, Math.min(5, Number(saved.sensitivity) || 3));
   } catch (_) { S.motion.enabled = false; S.motion.sensitivity = 3; }
@@ -425,7 +425,7 @@ function loadMotionSettings() {
 function saveMotionSettings() {
   S.motion.enabled = $("motionEnabled").checked;
   S.motion.sensitivity = Math.max(1, Math.min(5, Number($("motionSensitivity").value) || 3));
-  localStorage.setItem(MOTION_SETTINGS_KEY, JSON.stringify({ enabled: S.motion.enabled, sensitivity: S.motion.sensitivity }));
+  storageSet(MOTION_SETTINGS_KEY, JSON.stringify({ enabled: S.motion.enabled, sensitivity: S.motion.sensitivity }));
   if (!S.motion.enabled) stopMotionDetection("動体検知OFF");
   else if (S.pc && $("remoteVideo").readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) startMotionDetection();
   else $("motionStatus").textContent = "動体検知ON・映像接続待ち";
@@ -487,7 +487,7 @@ function startMotionDetection() {
 }
 function readPendingMotionEvents(deviceId) {
   try {
-    const value = JSON.parse(localStorage.getItem(motionPendingKey(deviceId || (S.device && S.device.deviceId))) || "[]");
+    const value = JSON.parse(storageGet(motionPendingKey(deviceId || (S.device && S.device.deviceId))) || "[]");
     return Array.isArray(value) ? value.filter(item =>
       item && typeof item.eventId === "string" && /^[A-Za-z0-9._:-]{8,100}$/.test(item.eventId) &&
       Number.isFinite(Number(item.detectedAt)) &&
@@ -515,7 +515,7 @@ async function recordMotionEvent(score) {
     sensitivity: S.motion.sensitivity, source: "browser-motion-v1"
   };
   const pending = readPendingMotionEvents(targetDevice.deviceId); pending.push(event);
-  localStorage.setItem(motionPendingKey(targetDevice.deviceId), JSON.stringify(pending.slice(-100)));
+  storageSet(motionPendingKey(targetDevice.deviceId), JSON.stringify(pending.slice(-100)));
   $("motionStatus").textContent = "動きを検知しました：" + event.motionScore.toFixed(1) + "%";
   toast("動体を検知しました。");
   if ("Notification" in window && Notification.permission === "granted") {
@@ -536,7 +536,7 @@ async function flushMotionEvents(targetDevice = S.device) {
       const event = pending[0];
       await syncMotionEvent(event, targetDevice);
       pending = pending.filter(item => item.eventId !== event.eventId);
-      localStorage.setItem(motionPendingKey(targetDeviceId), JSON.stringify(pending));
+      storageSet(motionPendingKey(targetDeviceId), JSON.stringify(pending));
     }
   } catch (error) {
     if (S.device && S.device.deviceId === targetDeviceId) {
@@ -594,7 +594,7 @@ async function clearMotionHistory() {
   const device = S.device;
   if (!device || !confirm("このAndroid端末の動体検知履歴を削除しますか？")) return;
   const result=await api("delete_motion_events",{controllerToken:device.controllerToken,deviceId:device.deviceId});
-  localStorage.removeItem(motionPendingKey(device.deviceId));
+  storageRemove(motionPendingKey(device.deviceId));
   if (!S.device || S.device.deviceId !== device.deviceId) return;
   $("motionRows").replaceChildren();
   $("motionRows").textContent="検知履歴を "+(result.deleted||0)+" 件削除しました。";
@@ -627,9 +627,31 @@ function message(id, text, good = false) {
   $(id).textContent = text;
   $(id).style.color = good ? "#16714d" : "#b43e48";
 }
+function storageGet(key) {
+  try { return window.localStorage.getItem(key); }
+  catch (error) {
+    console.warn("Local storage read unavailable", key, error);
+    return null;
+  }
+}
+function storageSet(key, value) {
+  try { window.localStorage.setItem(key, String(value)); return true; }
+  catch (error) {
+    console.warn("Local storage write unavailable", key, error);
+    return false;
+  }
+}
+function storageRemove(key) {
+  try { window.localStorage.removeItem(key); return true; }
+  catch (error) {
+    console.warn("Local storage removal unavailable", key, error);
+    return false;
+  }
+}
+
 function readDevices() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const parsed = JSON.parse(storageGet(STORAGE_KEY) || "[]");
     return Array.isArray(parsed) ? parsed.filter(x =>
       x && typeof x.deviceId === "string" &&
       typeof x.controllerToken === "string" && x.controllerToken.length > 20
@@ -639,7 +661,7 @@ function readDevices() {
   }
 }
 function saveDevices() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(S.devices));
+  return storageSet(STORAGE_KEY, JSON.stringify(S.devices));
 }
 async function loadConfig() {
   const response = await fetch("./config.json", { cache: "no-store" });
@@ -854,8 +876,15 @@ function savePairedDevice(result, fallbackName) {
   const device = { deviceId:result.deviceId, controllerId:result.controllerId,
     deviceName:result.deviceName || fallbackName || "Androidカメラ", controllerToken:result.controllerToken,
     sendChannel:result.sendChannel, receiveChannel:result.receiveChannel };
-  S.devices = readDevices().filter(x => x.deviceId !== device.deviceId);
-  S.devices.push(device); saveDevices(); refreshDeviceList(); selectDevice(device);
+  const existing = S.devices.filter(x => x.deviceId !== device.deviceId);
+  S.devices = [...existing, device];
+  const persisted = saveDevices();
+  // Keep the just-paired device usable in this tab even when browser storage is blocked.
+  renderDevices();
+  selectDevice(device);
+  if (!persisted) {
+    toast("ペアリングは完了しましたが、このブラウザーに保存できませんでした。ページを閉じる前に設定を確認してください。");
+  }
   return device;
 }
 
@@ -1007,7 +1036,7 @@ function selectDevice(device) {
     $("flashState").textContent = "ライト --";
     $("deviceInfoOutput").textContent = "端末接続後に表示します。";
   }
-  localStorage.setItem(SELECTED_KEY, device.deviceId);
+  storageSet(SELECTED_KEY, device.deviceId);
   $("deviceName").textContent = device.deviceName || "Android端末";
   $("deviceMeta").textContent = "端末ID: " + device.deviceId + " / このiPadにペアリング済み";
   renderDevices();
@@ -1026,7 +1055,7 @@ function refreshDeviceList() {
     if (updated) S.device = updated;
   }
   if (!S.device && S.devices.length) {
-    const id = localStorage.getItem(SELECTED_KEY);
+    const id = storageGet(SELECTED_KEY);
     selectDevice(S.devices.find(x => x.deviceId === id) || S.devices[0]);
   } else if (!S.devices.length) {
     stopLocationRefresh();
@@ -1404,9 +1433,9 @@ async function loadSettings() {
   $("micGain").value=String(settings.micGain ?? 100);
   $("androidSpeakerVolume").value=String(settings.speakerVolume ?? 70);
   $("micMode").value=["ambient","balanced","voice"].includes(settings.micMode) ? settings.micMode : "ambient";
-  const storedReceive = localStorage.getItem("rc_receive_volume_v1");
+  const storedReceive = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedReceive === null ? 70 : Number(storedReceive), false);
-  $("nightMode").checked=localStorage.getItem(nightViewStorageKey()) === "true";
+  $("nightMode").checked=storageGet(nightViewStorageKey()) === "true";
   applyNightViewFilter();
   $("fps").value=String(settings.fps || 24);
   $("aspectRatio").value=settings.aspectRatio || "16:9";
@@ -1442,7 +1471,7 @@ async function saveSettings() {
   };
   if(S.control?.readyState==="open") {
     if (!sendControl("settings_update",settings)) throw Error("DataChannelへの設定送信に失敗しました。");
-    try { localStorage.setItem("rc_live_settings_"+device.deviceId,JSON.stringify(settings)); }
+    try { storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings)); }
     catch (storageError) { console.warn("Local setting cache unavailable", storageError); }
     queueDeviceSettingsSave(device, settings)
       .then(()=>toast(settings.micMode !== "ambient" ? "設定を保存しました。マイク集音モードは次回接続から反映します。" : "設定をDataChannelで反映し、GASへ保存しました。"))
@@ -1661,7 +1690,7 @@ async function unpairSelectedDevice() {
       S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null; S.ablyReceiveChannel = null; S.ablySubscribed = false;
     }
     saveDevices();
-    localStorage.removeItem(SELECTED_KEY);
+    storageRemove(SELECTED_KEY);
     S.device = null;
     refreshDeviceList();
     status("ペアリング解除済み");
@@ -1878,7 +1907,7 @@ async function deleteHistory() {
 
 
 const RESERVATION_KEY="rc_connection_reservation_v1";
-function readReservation(){try{return JSON.parse(localStorage.getItem(RESERVATION_KEY)||"null");}catch(_){return null;}}
+function readReservation(){try{return JSON.parse(storageGet(RESERVATION_KEY)||"null");}catch(_){return null;}}
 function refreshReservationUi(){
  const r=readReservation();const valid=r&&Number.isFinite(Number(r.when));
  $("reservationStatus").textContent=valid?"予約中："+new Date(Number(r.when)).toLocaleString()+(S.device&&r.deviceId===S.device.deviceId?"":"（別端末の予約）"):"予約なし";
@@ -1892,13 +1921,13 @@ async function reserveConnection(){
  if(!navigator.mediaDevices?.getUserMedia)throw Error("このブラウザーではマイクを利用できません。");
  const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
  stream.getTracks().forEach(track=>track.stop());
- localStorage.setItem(RESERVATION_KEY,JSON.stringify({deviceId:S.device.deviceId,when}));
+ storageSet(RESERVATION_KEY,JSON.stringify({deviceId:S.device.deviceId,when}));
  refreshReservationUi();toast("接続予約を保存しました。予約時刻にこのWeb画面が動作している必要があります。");
 }
-function cancelConnectionReservation(){localStorage.removeItem(RESERVATION_KEY);refreshReservationUi();toast("接続予約を解除しました。");}
+function cancelConnectionReservation(){storageRemove(RESERVATION_KEY);refreshReservationUi();toast("接続予約を解除しました。");}
 function checkConnectionReservation(){
  const r=readReservation();if(!r||!Number.isFinite(Number(r.when))||Date.now()<Number(r.when))return;
- localStorage.removeItem(RESERVATION_KEY);refreshReservationUi();
+ storageRemove(RESERVATION_KEY);refreshReservationUi();
  if(!S.device||S.device.deviceId!==r.deviceId){toast("予約時刻になりましたが、対象Androidが選択されていません。");return;}
  if(S.pc){toast("予約時刻になりましたが、すでに接続中です。");return;}
  toast("予約した接続を開始します。");connect(true);
@@ -2065,7 +2094,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("micNoise").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
   $("micSensitivity").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
   $("micGain").addEventListener("change",()=>saveSettings().catch(x=>toast(x.message)));
-  $("nightMode").addEventListener("change",()=>{applyNightViewFilter();localStorage.setItem(nightViewStorageKey(),String($("nightMode").checked));});
+  $("nightMode").addEventListener("change",()=>{applyNightViewFilter();storageSet(nightViewStorageKey(),String($("nightMode").checked));});
   updateSliderLabels();
   applyAspectRatio($("aspectRatio").value);
   applyViewerZoom();
@@ -2076,7 +2105,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("remoteMute").disabled = true;
   $("keepAwake").disabled = true;
   $("sessionDuration").textContent = "未接続";
-  const storedVolume = localStorage.getItem("rc_receive_volume_v1");
+  const storedVolume = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedVolume === null ? 70 : Number(storedVolume), false);
   $("fitMode").addEventListener("click", () => {
     const video = $("remoteVideo");
