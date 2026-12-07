@@ -98,7 +98,7 @@ class RtcEngine(
             }
             val username = item.optString("username", "")
             val credential = item.optString("credential", "")
-            urls.filter { it.startsWith("stun:", true) || it.startsWith("turn:", true) || it.startsWith("turns:", true) }
+            urls.filter { it.startsWith("stun:", true) }
                 .forEach { url ->
                     try {
                         val builder = PeerConnection.IceServer.builder(url)
