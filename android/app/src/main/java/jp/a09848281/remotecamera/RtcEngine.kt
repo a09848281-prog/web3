@@ -387,25 +387,21 @@ class RtcEngine(
                     }
                 }
                 override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-                    if (state == PeerConnection.IceGatheringState.COMPLETE && answerSent.compareAndSet(false, true)) {
-                        val local = peer.localDescription
-                        if (local != null) scope.launch(Dispatchers.IO) {
-                            try {
-                                onSignal(
-                                    sessionId,
-                                    "answer",
-                                    JSONObject().put("description", JSONObject()
-                                        .put("type", "answer")
-                                        .put("sdp", local.description))
-                                )
-                            } catch (e: Exception) {
-                                onState("Ably応答送信失敗: " + (e.message ?: "通信エラー"))
-                            }
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+                override fun onIceCandidate(candidate: IceCandidate) {
+                    if (peers[sessionId] !== peer) return
+                    val value = JSONObject()
+                        .put("candidate", candidate.sdp)
+                        .put("sdpMid", candidate.sdpMid ?: JSONObject.NULL)
+                        .put("sdpMLineIndex", candidate.sdpMLineIndex)
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            onSignal(sessionId, "ice", JSONObject().put("candidate", value))
+                        } catch (error: Exception) {
+                            onState("ICE候補送信失敗: " + (error.message ?: "通信エラー"))
                         }
                     }
                 }
-                override fun onIceCandidate(candidate: IceCandidate) { }
                 override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
                 override fun onAddStream(stream: MediaStream) {}
                 override fun onRemoveStream(stream: MediaStream) {}
@@ -447,7 +443,29 @@ class RtcEngine(
                     peer.createAnswer(object : SdpObserver {
                         override fun onCreateSuccess(answer: SessionDescription) {
                             peer.setLocalDescription(object : SdpObserver {
-                                override fun onSetSuccess() { onState("接続応答を作成中…") }
+                                override fun onSetSuccess() {
+                                    onState("接続応答を送信しました。ICE候補を交換中…")
+                                    if (answerSent.compareAndSet(false, true)) {
+                                        val local = peer.localDescription
+                                        if (local == null) {
+                                            failSession(sessionId, peer, "SDP answer local description is empty")
+                                        } else {
+                                            scope.launch(Dispatchers.IO) {
+                                                try {
+                                                    onSignal(
+                                                        sessionId,
+                                                        "answer",
+                                                        JSONObject().put("description", JSONObject()
+                                                            .put("type", "answer")
+                                                            .put("sdp", local.description))
+                                                    )
+                                                } catch (error: Exception) {
+                                                    onState("Ably応答送信失敗: " + (error.message ?: "通信エラー"))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 override fun onSetFailure(error: String) { failSession(sessionId, peer, "SDP local description failed: " + error) }
                                 override fun onCreateSuccess(desc: SessionDescription) {}
                                 override fun onCreateFailure(error: String) { failSession(sessionId, peer, "SDP local description creation failed: " + error) }
