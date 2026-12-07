@@ -119,7 +119,7 @@ class RemoteCameraApp {
     if (!gasUrl || !gasUrl.startsWith("https://script.google.com/macros/s/") || !gasUrl.endsWith("/exec")) {
       throw new Error("config.json にGASの /exec URLを設定してください。");
     }
-    const body = new URLSearchParams({ payload: JSON.stringify({ action, ...payload }) });
+    const body = new URLSearchParams({ payload: JSON.stringify({ action, ...payload }), mode: "json" });
     const response = await fetch(gasUrl, {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
       body, redirect: "follow", cache: "no-store"
