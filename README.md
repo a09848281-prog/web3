@@ -6,7 +6,7 @@ Android native camera + Web/PWA viewer, built as a separate successor to `web2`.
 
 ## Architecture target
 
-- Android: Kotlin APK + Foreground Service
+- Android: Kotlin APK + Foreground Service. Application ID is `jp.a09848281.remotecamera.web3`, so it installs side by side with the stable `jp.a09848281.remotecamera` build.
 - Viewer: HTML/CSS/JavaScript, responsive Web/PWA
 - Signaling: Ably Pub/Sub (short-lived token issued by GAS)
 - Media: WebRTC P2P with STUN + ICE only
