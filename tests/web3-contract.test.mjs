@@ -88,6 +88,13 @@ test("PWA JavaScript DOM references all exist and are unique", () => {
   assert.deepEqual(missing, [], "app.js references missing HTML elements");
 });
 
+test("PWA preserves active pairings when local storage is unavailable", () => {
+  assert.match(app, /function storageGet\(/);
+  assert.match(app, /function storageSet\(/);
+  assert.match(app, /storageWriteUnavailable/);
+  assert.match(app, /const merged = new Map\(savedDevices/);
+});
+
 test("GitHub Pages refuses to publish without a configured GAS URL", () => {
   assert.match(workflow, /Validate GAS deployment URL before publishing/);
   assert.match(workflow, /GAS_EXEC_URL_HERE/);
