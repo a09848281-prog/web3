@@ -30,6 +30,7 @@ test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /x-ably-capability/);
   assert.match(gas, /to-controller:/);
   assert.match(gas, /function authController_/);
+  assert.match(gas, /30 \* 60 \* 1000/);
 });
 
 test("Android consumes Web3 Ably offers and publishes responses privately", () => {
