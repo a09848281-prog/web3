@@ -2,12 +2,19 @@
   "id": "./",
   "name": "Remote Camera Web3",
   "short_name": "Remote Camera",
-  "description": "Androidカメラのリアルタイム遠隔監視",
+  "description": "Androidカメラの安全なリアルタイム遠隔監視",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f7fb",
-  "theme_color": "#f5f8fc",
+  "background_color": "#F4F7FB",
+  "theme_color": "#FFFFFF",
   "lang": "ja",
-  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
