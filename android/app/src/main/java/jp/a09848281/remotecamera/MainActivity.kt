@@ -6,16 +6,22 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.util.Base64
+import android.view.View
 import android.view.Gravity
 import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -23,6 +29,7 @@ class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var status: TextView
     private lateinit var codeView: TextView
+    private lateinit var qrImageView: ImageView
     private lateinit var startButton: Button
     private lateinit var refreshCodeButton: Button
     private lateinit var stopButton: Button
@@ -56,7 +63,13 @@ class MainActivity : Activity() {
             text = "ペアリングコード：--"
             textSize = 22f
             setTextColor(0xFF2862C8.toInt())
-            setPadding(0, 12, 0, 24)
+            setPadding(0, 12, 0, 12)
+        }
+        qrImageView = ImageView(this).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            contentDescription = "Web3ペアリング用QRコード"
         }
 
         refreshCodeButton = Button(this).apply {
@@ -76,6 +89,7 @@ class MainActivity : Activity() {
         }
         root.addView(status)
         root.addView(codeView)
+        root.addView(qrImageView, LinearLayout.LayoutParams(240, 240))
         root.addView(TextView(this).apply {
             text = "GASへの問い合わせ間隔（1～50秒）"
             textSize = 14f
@@ -281,8 +295,43 @@ class MainActivity : Activity() {
             id.isBlank() -> "ペアリングコード：--"
             code.isNotBlank() -> "ペアリングコード：$code\n端末ID：$id"
             prefs.getBoolean("serverPaired", false) ->
-                "GASでペアリング確認済み\n端末ID：$id"
-            else -> "端末情報あり・GAS確認待ち\n端末ID：$id"
+                "ペアリング済み\n端末ID：$id"
+            else -> "端末情報あり・認証待ち\n端末ID：$id"
+        }
+        if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else qrImageView.visibility = View.GONE
+    }
+
+    private fun renderPairQr(code: String, deviceId: String) {
+        if (!code.matches(Regex("\\d{8}"))) {
+            qrImageView.visibility = View.GONE
+            return
+        }
+        try {
+            val issuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
+            val payload = JSONObject()
+                .put("protocolVersion", 3)
+                .put("pairId", deviceId)
+                .put("deviceId", deviceId)
+                .put("token", code)
+                .put("issuedAt", issuedAt)
+                .put("expiresAt", issuedAt + 120_000L)
+            val encoded = Base64.encodeToString(
+                payload.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+            )
+            val qrUrl = "https://a09848281-prog.github.io/web3/#pair=" + encoded
+            val matrix = QRCodeWriter().encode(qrUrl, BarcodeFormat.QR_CODE, 480, 480)
+            val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.RGB_565)
+            for (y in 0 until 480) {
+                for (x in 0 until 480) {
+                    bitmap.setPixel(x, y, if (matrix.get(x, y)) 0xFF17243A.toInt() else 0xFFFFFFFF.toInt())
+                }
+            }
+            qrImageView.setImageBitmap(bitmap)
+            qrImageView.visibility = View.VISIBLE
+        } catch (error: Exception) {
+            qrImageView.visibility = View.GONE
+            Toast.makeText(this, "QRコード生成失敗：" + (error.message ?: "不明なエラー"), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -307,6 +356,7 @@ class MainActivity : Activity() {
             val id = intent.getStringExtra(MonitorService.EXTRA_DEVICE_ID) ?: ""
             if (code.isNotBlank()) {
                 codeView.text = "ペアリングコード：$code\n端末ID：$id"
+                renderPairQr(code, id)
             } else {
                 showSavedCode()
             }
