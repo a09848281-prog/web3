@@ -39,7 +39,9 @@ test("QR and numeric pairing share a ten-minute lifetime", () => {
   assert.match(app, /window\.jsQR\(pixels\.data/);
   assert.match(html, /jsQR\.min\.js/);
   assert.match(app, /expiresAt.*600000|600000/);
-  assert.match(gas, /const CODE_MINUTES = 10/);\n  assert.match(gas, /expiresAt - issuedAt > 600000/);\n  assert.match(monitor, /600_000L/);
+  assert.match(gas, /const CODE_MINUTES = 10/);
+  assert.match(gas, /expiresAt - issuedAt > 600000/);
+  assert.match(monitor, /600_000L/);
   assert.match(gas, /function pairClaimQr_/);
 });
 
