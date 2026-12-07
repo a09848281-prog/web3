@@ -55,13 +55,6 @@ class AblySignalClient(
             .build()
 
         realtime = client
-        client.connection.on(io.ably.pubsub.realtime.ConnectionEvent.connected) {
-            onState("Ably接続済み")
-        }
-        client.connection.on(io.ably.pubsub.realtime.ConnectionEvent.failed) {
-            onState("Ably接続失敗")
-        }
-
         val channelName = "camera:$deviceId:signal"
         val signalChannel = client.channels.get(channelName)
             ?: throw IllegalStateException("Ablyチャンネルを作成できません。")
