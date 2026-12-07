@@ -10,10 +10,11 @@
 ## 2. Ably
 
 1. Ably Dashboardでアプリを開き、API Keysから専用キーを作る。
-2. 少なくとも対象チャンネルに対する publish / subscribe を許可する。クライアントにAPI Keyの秘密部分は渡さない。
-3. SDKはMAUアカウント向けのデバイスSDK `@ably/pubsub-device` 3.xを使う。現在のWeb実装は3.3.0に固定。
-4. Ably API KeyはGASの Script Properties に `ABLY_API_KEY` として保存する。ブラウザー、APK、GitHubへ書かない。
-5. GASが端末ごとに限定したclientIdとchannel capabilityを含む短命JWTを発行する。
+2. API Key側のChannel capabilityは `camera:*` に対して publish / subscribe を許可する。端末・コントローラー単位の最終権限はGASが発行するJWTで狭める。
+3. API Keyの秘密部分はApps ScriptのScript Propertiesだけに保存し、ブラウザー・APK・GitHubへ渡さない。
+4. SDKはMAUアカウント向けのデバイスSDK `@ably/pubsub-device` 3.xを使う。現在のWeb実装は3.3.0に固定。
+5. Ably API KeyはGASの Script Properties に `ABLY_API_KEY` として保存する。
+6. GASが端末ごとに限定したclientIdとchannel capabilityを含む短命JWTを発行する。
 
 ## 3. GAS
 
