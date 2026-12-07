@@ -3,86 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101827">
+<meta name="theme-color" content="#FFFFFF">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Remote Camera Web3 v3.0</title>
-<link rel="stylesheet" href="./app.css?v=3.0.0">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Remote Camera Web3 · 3.1</title>
+<link rel="stylesheet" href="./app.css?v=3.1.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 <script defer src="./motion-core.js?v=1.2"></script>
 <script defer src="./audio-utils.js?v=1.2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.0.0"></script>
+<script defer src="./app.js?v=3.1.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><b>● Remote Camera</b><small> Web3 · v3.0</small></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.1</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
-  <aside class="side">
-    <div class="sideTitle"><h3>接続端末</h3><button id="refresh" type="button" aria-label="端末一覧を更新">↻</button></div>
+  <aside class="side" aria-label="監視コントロール">
+    <div class="sideTitle">
+      <div><h3>接続端末</h3><small class="eyebrow">DEVICES</small></div>
+      <button id="refresh" type="button" aria-label="端末一覧を更新">↻</button>
+    </div>
     <div id="devices"><p class="muted">登録済み端末はありません。</p></div>
     <button id="pair" type="button" class="primary wide">＋ Androidをペアリング</button>
     <button id="unpair" type="button" class="wide danger" disabled>選択中の端末をペアリング解除</button>
-    <p class="hint">Androidアプリに表示された8桁コードを入力します。ユーザー登録・ログインはありません。ペアリング情報はこのiPadのブラウザーに保存されます。</p>
-    <hr>
-    <h3>監視操作</h3>
-    <button id="connect" type="button" class="primary wide" disabled>接続</button>
-    <button id="disconnect" type="button" class="wide" disabled>切断</button>
-    <button id="torch" type="button" class="wide" disabled>ライトをON</button>
-    <label>画質<select id="quality"><option value="auto">自動（720p基準）</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select></label>
-    <label>FPS<select id="fps"><option value="10">10 FPS</option><option value="15">15 FPS</option><option value="20">20 FPS</option><option value="24" selected>24 FPS</option><option value="30">30 FPS</option><option value="60">60 FPS（対応端末のみ）</option></select></label>
-    <label>映像の表示比率<select id="aspectRatio"><option value="16:9" selected>16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="9:16">9:16（縦長）</option><option value="original">元の比率</option></select></label>
-    <label>通信量モード<select id="dataMode"><option value="auto">自動</option><option value="ultra">超節約</option><option value="save">節約</option><option value="standard" selected>標準</option><option value="high">高画質</option></select></label>
-    <label>Androidスピーカー音量（PTT受信側） <output id="androidSpeakerVolumeValue">70%</output><input id="androidSpeakerVolume" type="range" min="0" max="100" value="70"></label>
-    <label>iPad / PC 受信音量 <output id="receiveVolumeValue">70%</output><input id="receiveVolume" type="range" min="0" max="200" value="70"></label>
-    <div class="audioMeterPanel"><div><b>Androidマイク音声レベル</b><span id="audioLevelText">待機中</span></div><progress id="audioLevel" max="1" value="0"></progress></div>
-    <label>Androidマイク集音モード<select id="micMode"><option value="ambient" selected>環境音重視（小さな音を拾う）</option><option value="balanced">バランス</option><option value="voice">声重視</option></select><small class="fieldHint">集音モードは次回接続から反映します。</small></label>
-    <button id="remoteMute" type="button" class="wide" disabled>🔊 Android音声 ON</button>
-<label>マイクのノイズ抑制 <output id="micNoiseValue">70%</output><input id="micNoise" type="range" min="0" max="100" value="70"></label>
-<label>マイク感度（自動ゲイン） <output id="micSensitivityValue">70%</output><input id="micSensitivity" type="range" min="0" max="100" value="70"></label>
-<label>マイク送信ゲイン <output id="micGainValue">100%</output><input id="micGain" type="range" min="0" max="100" value="100"></label>
-<label class="check"><input id="nightMode" type="checkbox"> 暗所表示補正（このWeb画面のみ）</label>
-<button id="diagnostics" type="button" class="wide" disabled>Androidネットワーク診断</button>
-    <label>カメラ・画角<select id="camera"><option value="back">背面カメラ</option><option value="front">前面カメラ</option></select></label>
-    <label>表示ズーム（このWeb画面のみ） <output id="zoomValue">100%</output><input id="zoom" type="range" min="100" max="300" step="25" value="100"></label>
-    <button id="zoomReset" type="button" class="wide">表示ズームをリセット</button>
-    <hr>
-    <h3>スマート監視</h3>
-    <label class="check"><input id="motionEnabled" type="checkbox"> 動体検知を有効にする</label>
-    <label>検知感度<select id="motionSensitivity"><option value="1">高感度</option><option value="2">やや高感度</option><option value="3" selected>標準</option><option value="4">低感度</option><option value="5">最低感度</option></select></label>
-    <button id="motionNotify" type="button" class="wide">検知通知を有効にする</button>
-    <button id="motionHistory" type="button" class="wide" disabled>動体検知履歴</button>
-    <button id="motionExport" type="button" class="wide" disabled>検知履歴をCSV出力</button>
-    <button id="motionClear" type="button" class="wide danger" disabled>検知履歴を削除</button>
-    <p id="motionStatus" class="hint">映像接続中のみ動体検知を行います。画像は保存しません。</p>
-    <hr>
-    <h3>接続予約</h3>
-    <label>接続予定日時<input id="reserveAt" type="datetime-local"></label>
-    <button id="reserveConnection" type="button" class="wide" disabled>この端末への接続を予約</button>
-    <button id="cancelReservation" type="button" class="wide" disabled>予約を解除</button>
-    <p id="reservationStatus" class="hint">予約なし</p>
-    <hr>
-    <h3>位置情報</h3>
-    <button id="locate" type="button" class="wide" disabled>現在位置を1回取得</button>
-    <label class="check"><input id="connectedLoc" type="checkbox"> 接続中に定期取得</label>
-    <label>接続中の間隔<select id="connectedInterval"><option>10</option><option>15</option><option selected>30</option><option>60</option><option>120</option><option>300</option></select>秒</label>
-    <label class="check"><input id="idleLoc" type="checkbox"> 待機中に定期取得</label>
-    <label>待機中の間隔<select id="idleInterval"><option>10</option><option>15</option><option>30</option><option>60</option><option>120</option><option selected>300</option></select>秒</label>
-    <button id="saveSettings" type="button" class="wide" disabled>設定を保存</button>
-    <button id="history" type="button" class="link wide" disabled>位置情報履歴</button>
-    <button id="deleteHistory" type="button" class="link danger wide" disabled>履歴を全削除</button>
-    <hr>
-    <h3>音声・送話</h3>
-    <button id="ptt" type="button" class="ptt pttProminent wide" disabled>🎙 押している間だけ話す</button>
-    <button id="pttLock" type="button" class="wide" disabled>送話ロック OFF</button>
-    <button id="keepAwake" type="button" class="wide">画面スリープ防止 OFF</button>
-    <a class="download" href="https://github.com/a09848281-prog/web3/actions" target="_blank" rel="noopener">Android APKのビルド・ダウンロード</a>
-    <button id="bookmarkletOpen" type="button" class="wide">ブックマークレットを設定</button>
+    <p class="hint">Androidに表示されたQRコードを読み取るか、8桁コードを入力します。コードの有効期限は10分です。ペアリング情報はこのブラウザーに保存されます。</p>
+
+    <section class="primaryPanel" aria-label="基本操作">
+      <div class="sectionHeading"><div><h3>ライブ操作</h3><small class="eyebrow">LIVE CONTROLS</small></div></div>
+      <div class="actionGrid">
+        <button id="connect" type="button" class="primary" disabled>▶ 接続</button>
+        <button id="disconnect" type="button" disabled>切断</button>
+      </div>
+      <button id="torch" type="button" class="wide" disabled>ライトをON</button>
+      <label>画質
+        <select id="quality"><option value="auto">自動（720p基準）</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
+      </label>
+      <label>通信量モード
+        <select id="dataMode"><option value="auto">自動調整</option><option value="ultra">超節約</option><option value="save">節約</option><option value="standard" selected>標準</option><option value="high">高画質</option></select>
+      </label>
+      <button id="ptt" type="button" class="ptt pttProminent wide" disabled>🎙 押している間だけ話す</button>
+      <button id="pttLock" type="button" class="wide" disabled>送話ロック OFF</button>
+    </section>
+
+    <details class="controlGroup">
+      <summary>映像・カメラ設定</summary>
+      <label>カメラ・画角
+        <select id="camera"><option value="back">背面カメラ</option><option value="front">前面カメラ</option></select>
+      </label>
+      <label>FPS
+        <select id="fps"><option value="10">10 FPS</option><option value="15">15 FPS</option><option value="20">20 FPS</option><option value="24" selected>24 FPS</option><option value="30">30 FPS</option><option value="60">60 FPS（対応端末のみ）</option></select>
+      </label>
+      <label>映像の表示比率
+        <select id="aspectRatio"><option value="16:9" selected>16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="9:16">9:16（縦長）</option><option value="original">元の比率</option></select>
+      </label>
+      <label>表示ズーム（このWeb画面のみ） <output id="zoomValue">100%</output>
+        <input id="zoom" type="range" min="100" max="300" step="25" value="100">
+      </label>
+      <button id="zoomReset" type="button" class="wide">表示ズームをリセット</button>
+      <label class="check"><input id="nightMode" type="checkbox"> 暗所表示補正（この画面のみ）</label>
+      <button id="diagnostics" type="button" class="wide" disabled>Androidネットワーク診断</button>
+    </details>
+
+    <details class="controlGroup">
+      <summary>音声・マイク設定</summary>
+      <label>Androidスピーカー音量（PTT受信側） <output id="androidSpeakerVolumeValue">70%</output>
+        <input id="androidSpeakerVolume" type="range" min="0" max="100" value="70">
+      </label>
+      <label>iPad / PC 受信音量 <output id="receiveVolumeValue">70%</output>
+        <input id="receiveVolume" type="range" min="0" max="200" value="70">
+      </label>
+      <div class="audioMeterPanel"><div><b>Androidマイク音声レベル</b><span id="audioLevelText">待機中</span></div><progress id="audioLevel" max="1" value="0"></progress></div>
+      <button id="remoteMute" type="button" class="wide" disabled>🔊 Android音声 ON</button>
+      <label>Androidマイク集音モード
+        <select id="micMode"><option value="ambient" selected>環境音重視</option><option value="balanced">バランス</option><option value="voice">声重視</option></select>
+        <small class="fieldHint">集音モードは次回接続から反映します。</small>
+      </label>
+      <label>マイクのノイズ抑制 <output id="micNoiseValue">70%</output>
+        <input id="micNoise" type="range" min="0" max="100" value="70">
+      </label>
+      <label>マイク感度（自動ゲイン要求） <output id="micSensitivityValue">70%</output>
+        <input id="micSensitivity" type="range" min="0" max="100" value="70">
+      </label>
+      <label>マイク送信ゲイン <output id="micGainValue">100%</output>
+        <input id="micGain" type="range" min="0" max="100" value="100">
+      </label>
+      <p class="hint">マイクのノイズ抑制・感度は端末が対応する範囲で適用されます。設定値と実際の処理強度が完全に比例するとは限りません。</p>
+    </details>
+
+    <details class="controlGroup">
+      <summary>スマート監視・動体検知</summary>
+      <label class="check"><input id="motionEnabled" type="checkbox"> 動体検知を有効にする</label>
+      <label>検知感度
+        <select id="motionSensitivity"><option value="1">高感度</option><option value="2">やや高感度</option><option value="3" selected>標準</option><option value="4">低感度</option><option value="5">最低感度</option></select>
+      </label>
+      <button id="motionNotify" type="button" class="wide">検知通知を有効にする</button>
+      <button id="motionHistory" type="button" class="wide" disabled>動体検知履歴</button>
+      <button id="motionExport" type="button" class="wide" disabled>検知履歴をCSV出力</button>
+      <button id="motionClear" type="button" class="wide danger" disabled>検知履歴を削除</button>
+      <p id="motionStatus" class="hint">映像接続中のみ動体検知を行います。画像は保存しません。</p>
+    </details>
+
+    <details class="controlGroup">
+      <summary>位置情報・履歴</summary>
+      <button id="locate" type="button" class="wide" disabled>現在位置を1回取得</button>
+      <label class="check"><input id="connectedLoc" type="checkbox"> 接続中に定期取得</label>
+      <label>接続中の間隔
+        <select id="connectedInterval"><option>10</option><option>15</option><option selected>30</option><option>60</option><option>120</option><option>300</option></select>秒
+      </label>
+      <label class="check"><input id="idleLoc" type="checkbox"> 待機中に定期取得</label>
+      <label>待機中の間隔
+        <select id="idleInterval"><option>10</option><option>15</option><option>30</option><option>60</option><option>120</option><option selected>300</option></select>秒
+      </label>
+      <button id="saveSettings" type="button" class="wide" disabled>位置・端末設定を保存</button>
+      <button id="history" type="button" class="link wide" disabled>位置情報履歴</button>
+      <button id="deleteHistory" type="button" class="link danger wide" disabled>履歴を全削除</button>
+    </details>
+
+    <details class="controlGroup">
+      <summary>接続予約・便利機能</summary>
+      <label>接続予定日時<input id="reserveAt" type="datetime-local"></label>
+      <button id="reserveConnection" type="button" class="wide" disabled>この端末への接続を予約</button>
+      <button id="cancelReservation" type="button" class="wide" disabled>予約を解除</button>
+      <p id="reservationStatus" class="hint">予約なし</p>
+      <button id="keepAwake" type="button" class="wide">画面スリープ防止 OFF</button>
+      <a class="download" href="https://github.com/a09848281-prog/web3/actions" target="_blank" rel="noopener">Android APKのビルド・ダウンロード</a>
+      <button id="bookmarkletOpen" type="button" class="wide">ブックマークレットを設定</button>
+    </details>
   </aside>
   <section class="view">
     <div class="viewhead">
