@@ -1539,9 +1539,9 @@ async function saveSettings() {
   } else {
     await queueDeviceSettingsSave(device, settings);
     if (S.device && S.device.deviceId === device.deviceId) {
-      await api("send_command",{controllerToken:device.controllerToken,deviceId:device.deviceId,command:"quality",payload:{quality:settings.quality,dataMode:settings.dataMode,fps:settings.fps,aspectRatio:settings.aspectRatio}});
+      await sendAblyCommand("location_settings", settings);
     }
-    toast("設定を保存しました。次回接続時に反映します。");
+    toast("設定を保存し、Ably経由でAndroidへ反映しました。");
   }
 }
 function sendControl(name,payload={}) {
@@ -1727,10 +1727,12 @@ async function command(name,payload={}) {
   if (!S.device) throw Error("Android端末をペアリングしてください。");
   if (S.control?.readyState === "open") {
     if (!sendControl(name,payload)) throw Error("DataChannelへの送信に失敗しました。");
-    toast("DataChannelでAndroidへ直接送信しました。"); return true;
+    toast("DataChannelでAndroidへ直接送信しました。");
+    return true;
   }
-  await api("send_command",{controllerToken:S.device.controllerToken,deviceId:S.device.deviceId,command:name,payload});
-  toast("接続前命令をGASに登録しました。"); return true;
+  await sendAblyCommand(name,payload);
+  toast("Ablyリアルタイム通信でAndroidへ送信しました。");
+  return true;
 }
 
 async function unpairSelectedDevice() {
@@ -1740,6 +1742,8 @@ async function unpairSelectedDevice() {
   $("unpair").disabled = true;
   try {
     await disconnect(true);
+    try { await publishAblyDeviceEvent("unpair", {}); }
+    catch (signalError) { console.warn("Realtime unpair notification failed; GAS revocation remains authoritative", signalError); }
     await api("unpair_device", {
       controllerToken: selected.controllerToken,
       deviceId: selected.deviceId
