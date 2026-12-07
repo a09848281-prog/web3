@@ -106,14 +106,16 @@ test("Web3 APK installs alongside the stable Android app", () => {
 
 test("Android loads the same published config as the PWA and has a cache fallback", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
-  assert.ok(androidConfig.includes("raw.githubusercontent.com/a09848281-prog/web3/feature/v3.0-ably-qr-p2p/config.json"));
-  assert.ok(mainActivity.includes("Pair(cached, true)"));
+  assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
+  assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
+  assert.ok(mainActivity.includes("Triple(cached"));
+  assert.ok(mainActivity.includes("Triple(builtIn"));
   assert.ok(mainActivity.includes("private fun isValidGasUrl"));
   assert.ok(mainActivity.includes("ScrollView(this)"));
 });
 
 test("service worker cleanup is scoped to this app's cache namespace", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.1.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.2.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
 });
 
@@ -126,10 +128,59 @@ test("optional TURN is injected only by authenticated GAS responses", () => {
   assert.ok(gas.includes("authController_(r)"));
 });
 
+test("idle browser commands use Ably sockets rather than the GAS command queue", () => {
+  assert.match(app, /async function sendAblyCommand/);
+  assert.match(app, /makeSignalEnvelope\("command"/);
+  assert.match(app, /ablyPendingCommands/);
+  assert.match(app, /message.messageType === "ack"/);
+  const commandBody = app.match(/async function command\(name,payload=\{\}\) \{[\\s\\S]*?\n\}/)?.[0] || "";
+  assert.ok(commandBody.length > 0);
+  assert.doesNotMatch(commandBody, /send_command/);
+  assert.match(monitor, /"command" -> scope\.launch/);
+  assert.match(monitor, /ablySignal\?\.publish\(replyChannel, sessionId, "ack"/);
+});
+
+test("Android keeps ICE server config before creating a PeerConnection", () => {
+  assert.match(monitor, /latestIceServers = bootstrap\.optJSONArray\("iceServers"\)/);
+  assert.match(monitor, /engine\.setIceServers\(latestIceServers\)/);
+  assert.match(rtc, /it\.startsWith\("turns:", true\)/);
+});
+
+test("Android scheduler accepts second-precision start and end times", () => {
+  assert.match(mainActivity, /HH:mm:ss/);
+  assert.match(mainActivity, /parseClockSeconds/);
+  assert.match(mainActivity, /Calendar\.DAY_OF_YEAR/);
+  assert.match(mainActivity, /指定時刻に予約/);
+  assert.match(mainActivity, /今すぐ開始/);
+  assert.match(mainActivity, /scheduleStartTime/);
+  assert.doesNotMatch(mainActivity, /pollIntervalInput|startDelayInput|runDurationInput/);
+});
+
+test("Android config no longer resolves raw GitHub content hosts", () => {
+  assert.ok(androidConfig.includes("REMOTE_CONFIG_URL"));
+  assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
+  assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
+  assert.match(mainActivity, /connectTimeout = 7000/);
+});
+
+test("remote video is displayed at intrinsic size and only shrunk to fit", () => {
+  assert.match(read("../app.css"), /width:auto!important/);
+  assert.match(read("../app.css"), /height:auto!important/);
+  assert.match(read("../app.css"), /max-width:100%/);
+  assert.match(read("../app.css"), /max-height:100%/);
+});
+
+test("Android keeps GAS polling low-rate while realtime transport is used", () => {
+  assert.match(androidConfig, /POLL_SECONDS = 60L/);
+  assert.match(monitor, /delay\(if \(rtc\?\.hasOpenControlChannel\(\)==true\) 250L else pollIntervalSeconds\*1000L\)/);
+  assert.match(monitor, /DataChannel carries all live controls and telemetry/);
+  assert.match(monitor, /"command" -> scope\.launch/);
+});
+
 test("public client config contains no relay credentials or API key", () => {
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 600);
-  assert.equal(config.appVersion, "3.1.0");
+  assert.equal(config.appVersion, "3.2.0");
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
   assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
   assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
