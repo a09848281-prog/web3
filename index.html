@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f8fc">
+  <meta name="description" content="AndroidカメラをWebから安全に監視するRemote Camera Web3">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css?v=3.0.0">
+  <title>Remote Camera Web3</title>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Remote Camera Web3 ホーム"><span class="brand-mark">RC</span><span><strong>Remote Camera</strong><small>WEB3 · v3.0</small></span></a>
+    <div class="top-actions">
+      <span id="connectionPill" class="pill neutral"><i></i><span id="connectionText">未接続</span></span>
+      <button id="installButton" class="button subtle hidden" type="button">アプリをインストール</button>
+      <button id="openPairButton" class="button primary" type="button">QRで接続</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="section-title"><h2>接続</h2><span id="peerCount" class="count">0 / 3</span></div>
+        <p id="detailStatus" class="muted" aria-live="polite">Android端末とペアリングしてください。</p>
+        <div class="button-row">
+          <button id="pairButton" class="button primary grow" type="button">QRコードを読み取る</button>
+          <button id="manualButton" class="button subtle" type="button">コード入力</button>
+        </div>
+        <button id="disconnectButton" class="button danger outline wide" type="button" disabled>切断</button>
+      </section>
+
+      <section class="panel">
+        <h2>カメラ操作</h2>
+        <div class="button-grid">
+          <button class="button subtle" data-command="camera" data-value="back" type="button">背面カメラ</button>
+          <button class="button subtle" data-command="camera" data-value="front" type="button">前面カメラ</button>
+          <button class="button subtle" data-command="torch" data-value="toggle" type="button">ライト切替</button>
+          <button class="button subtle" data-command="snapshot" type="button">静止画プレビュー</button>
+        </div>
+        <label class="field">画質
+          <select id="qualitySelect"><option value="auto">自動</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
+        </label>
+        <label class="field">FPS
+          <select id="fpsSelect"><option>15</option><option>20</option><option selected>24</option><option>30</option><option>60</option></select>
+        </label>
+        <label class="field">表示比率
+          <select id="aspectSelect"><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="9:16">9:16</option></select>
+        </label>
+        <label class="range-field">ズーム <output id="zoomValue">1.0×</output>
+          <input id="zoomRange" type="range" min="1" max="5" step="0.1" value="1">
+        </label>
+      </section>
+
+      <section class="panel">
+        <h2>音声・PTT</h2>
+        <label class="range-field">受信音量 <output id="volumeValue">70%</output>
+          <input id="volumeRange" type="range" min="0" max="200" step="1" value="70">
+        </label>
+        <div class="button-row">
+          <button id="muteButton" class="button subtle grow" type="button">音声ミュート</button>
+          <button id="pttButton" class="button ptt grow" type="button" disabled>押して送話</button>
+        </div>
+        <small class="hint">PTTは押している間だけ送話します。ロック状態はありません。</small>
+      </section>
+
+      <section class="panel">
+        <h2>端末・診断</h2>
+        <dl class="stats">
+          <div><dt>接続時間</dt><dd id="elapsedValue">--:--</dd></div>
+          <div><dt>映像FPS</dt><dd id="fpsValue">--</dd></div>
+          <div><dt>RTT</dt><dd id="rttValue">--</dd></div>
+          <div><dt>パケット損失</dt><dd id="lossValue">--</dd></div>
+          <div><dt>DataChannel</dt><dd id="dcValue">未接続</dd></div>
+          <div><dt>Ably</dt><dd id="ablyValue">未接続</dd></div>
+        </dl>
+      </section>
+    </aside>
+
+    <section class="content">
+      <section class="video-panel panel">
+        <div class="video-heading">
+          <div><h1>ライブ映像</h1><p id="videoCaption" class="muted">接続すると映像が表示されます。</p></div>
+          <div class="video-actions"><button id="fullscreenButton" class="button subtle" type="button">全画面</button><button id="fitButton" class="button subtle" type="button">比率に合わせる</button></div>
+        </div>
+        <div id="videoFrame" class="video-frame ratio-16-9">
+          <video id="remoteVideo" autoplay playsinline></video>
+          <div id="videoPlaceholder" class="video-placeholder"><div class="camera-icon">◎</div><strong>カメラ未接続</strong><span>QRコードを読み取って接続を開始してください。</span></div>
+          <div id="liveBadge" class="live-badge hidden"><i></i> LIVE</div>
+        </div>
+      </section>
+      <div class="lower-grid">
+        <section class="panel">
+          <div class="section-title"><h2>接続端末</h2><span class="muted">このブラウザー</span></div>
+          <div id="deviceInfo" class="device-empty">ペアリングされていません。</div>
+        </section>
+        <section class="panel">
+          <div class="section-title"><h2>イベント</h2><button id="clearLogButton" class="button link" type="button">消去</button></div>
+          <ol id="eventLog" class="event-log" aria-live="polite"><li>アプリを起動しました。</li></ol>
+        </section>
+      </div>
+      <p class="footnote">映像・音声はWebRTCで直接通信します。TURN / SFUによるメディア中継は行いません。接続できないネットワークがあります。</p>
+    </section>
+  </main>
+
+  <dialog id="pairDialog" class="dialog">
+    <form method="dialog" class="dialog-card">
+      <button class="dialog-close" aria-label="閉じる">×</button>
+      <span class="eyebrow">PAIR DEVICE</span>
+      <h2>Androidと接続</h2>
+      <p class="muted">Androidアプリに表示されたQRコードを読み取ってください。</p>
+      <div class="scan-box"><video id="scanVideo" playsinline muted></video><div class="scan-guide"></div></div>
+      <p id="scanMessage" class="hint">カメラを起動するには「スキャン開始」を押します。</p>
+      <div class="button-row"><button id="scanStartButton" class="button primary grow" type="button">スキャン開始</button><button id="scanStopButton" class="button subtle" type="button">停止</button></div>
+      <div class="divider"><span>または</span></div>
+      <label class="field">8桁ペアリングコード<input id="pairCodeInput" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" placeholder="12345678" autocomplete="one-time-code"></label>
+      <button id="submitCodeButton" class="button subtle wide" type="button">コードで接続</button>
+    </form>
+  </dialog>
+
+  <dialog id="imageDialog" class="dialog">
+    <div class="dialog-card image-card"><button id="closeImageButton" class="dialog-close" type="button">×</button><h2>静止画プレビュー</h2><img id="snapshotImage" alt="受信映像の一時プレビュー"><p class="hint">この画像はメモリー上の一時表示です。サーバーには保存されません。</p></div>
+  </dialog>
+  <audio id="remoteAudio" autoplay></audio>
+  <script type="module" src="./app.js?v=3.0.0"></script>
+</body>
+</html>
