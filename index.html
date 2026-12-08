@@ -8,18 +8,18 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.3</title>
-<link rel="stylesheet" href="./app.css?v=3.3.0">
+<title>Remote Camera Web3 · 3.4</title>
+<link rel="stylesheet" href="./app.css?v=3.4.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
 <script defer src="./motion-core.js?v=1.2"></script>
 <script defer src="./audio-utils.js?v=1.2"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.3.0"></script>
+<script defer src="./app.js?v=3.4.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.3</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.4</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -44,7 +44,14 @@
         <select id="quality"><option value="auto">自動（720p基準）</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
       </label>
       <label>通信量モード
-        <select id="dataMode"><option value="auto">自動調整</option><option value="ultra">超節約</option><option value="save">節約</option><option value="standard" selected>標準</option><option value="high">高画質</option></select>
+        <select id="dataMode">
+          <option value="auto">自動調整（最大 約1.2Mbps・20FPS）</option>
+          <option value="ultra">最小（約350kbps・最大10FPS）</option>
+          <option value="save">節約（約650kbps・最大15FPS）</option>
+          <option value="standard" selected>標準（720p基準 約1.7Mbps）</option>
+          <option value="high">高画質（標準より最大25%増）</option>
+        </select>
+        <small id="dataModeHelp" class="fieldHint">この設定はAndroidの映像エンコード上限ビットレートとFPSに反映します。実際の通信量には音声・通信制御分も加わります。</small>
       </label>
       <button id="ptt" type="button" class="ptt pttProminent wide" disabled>🎙 押している間だけ話す</button>
       <button id="pttLock" type="button" class="wide" disabled>送話ロック OFF</button>
@@ -95,10 +102,6 @@
       <label>検知感度
         <select id="motionSensitivity"><option value="1">高感度</option><option value="2">やや高感度</option><option value="3" selected>標準</option><option value="4">低感度</option><option value="5">最低感度</option></select>
       </label>
-      <button id="motionNotify" type="button" class="wide">画面を開いている間の通知</button>
-      <label class="check"><input id="motionPushEnabled" type="checkbox"> Android待機中も動体検知する</label>
-      <button id="motionPushNotify" type="button" class="wide">PWAバックグラウンド通知を設定</button>
-      <small class="fieldHint">iPadではホーム画面に追加したPWAを開き、通知を許可してください。</small>
       <button id="motionHistory" type="button" class="wide" disabled>動体検知履歴</button>
       <button id="motionExport" type="button" class="wide" disabled>検知履歴をCSV出力</button>
       <button id="motionClear" type="button" class="wide danger" disabled>検知履歴を削除</button>
@@ -143,10 +146,11 @@
       <span id="cameraFacing">カメラ --</span>
       <span id="flashState">ライト --</span>
       <span id="connectionMetrics">通信統計待機中</span>
-      <span id="gasTiming">GAS処理 --</span>
+      <span id="gasTiming">管理API --</span>
     </div>
     <div id="videoPane" class="videoPane">
       <video id="remoteVideo" autoplay playsinline></video>
+      <button id="fullscreenExit" class="fullscreenExit hidden" type="button">× 通常表示に戻る</button>
       <div id="placeholder"><b>映像はまだありません</b><small>Androidで監視待機を開始してから接続してください。</small></div>
       <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
     </div>
