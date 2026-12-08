@@ -1,55 +1,70 @@
-# Remote Camera Web3 3.3 Signalling / Media Protocol
+# Remote Camera Web3 3.4 — Signalling / Media Protocol
 
-## Roles
+## Components and responsibilities
 
 - Android APK is the camera peer and owns the foreground monitoring service.
-- Browser/PWA is a controller. Pairing creates a controller ID.
-- Ably Pub/Sub transports offer / answer / ICE / hangup / unpair signalling.
-- WebRTC DataChannel `remote-control` transports ordinary commands, correlated ACKs and telemetry after the peer connection is established. PWA settings are persisted through GAS and local browser storage; applying them to Android is performed only by DataChannel.
-- GAS authenticates pairing, issues short-lived Ably tokens, manages metadata and sends motion push notifications.
-- Video and audio use WebRTC ICE direct connectivity with STUN only. No TURN/SFU relay is configured.
+- Browser/PWA is the controller. QR or the 8-digit code creates a one-use pairing relationship.
+- GAS is the trusted management plane: device registration, one-use pairing claim/revocation, five-minute scoped Ably token issuance, settings/history persistence, and low-rate registration-state fallback.
+- Ably Pub/Sub is the WebSocket-based realtime signalling plane: offer / answer / ICE / hangup / unpair.
+- WebRTC DataChannel `remote-control` is the connected control plane: camera/torch/audio/settings/location commands, request-correlated ACKs, telemetry, and the `viewer_info` device label.
+- Video and audio use WebRTC direct ICE with STUN only. No TURN/SFU/media relay is configured.
+
+## Why GAS still exists
+
+The PWA does not make a new GAS ICE-configuration request for every RTC connect. STUN servers are read from the public `config.json`, and SDP/ICE signalling travels over the already-connected Ably Pub/Sub socket.
+
+GAS is retained only where a trusted server is needed: validating one-time pairing codes, issuing scoped Ably JWTs without exposing the API Key secret, persisting metadata/settings, and checking registration/revocation state while RTC is not connected. Do not put an Ably API Key secret into browser JavaScript or the APK.
 
 ## Channel isolation
 
 | Channel | Publisher | Subscriber | Use |
 |---|---|---|---|
 | `camera:D:from-controller` | paired browser | Android camera | offer, ICE, hangup, unpair |
-| `camera:D:to-controller:C` | Android camera / GAS Push REST | controller C | answer, ICE, errors, motion Push |
+| `camera:D:to-controller:C` | Android camera | controller C | answer, ICE, errors |
 
-GAS issues a five-minute JWT. The controller can publish to its device inbox and subscribe to its own response channel. Its response channel also grants `push-subscribe` so that the browser can register for Ably Push. Android can subscribe to the device inbox and publish only to the device's controller-response namespace.
+GAS issues a five-minute JWT. The controller can publish to its paired device inbox and subscribe only to its own response channel. Push-specific `push-subscribe` capability is no longer requested. API Key secret stays in GAS Script Properties.
 
-## Event model
+## Event and command model
 
-Ably carries only session events:
+Ably carries session events only:
 
 - `offer`, `ice`, `answer`, `error`, `hangup`, `unpair`
 
-The ordinary Android command allowlist is carried only inside DataChannel `remote-control` messages. Each command contains a random `requestId`; Android returns an `ack` with the same ID and an `ok` flag. The PWA rejects outstanding promises when the DataChannel closes or its response timeout expires.
+After the RTC DataChannel opens, the controller sends:
 
-GAS `device_poll` is not used to deliver ordinary commands. It remains a low-rate registration, pairing-state and revocation fallback while no DataChannel is open. It is paused while RTC DataChannel is open.
+- `camera`, `torch`, `volume`, `quality`, `settings_update`, `diagnostics`, `location_once`, `disconnect`
+- `viewer_info` reports a short, non-sensitive viewer platform label such as iPad or Windows PC.
+
+Each DataChannel command contains a random `requestId`; Android returns an `ack` with the same ID and an `ok` flag. The PWA applies connected settings through DataChannel first, then persists settings asynchronously. If RTC is not connected, the PWA saves local/server settings for the next connection.
+
+GAS `device_poll` does not deliver commands. It remains a low-rate registration/pairing/revocation fallback (nominally 60 seconds) while no DataChannel is open. It pauses while RTC DataChannel is open. Ably SDK reconnection and PWA network-change recovery handle realtime signalling reconnects.
 
 ## Pairing
 
-- QR and 8-digit pairing codes are one-use, valid for ten minutes.
+- QR and 8-digit pairing codes are one-use and valid for ten minutes.
 - QR payload contains `pairId`, `token`, `deviceId`, `issuedAt`, and `expiresAt`.
-- Pairing hashes and controller-token hashes are stored in Sheets.
-- Ably API key secret stays in GAS Script Properties.
+- Pairing and controller-token hashes are stored in Sheets.
+- After successful claim, the PWA obtains a scoped Ably token and uses Ably for SDP/ICE.
+- Ably API Key secret is never shipped to the PWA/APK.
 
-## Motion Push
+## Video, camera and bandwidth
 
-The Android foreground monitor may optionally run a low-resolution Camera2 sampler while no WebRTC viewer is connected. The sampler compares a 32x18 luma sample locally and retains no image file. The detector is stopped before the WebRTC camera session starts and restarted only after the final RTC viewer is gone.
+- PWA displays the full received frame with `object-fit: contain`; no `cover` crop mode is used.
+- Android Camera2 characteristics are used to estimate horizontal field of view (sensor width + focal length), and the rear lens with the widest measured field of view is offered first.
+- The torch command prefers a compatible rear flash module and returns a visible error if Android refuses the request.
+- Data mode caps the encoder: `ultra` ≈350 kbps / max 10 FPS, `save` ≈650 kbps / max 15 FPS, `standard` uses the resolution profile, `high` raises target bitrate by up to 25%, and `auto` is adaptive / capped around 1.2 Mbps and 20 FPS. These are encoder targets, not guaranteed carrier-billed byte counts.
+- Monthly Android app traffic is based on the app UID's `TrafficStats` counters. It is app traffic, not a complete measurement of all device or carrier usage.
 
-When motion is detected, Android calls authenticated GAS `push_motion`. GAS rate-limits the device event, enumerates active paired controllers, and publishes a small Ably message with a generic notification body to each controller's response channel. The notification includes no image, video, audio or location content.
+## Media transport and network limits
 
-The browser activates Web Push using the Ably device SDK Push plugin and subscribes the controller client to its response channel. The service worker displays the notification and focuses/opens the PWA when tapped. Ably Push channel rules must be enabled in the Dashboard.
+ICE server list is STUN-only. Ably and GAS never carry video/audio RTP. Networks whose NAT/firewall policy prevents a direct ICE path may fail to connect in this TURN-free version. IPv6 can improve direct reachability when available on both peers, but cannot defeat every firewall or carrier policy.
 
-## Media transport
+When browser network state changes, the PWA schedules an automatic RTC reconnect. Browsers without the Network Information API still use online/offline and ICE/connection-state events. A successful callback cannot guarantee a direct path under symmetric CGNAT or UDP-blocking firewalls.
 
-The ICE server list is STUN-only. Ably and GAS never carry video/audio RTP. Networks whose NAT/firewall policy prevents a direct ICE path may fail to connect in this TURN-free version.
+## Time, viewer status and cleanup
 
-## Time and cleanup
-
-- Ably signalling envelopes have protocolVersion 3, message ID, session ID, timestamp and an expiry window.
+- Android wait mode can start immediately with no schedule and no automatic end time (`runDurationSeconds=0`).
+- Scheduled times use local `HH:mm` values selected with Android's TimePickerDialog. Previously saved `HH:mm:ss` values remain readable.
+- Android receives `viewer_info` over DataChannel and displays the last connected viewer type/name.
+- Android foreground notification has an explicit stop action. This Android system notification is required for foreground camera/microphone service; PWA Web Push has been removed.
 - Controller revocation remains authoritative in GAS.
-- Android foreground notification includes an explicit stop action.
-- Android schedule uses local wall-clock `HH:mm:ss` values, including next-day rollover.
