@@ -93,41 +93,25 @@ test("All ordinary Android commands use correlated RTC DataChannel ACKs only", (
   assert.doesNotMatch(monitor, /response\.optJSONArray\("commands"\)/);
 });
 
-test("Ably browser push activation and private channel subscriptions are implemented", () => {
-  assert.match(app, /@ably\/pubsub-device@3\.3\.0\/push\/\+esm/);
-  assert.match(app, /plugins:\{Push\}/);
-  assert.match(app, /pushServiceWorkerUrl/);
-  assert.match(app, /\.push\.activate\(\)/);
-  assert.match(app, /\.push\.subscribeClient\(\)/);
-  assert.match(gas, /"push-subscribe"/);
-  assert.match(gas, /function pushMotion_\(r\)/);
-  assert.match(gas, /authDevice_\(deviceId/);
-  assert.match(gas, /CacheService\.getScriptCache\(\)/);
-  assert.match(gas, /Authorization\s*:\s*"Basic "/);
-  assert.match(gas, /extras:\{push:/);
-  assert.match(serviceWorker, /addEventListener\("push"/);
-  assert.match(serviceWorker, /showNotification/);
-  assert.match(serviceWorker, /addEventListener\("notificationclick"/);
+test("PWA uses Ably realtime only and no longer exposes Web Push settings", () => {
+  assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
+  assert.match(app, /device\.sendChannel/);
+  assert.match(app, /device\.receiveChannel/);
+  assert.doesNotMatch(app, /@ably\/pubsub-device@3\.3\.0\/push/);
+  assert.doesNotMatch(app, /\.push\.activate\(\)|subscribeClient\(\)/);
+  assert.doesNotMatch(html, /motionNotify|motionPushEnabled|motionPushNotify/);
+  assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
+  assert.doesNotMatch(serviceWorker, /showNotification/);
 });
-
-test("Background motion detection is local-only and stops before WebRTC camera capture", () => {
-  assert.match(html, /id="motionPushEnabled"/);
-  assert.match(html, /id="motionPushNotify"/);
-  assert.match(app, /motionPushEnabled/);
-  assert.match(app, /storageGet\("rc_live_settings_"/);
-  assert.match(monitor, /MotionMonitorCamera/);
-  assert.match(monitor, /stopMotionMonitorCamera\(\)/);
-  assert.match(monitor, /syncMotionMonitorCamera\(\)/);
-  assert.match(monitor, /releaseMotionMonitorCamera\(\)/);
-  assert.match(monitor, /stopMotionMonitorCamera\(\)[\s\S]{0,200}val cameraGranted/);
-  assert.match(motionCamera, /CameraManager/);
-  assert.match(motionCamera, /ImageFormat\.YUV_420_888/);
-  assert.match(motionCamera, /SAMPLE_COLUMNS=32/);
-  assert.match(motionCamera, /SAMPLE_ROWS=18/);
-  assert.match(motionCamera, /MOTION_COOLDOWN_MS=20_000L/);
-  assert.doesNotMatch(motionCamera, /FileOutputStream|MediaRecorder|MediaStore/);
+test("Background Push camera detection is disabled; viewer-side motion analysis remains", () => {
+  assert.match(html, /id="motionEnabled"/);
+  assert.doesNotMatch(html, /motionPushEnabled|motionPushNotify|motionNotify/);
+  assert.match(app, /function startMotionDetection/);
+  assert.match(app, /function flushMotionEvents/);
+  assert.match(monitor, /private fun syncMotionMonitorCamera\(\)/);
+  assert.match(monitor, /putBoolean\("motionPushEnabled", false\)/);
+  assert.doesNotMatch(monitor, /"push_motion"/);
 });
-
 test("PWA element IDs are unique and every statically referenced ID exists", () => {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   const unique = new Set(ids);
@@ -152,10 +136,9 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 503/);
-  assert.match(androidBuild, /versionName = "3\.3\.0"/);
+  assert.match(androidBuild, /versionCode = 504/);
+  assert.match(androidBuild, /versionName = "3\.4\.0"/);
 });
-
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
   assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
@@ -166,12 +149,12 @@ test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(mainActivity.includes("ScrollView(this)"));
 });
 
-test("Service worker cache cleanup is scoped and Push events are supported", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.3.0"));
+test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.4.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
-  assert.match(serviceWorker, /addEventListener\("push"/);
+  assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
+  assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
 });
-
 test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () => {
   const iceFunction = gas.match(/function iceServers_\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
   assert.ok(iceFunction.length > 0);
@@ -198,16 +181,19 @@ test("iPad fullscreen has a CSS fallback when Safari rejects the Fullscreen API"
   assert.match(html, /id="fullscreen"/);
 });
 
-test("Android scheduler accepts seconds precision and handles date rollover", () => {
-  assert.match(mainActivity, /HH:mm:ss/);
+test("Android scheduler supports no-time unlimited wait and TimePicker scheduling", () => {
+  assert.match(mainActivity, /TimePickerDialog/);
+  assert.match(mainActivity, /hint = "時刻を選択"/);
   assert.match(mainActivity, /parseClockSeconds/);
   assert.match(mainActivity, /Calendar\.DAY_OF_YEAR/);
-  assert.match(mainActivity, /指定時刻に予約/);
-  assert.match(mainActivity, /今すぐ開始/);
-  assert.match(mainActivity, /scheduleStartTime/);
-  assert.doesNotMatch(mainActivity, /pollIntervalInput|startDelayInput|runDurationInput/);
+  assert.match(mainActivity, /putInt\("runDurationSeconds", 0\)/);
+  const immediate = mainActivity.slice(
+    mainActivity.indexOf("private fun startMonitoring(immediately: Boolean)"),
+    mainActivity.indexOf("private fun startMonitoringNow(")
+  );
+  assert.ok(immediate.indexOf("if (immediately)") < immediate.indexOf("parseClockSeconds"));
+  assert.match(immediate, /startMonitoringNow\(0\)/);
 });
-
 test("Android notification action stops the foreground monitor safely", () => {
   assert.match(mainActivity, /notificationOk/);
   assert.match(mainActivity, /ContextCompat\.startForegroundService\(this, stopIntent\)/);
@@ -240,11 +226,77 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Public client config contains no API secret, TURN, or media relay endpoint", () => {
-  assert.equal(config.appVersion, "3.3.0");
+test("Public client config is v3.4 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.4.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 600);
+  assert.equal(config.networkMode, "stun-only");
+  assert.equal(config.turnEnabled, false);
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
   assert.ok(config.gasUrl === "GAS_EXEC_URL_HERE" || config.gasUrl.startsWith("https://script.google.com/macros/s/"));
   assert.doesNotMatch(config.gasUrl, /:\w{8,}/);
+});
+
+
+test("Every PWA RTC connect uses local STUN config instead of a GAS ICE fetch", () => {
+  assert.match(app, /S\.cfg\.stunUrls/);
+  assert.doesNotMatch(app, /api\(["']get_ice_config["']/);
+  assert.match(app, /iceCandidatePoolSize:4/);
+  assert.equal(config.networkMode, "stun-only");
+});
+
+test("Connected settings are sent by RTC DataChannel before asynchronous persistence", () => {
+  const start = app.indexOf("async function saveSettings()");
+  const end = app.indexOf("\nfunction sendControl", start);
+  const body = app.slice(start, end);
+  assert.ok(body.indexOf('sendDataChannelCommand("settings_update"') < body.indexOf("queueDeviceSettingsSave"));
+});
+
+test("PWA announces its device type and Android stores the active viewer name", () => {
+  assert.match(app, /function detectViewerDeviceName/);
+  assert.match(app, /sendDataChannelCommand\("viewer_info"/);
+  assert.match(monitor, /"viewer_info" ->/);
+  assert.match(monitor, /putString\("lastViewerName", viewerName\)/);
+  assert.match(mainActivity, /pairedViewerView/);
+  assert.match(mainActivity, /viewerName/);
+});
+
+test("Android defaults to the widest rear camera using measured horizontal field of view", () => {
+  assert.match(rtc, /SENSOR_INFO_PHYSICAL_SIZE/);
+  assert.match(rtc, /horizontalFovDegrees/);
+  assert.match(rtc, /thenByDescending/);
+  assert.match(rtc, /背面・最広角/);
+});
+
+test("Flashlight targets a supported rear camera and reports hardware failures", () => {
+  assert.match(monitor, /val preferredId = rtc\?\.currentCameraId\(\)/);
+  assert.match(monitor, /manager\.setTorchMode\(torchId, enabled\)/);
+  assert.match(monitor, /ライトを点灯できません/);
+});
+
+test("Mobile network changes trigger automatic connection recovery", () => {
+  assert.match(app, /requestNetworkRecovery/);
+  assert.match(app, /navigator\.connection\.addEventListener\("change"/);
+  assert.match(app, /window\.addEventListener\("online"/);
+});
+
+test("Fullscreen fallback has an in-view exit control and never crops remote video", () => {
+  assert.match(html, /id="fullscreenExit"/);
+  assert.match(app, /fullscreenExit/);
+  assert.match(app, /function updateFullscreenButton/);
+  assert.match(app, /video\.style\.objectFit = "contain"/);
+  assert.match(read("../app.css"), /object-fit:contain!important/);
+});
+
+test("Pairing dialog close controls are bound directly for mobile Safari", () => {
+  assert.match(app, /querySelectorAll\("\[data-dialog-close\]"\)/);
+  assert.match(app, /dialog\.close\(\)/);
+});
+
+test("Bandwidth mode labels correspond to Android encoder limits", () => {
+  assert.match(html, /約350kbps/);
+  assert.match(html, /約650kbps/);
+  assert.match(rtc, /"ultra" -> base\.copy\(fps = minOf\(base\.fps, 10\), bitrate = 350000\)/);
+  assert.match(rtc, /"save" -> base\.copy\(fps = minOf\(base\.fps, 15\), bitrate = 650000\)/);
+  assert.match(rtc, /"high" -> base\.copy\(bitrate = minOf\(3500000/);
 });
