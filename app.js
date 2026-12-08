@@ -1440,6 +1440,18 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   $("pttLock").disabled = !S.device;
   $("keepAwake").disabled = !S.device;
 }
+function updateDataModeHelp() {
+  const hints = {
+    auto: "通信状態に合わせて画質・FPSを自動調整。映像ビットレート上限は約1.2Mbps・20FPSです。",
+    ultra: "最小通信量。映像は約350kbps・最大10FPSに制限します。",
+    save: "節約。映像は約650kbps・最大15FPSに制限します。",
+    standard: "標準。720pでは約1.7Mbpsを目安に送信します。",
+    high: "高画質。選択した解像度の標準より最大25%高いビットレートを使います。"
+  };
+  const help = $("dataModeHelp");
+  if (help) help.textContent = (hints[$("dataMode").value] || hints.standard) +
+    " 音声・制御通信分は別途加算されます。";
+}
 async function loadSettings() {
   const device = S.device;
   if (!device) return;
@@ -1455,6 +1467,7 @@ async function loadSettings() {
   } catch (error) { console.warn("Cached settings could not be restored", error); }
   $("quality").value = settings.quality || "720";
   $("dataMode").value = settings.dataMode || "standard";
+  updateDataModeHelp();
   $("connectedLoc").checked = !!settings.connectedLocationEnabled;
   $("idleLoc").checked = !!settings.idleLocationEnabled;
   $("connectedInterval").value = String(settings.connectedInterval || 30);
@@ -1486,16 +1499,21 @@ async function saveSettings(){
   const settings=readLiveSettings();
   try{storageSet("rc_live_settings_"+device.deviceId,JSON.stringify(settings));}
   catch(error){console.warn("Could not cache settings",error);}
-  let persistError=null;
-  try{await queueDeviceSettingsSave(device,settings);}
-  catch(error){persistError=error;}
   if(S.control?.readyState==="open"){
+    // Apply live controls over RTC first. GAS persistence must not delay the control ACK.
     await sendDataChannelCommand("settings_update",settings);
-    if(persistError)toast("Androidには反映しましたが、GAS保存に失敗しました: "+persistError.message);
-    else toast("設定を保存し、AndroidへRTC DataChannelで反映しました。");
-  }else if(persistError){
-    toast("このブラウザーには保存しましたが、GAS保存に失敗しました: "+persistError.message);
-  }else toast("設定を保存しました。Androidへの反映はRTC接続後に行います。");
+    queueDeviceSettingsSave(device,settings).catch(error =>
+      toast("Androidには反映済みですが、設定のサーバー保存に失敗しました: "+error.message)
+    );
+    toast("設定をRTC DataChannelでAndroidへ反映しました。");
+    return;
+  }
+  try{
+    await queueDeviceSettingsSave(device,settings);
+    toast("設定を保存しました。RTC接続後にAndroidへ反映します。");
+  }catch(error){
+    toast("ブラウザー内には保存しましたが、サーバー保存に失敗しました: "+error.message);
+  }
 }
 function sendControl(name,payload={},requestId=rid()){
   if(!S.control||S.control.readyState!=="open")return false;
@@ -1997,9 +2015,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   $("refresh").addEventListener("click", refreshDeviceList);
   $("pair").addEventListener("click", () => $("pairDialog").showModal());
-  document.addEventListener("click",event=>{
-    const button=event.target.closest("[data-dialog-close]");if(!button)return;
-    event.preventDefault();const dialog=button.closest("dialog");if(dialog?.open)dialog.close();
+  document.querySelectorAll("[data-dialog-close]").forEach(button => {
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const dialog = button.closest("dialog");
+      if (dialog && dialog.open) dialog.close();
+    });
   });
   $("unpair").addEventListener("click", () => unpairSelectedDevice());
   $("claim").addEventListener("click", claimDevice);
@@ -2200,14 +2222,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   $("quality").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
   $("dataMode").addEventListener("change", () => {
-    const hints = {
-      auto: "通信状態に合わせて画質・FPSを自動調整します。上限は約1.2Mbps・20FPSです。",
-      ultra: "最小通信量です。映像は約350kbps・最大10FPSに制限します。",
-      save: "通信量を抑えます。映像は約650kbps・最大15FPSに制限します。",
-      standard: "標準設定です。720pでは約1.7Mbpsを目安に送信します。",
-      high: "画質優先です。標準設定より最大25%高いビットレートを使います。"
-    };
-    $("dataModeHelp").textContent = hints[$("dataMode").value] + " 実際の使用量には音声・制御通信分も加わります。";
+    updateDataModeHelp();
     saveSettings().catch(error => toast(error.message));
   });
   try {
