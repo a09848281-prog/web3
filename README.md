@@ -1,40 +1,65 @@
-# Remote Camera Web3 v3.0
+# Remote Camera Web3 3.5.0
 
-Android native camera + Web/PWA viewer, built as a separate successor to `web2`.
+Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠隔監視するシステムです。旧 `web2` は変更せず参照用として保持します。
 
-> Development status: foundation branch. Do not treat this repository as production-ready until the listed CI and device tests pass.
+> **開発状態:** v3.5.0は商用化を見据えた安定性改善の検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
 
-## Architecture target
+## アーキテクチャ
 
 - Android: Kotlin APK + Foreground Service
-- Viewer: HTML/CSS/JavaScript, responsive Web/PWA
-- Signaling: Ably Pub/Sub (short-lived token issued by GAS)
-- Media: WebRTC P2P with STUN + ICE only
-- Post-connect control: WebRTC DataChannel
-- Administration: Google Apps Script + Google Sheets (metadata only)
-- Hosting: GitHub Pages; APK: GitHub Actions artifact
+- Viewer: HTML / CSS / JavaScript、Web・PWA・ブックマークレット
+- Pairing: QRコードまたは8桁コード。Androidで10分 / 1時間 / 24時間 / 無制限を選択。コードは1回限り
+- Signalling: Ably Pub/Sub（WebSocket transport）
+- Connected controls: WebRTC DataChannel（カメラ・ライト・音量・設定・ACK）
+- Media: WebRTC + STUNによる直接ICE接続
+- Management: Google Apps Script + Google Sheets
+- Hosting / build: GitHub Pages / GitHub Actions
 
-### Explicit exclusions
-TURN, SFU, media relays, Firebase/FCM, VPS, custom Socket.IO server, and media storage in Sheets are not used.
+## 通信経路
 
-Direct P2P cannot traverse every NAT/firewall. When ICE cannot establish a direct path, the client must explain the failure; it must not silently relay media.
+1. **GAS** は端末登録、ペアリング、権限確認、5分有効のAbly JWT、設定・位置履歴などの管理を担当します。
+2. **Ably Pub/Sub** は接続要求・SDP / ICE・ペアリング完了通知・切断などをリアルタイムに運びます。
+3. **WebRTC DataChannel** は接続後のカメラ切替、ライト、Androidスピーカー音量、画質、位置取得、設定、ACKを運びます。接続中の通常操作にGASポーリングは使いません。
+4. RTC未接続中は、AndroidがGASへ登録・ペアリング失効状態を確認します。ペアリング待機中は短い間隔、接続中は低頻度の状態確認へ切り替えます。
+5. WebRTCメディアはDTLS-SRTP、DataChannelはDTLSで暗号化します。AblyとGASはTLS / HTTPSを使用します。
 
-## Start here
+## v3.5.0の主な改善
 
-1. Read [the v3.0 build plan](docs/IMPLEMENTATION-PLAN.md).
-2. Read [Ably + GAS setup](docs/SETUP.md).
-3. Configure only public deployment settings in `config.json`. Never commit an Ably API secret, device secret, or controller token.
-4. Build the Web app locally with a static HTTP server or publish via GitHub Pages.
-5. Build the APK with the GitHub Actions workflow.
+- ライト点灯時に撮影中のカメラIDを優先して失敗しやすかった処理を改善。別の対応背面フラッシュを先に試し、最後に撮影中カメラを試します。
+- ロック画面・生体認証などでカメラが中断された場合、カメラキャプチャを再初期化して復旧を試みます。
+- Wi-Fi / モバイル回線の変更をAndroid側でも検出し、AblyでPWAへ通知して再接続を早めます。
+- APKを再度開いてもForeground Serviceの状態とRTC接続状態を分けて表示します。
+- Webペアリング成功をAblyですぐAndroidへ通知し、APK側の「未接続」表示が残る問題を軽減します。
+- ペアリングコードの期限を10分 / 1時間 / 24時間 / 無制限から選べます。無制限でもコードは1回限りで、使用または再発行で無効になります。
+- 16:9 / 4:3 / 1:1 / 9:16の撮影比率選択を廃止し、選択カメラが対応する撮影サイズから元の比率を保って選びます。広角レンズを含む対応カメラから水平画角の広い背面カメラを優先します。
+- Web側の音量スライダー操作をRTC DataChannelでAndroidへ即時送信し、Androidの通話・メディア音量へ適用します。
+- PWAのキャッシュ更新を改善し、ブックマークレットを単一の管理ファイルから読み込みます。埋め込み制限のあるサイトでは別タブで開けます。
+- UIは白基調のまま、色のアクセントを増やし、大きな映像領域を維持します。
 
-## Important behavior
+## 機能
 
-- QR pairing tokens are one-time and expire after 2 minutes.
-- The web bookmarklet opens a resizable floating UI. `Esc` closes it.
-- Android schedule settings use seconds for the start delay and run duration. Android background-start restrictions still apply; do not promise exact execution after force-stop, reboot, or OS restrictions.
-- The Android foreground service must expose a persistent stop notification.
-- Media (video/audio/stills) is never uploaded to GAS or Sheets.
+ライブ映像、画質/FPS/通信量モード、カメラ切替、ライト、ズーム、双方向音声、PTT、Androidスピーカー音量、シンプルなマイク設定、動体検知、位置情報 / 地図 / 履歴、端末診断、通信量統計、自動再接続、最大3ビューアー、ブックマークレット。
 
-## Repository policy
+Androidアプリでは予約なしで無期限の監視待機を開始できます。時刻予約はピッカーから設定し、通知欄の「監視を停止」からForeground Serviceを停止できます。
 
-The old `web2` repository is reference-only. This repository is independent. Develop on `feature/v3.0-ably-qr-p2p`; keep `main` as the protected integration branch.
+## セットアップ
+
+- [セットアップ手順](docs/SETUP.md)
+- [10項目の不具合監査・リリースゲート](docs/BUG-AUDIT-3.5.0.md)
+- [通信プロトコル](docs/PROTOCOL.md)
+
+## ネットワーク制約
+
+- TURN / SFU / メディア中継サーバーは使用しません。STUNで直接接続します。
+- Ablyはリアルタイムシグナリングのみで、映像・音声を中継しません。
+- NAT・キャリア網・ファイアウォールの組合せによっては、別ネットワーク間のWebRTC接続に失敗します。全ネットワークでの接続は保証できません。
+- Firebase / FCM、独自VPS、Socket.IOサーバーは使いません。
+
+## 重要な制約・商用公開前の条件
+
+- PWA Push通知と、Android待機中の動体Push通知は提供しません。動体検知はWeb画面で映像を表示している間のブラウザー内解析です。
+- Androidの強制停止、OSによるForeground Service終了、端末再起動後の自動復帰は保証されません。
+- 一部の端末ではCamera2 HALが撮影中のライト操作を拒否する場合があります。Galaxy A22で撮影中の点灯・消灯を確認してください。
+- 無制限ペアリングコードは時間で失効しません。コードは公開せず、ペアリング後は再利用できません。
+- Debug APKはテスト用です。既存Debug APKから更新すると署名不一致になる場合があります。アプリを削除する前に既存のペアリング情報を保護してください。
+- 商用公開には、実機試験、固定署名鍵のRelease APK、プライバシー表示、利用規約、障害監視、サポート・運用手順、負荷・セキュリティレビューが別途必要です。
