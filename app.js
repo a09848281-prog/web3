@@ -1461,7 +1461,6 @@ async function loadSettings() {
   $("idleInterval").value = String(settings.idleInterval || 300);
   $("androidSpeakerVolume").value=String(settings.speakerVolume ?? 70);
   $("micMode").value=settings.micMode==="voice"?"voice":"ambient";
-  $("motionPushEnabled").checked=settings.motionPushEnabled===true;
   const storedReceive = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedReceive === null ? 70 : Number(storedReceive), false);
   $("nightMode").checked=storageGet(nightViewStorageKey()) === "true";
@@ -1522,7 +1521,7 @@ function readLiveSettings(){return {
   aspectRatio:$("aspectRatio").value,connectedLocationEnabled:$("connectedLoc").checked,
   idleLocationEnabled:$("idleLoc").checked,connectedInterval:Number($("connectedInterval").value),
   idleInterval:Number($("idleInterval").value),speakerVolume:Number($("androidSpeakerVolume").value),
-  micMode:$("micMode").value,motionPushEnabled:$("motionPushEnabled").checked
+  micMode:$("micMode").value
 };}
 function bytesText(value){const b=Math.max(0,Number(value)||0);if(b<1024)return b.toFixed(0)+" B";if(b<1048576)return (b/1024).toFixed(1)+" KB";return (b/1048576).toFixed(2)+" MB";}
 function renderDeviceInfo() {
@@ -2200,7 +2199,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     command("camera", { cameraId: event.target.value, facing: option?.dataset.facing || event.target.value }).catch(error => toast(error.message));
   });
   $("quality").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
-  $("dataMode").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
+  $("dataMode").addEventListener("change", () => {
+    const hints = {
+      auto: "通信状態に合わせて画質・FPSを自動調整します。上限は約1.2Mbps・20FPSです。",
+      ultra: "最小通信量です。映像は約350kbps・最大10FPSに制限します。",
+      save: "通信量を抑えます。映像は約650kbps・最大15FPSに制限します。",
+      standard: "標準設定です。720pでは約1.7Mbpsを目安に送信します。",
+      high: "画質優先です。標準設定より最大25%高いビットレートを使います。"
+    };
+    $("dataModeHelp").textContent = hints[$("dataMode").value] + " 実際の使用量には音声・制御通信分も加わります。";
+    saveSettings().catch(error => toast(error.message));
+  });
   try {
     await loadConfig();
     consumePairQrFragment();
