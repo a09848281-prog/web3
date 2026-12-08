@@ -50,7 +50,8 @@ jobs:
           retention-days: 14
   deploy-pages:
     if: github.ref == 'refs/heads/main'
-    needs: [web-check, android-build]
+    # PWA publication is independent of the Android APK build.
+    needs: [web-check]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
