@@ -1797,20 +1797,16 @@ function initMap() {
   });
 }
 function applyAspectRatio(value) {
-  const ratios = { "16:9": "16 / 9", "4:3": "4 / 3", "1:1": "1 / 1", "9:16": "9 / 16" };
+  // The selected ratio is an Android capture preference for the next RTC session.
+  // Never force the viewer pane to crop or distort the decoded incoming frame.
   const pane = $("videoPane");
   if (!pane) return;
-  if (value === "original" || !ratios[value]) {
-    pane.style.aspectRatio = "";
-    pane.style.flex = "1";
-    pane.style.minHeight = "380px";
-  } else {
-    pane.style.aspectRatio = ratios[value];
-    pane.style.flex = "none";
-    pane.style.height = "auto";
-    pane.style.minHeight = "240px";
-    pane.style.maxHeight = "calc(100vh - 220px)";
-  }
+  pane.style.aspectRatio = "";
+  pane.style.flex = "1 1 auto";
+  pane.style.height = "";
+  pane.style.minHeight = "";
+  pane.style.maxHeight = "";
+  $("remoteVideo").style.objectFit = "contain";
 }
 function updateFullscreenButton(){
   const nativeActive = !!$("remoteVideo")?.webkitDisplayingFullscreen;
