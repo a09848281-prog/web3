@@ -129,7 +129,6 @@ function dispatch_(r) {
     case "get_motion_events": return getMotionEvents_(r);
     case "delete_motion_events": return deleteMotionEvents_(r);
     case "get_ice_config": return getIceConfig_(r);
-    case "push_motion": return pushMotion_(r);
     default: throw Error("未対応のAPIです: " + r.action);
   }
 }
@@ -762,44 +761,6 @@ function getIceConfig_(r) {
   return { ok:true, iceServers:iceServers_(), turnConfigured:false, relayAllowed:false };
 }
 
-/** Authenticated Android motion detector -> Ably channel Web Push. */
-function pushMotion_(r) {
-  const deviceId=String(r.deviceId||"");
-  authDevice_(deviceId,String(r.deviceSecret||""));
-  const cache=CacheService.getScriptCache();
-  const throttleKey="motion_push_"+hash_(deviceId).slice(0,24);
-  if(cache.get(throttleKey))return {ok:true,throttled:true};
-  cache.put(throttleKey,"1",20);
-
-  const apiKey=String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY")||"");
-  if(apiKey.indexOf(":")<1)throw Error("ABLY_API_KEYが設定されていません。");
-  const controllers=rows_("Controllers").filter(row=>String(row[1])===deviceId&&String(row[5])==="active");
-  let sent=0;
-  controllers.forEach(row=>{
-    const controllerId=String(row[0]||"");
-    if(!/^[A-Za-z0-9-]{20,64}$/.test(controllerId))return;
-    const channel="camera:"+deviceId+":to-controller:"+controllerId;
-    const message={
-      name:"motion",
-      data:{type:"motion",deviceId:deviceId,detectedAt:new Date().toISOString()},
-      extras:{push:{
-        notification:{title:"Remote Camera",body:"Androidカメラが動きを検知しました。",ttl:3600},
-        data:{url:"https://a09848281-prog.github.io/web3/",type:"motion",deviceId:deviceId}
-      }}
-    };
-    const response=UrlFetchApp.fetch("https://main.realtime.ably.net/channels/"+encodeURIComponent(channel)+"/messages",{
-      method:"post",contentType:"application/json",
-      headers:{Authorization:"Basic "+Utilities.base64Encode(apiKey)},
-      payload:JSON.stringify(message),muteHttpExceptions:true
-    });
-    const status=response.getResponseCode();
-    if(status<200||status>=300)throw Error("Ably Push送信失敗（HTTP "+status+"）。AblyチャンネルのPush Ruleを確認してください。");
-    sent++;
-  });
-  log_(deviceId,"motion_push",true,"sent="+sent);
-  return {ok:true,sent:sent};
-}
-
 function pairClaimQr_(r) {
   const deviceId = String(r.deviceId || "");
   const pairId = String(r.pairId || "");
@@ -851,7 +812,7 @@ function ablyToken_(r) {
     if (!controller.controllerId) throw Error("このペアリング情報は新しいQR方式に対応していません。Androidでコードを再発行してください。");
     clientId = "controller-" + controller.controllerId;
     capability[namespace + ":from-controller"] = ["publish"];
-    capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe", "push-subscribe"];
+    capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe"];
   }
   const apiKey = String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY") || "");
   const splitAt = apiKey.indexOf(":");
