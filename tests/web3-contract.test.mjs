@@ -300,3 +300,24 @@ test("Bandwidth mode labels correspond to Android encoder limits", () => {
   assert.match(rtc, /"save" -> base\.copy\(fps = minOf\(base\.fps, 15\), bitrate = 650000\)/);
   assert.match(rtc, /"high" -> base\.copy\(bitrate = minOf\(3500000/);
 });
+
+
+test("Pair claim returns a scoped five-minute Ably bootstrap JWT in the same trusted response", () => {
+  assert.match(gas, /result\.ablyBootstrapToken = auth\.token/);
+  assert.match(gas, /result\.ablyBootstrapExpiresAt = auth\.expiresAt/);
+  assert.match(gas, /function pairClaimQr_\([\s\S]*?ablyToken_\(/);
+  assert.match(gas, /function pairClaimCode_\([\s\S]*?ablyToken_\(/);
+  assert.match(app, /device\.bootstrapToken/);
+  assert.match(app, /bootstrapTokenExpiresAt/);
+  assert.match(app, /const \{ bootstrapToken, bootstrapTokenExpiresAt, \.\.\.persistable \} = device/);
+  assert.match(app, /tokenValue = device\.bootstrapToken/);
+});
+
+test("Ably bootstrap JWT is stripped before browser storage persistence", () => {
+  const start = app.indexOf("function saveDevices()");
+  const end = app.indexOf("\nasync function loadConfig", start);
+  const body = app.slice(start, end);
+  assert.match(body, /safeDevices/);
+  assert.match(body, /bootstrapToken/);
+  assert.match(body, /storageSet\(STORAGE_KEY, JSON\.stringify\(safeDevices\)\)/);
+});
