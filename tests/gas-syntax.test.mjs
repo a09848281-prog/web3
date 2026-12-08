@@ -24,7 +24,10 @@ test("GAS bridge reaches an embedded GitHub Pages ancestor without messaging the
   };
   vm.runInNewContext(bridgeSource + ";this.__bridge = bridge_;", context);
   const output = context.__bridge("request-123", { ok: true });
-  const script = output.html.match(/<script>([\\s\\S]*?)<\\/script>/);
+  const scriptStart = output.html.indexOf("<script>") + "<script>".length;
+  const scriptEnd = output.html.indexOf("</script>", scriptStart);
+  assert.ok(scriptStart >= "<script>".length && scriptEnd > scriptStart, "bridge response should contain a relay script");
+  const script = output.html.slice(scriptStart, scriptEnd);
   assert.ok(script, "bridge response should contain a relay script");
 
   const host = {
@@ -52,7 +55,7 @@ test("GAS bridge reaches an embedded GitHub Pages ancestor without messaging the
     parent: googleWrapper
   };
 
-  vm.runInNewContext(script[1], { window: gasFrame });
+  vm.runInNewContext(script, { window: gasFrame });
   assert.equal(app.received.length, 1, "GitHub Pages iframe should receive the GAS response");
   assert.equal(host.received.length, 0, "unrelated embedding site must not receive the GAS response");
   assert.equal(app.received[0].channel, "remote-camera-gas");
