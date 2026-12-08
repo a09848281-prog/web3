@@ -1,52 +1,53 @@
-# Remote Camera Web3 3.4 Implementation / Release Plan
+# Remote Camera Web3 3.5.0 Implementation / Release Plan
 
 ## Branches
 
-Development: `feature/v3.4.0-web2-parity`
-Base: `feature/v3.0-ably-qr-p2p`
-Reference only: `web2` branch `stability/v4.5.1-parity-audit`
+Development: `feature/v3.5.0-commercial-hardening`
+PR: [#3 — v3.5.0 stability and commercial hardening](https://github.com/a09848281-prog/web3/pull/3)
+Reference only: `web2` (read-only; do not modify).
 
-The Web2 repository is read-only reference material. The stable `main` branch is not modified or merged by this work.
+The stable `main` branch remains unchanged until code review, CI, and device testing are complete.
 
 ## Architecture
 
-1. **Trusted pairing/bootstrap:** GAS validates one-use pairing and issues five-minute, narrowly scoped Ably JWTs. The Ably API Key secret never enters the browser or APK.
-2. **Realtime signalling:** Ably Pub/Sub over its managed WebSocket transport carries SDP offers/answers, trickled ICE, hangup and unpair.
-3. **Connected controls:** WebRTC DataChannel carries all live Android commands, ACKs, viewer platform identity, and telemetry. Connected settings are applied over DataChannel before background persistence.
-4. **Fallback state sync:** Android checks registration/pairing/revocation with GAS nominally every 60 seconds only while no RTC DataChannel is open.
-5. **Media:** WebRTC + STUN only. No TURN, SFU or media relay is configured.
-6. **Notifications:** PWA Web Push controls and Android waiting Push detection are removed. Android's foreground-service system notification remains so the user can stop the camera/microphone service.
+1. **Trusted pairing/bootstrap:** GAS validates one-use pairing and issues narrowly scoped five-minute Ably JWTs. The Ably API Key secret never enters the browser or APK.
+2. **Realtime signalling:** Ably Pub/Sub carries SDP offers/answers, trickled ICE, pairing confirmation, hangup, and unpair.
+3. **Connected controls:** WebRTC DataChannel carries live camera/torch/audio/quality controls, ACKs, viewer platform identity, and telemetry.
+4. **Fallback state sync:** Android checks registration/pairing/revocation with GAS only while no RTC DataChannel is open; pairing wait uses a shorter bounded polling interval.
+5. **Media and security:** WebRTC media uses DTLS-SRTP and DataChannel uses DTLS; WebRTC direct ICE uses STUN only. No TURN, SFU, or media relay is configured.
+6. **Notifications:** PWA Web Push and Android waiting Push detection remain removed. Android's foreground-service notification remains so the user can stop camera/microphone service.
 
-## v3.4 feature changes
+## v3.5.0 changes
 
-- Remove redundant per-connect GAS ICE config request; initialize PWA ICE servers from validated public STUN config.
-- PWA redesigned around a larger live view. The complete decoded frame is displayed with `object-fit: contain`; it is never cropped with `cover`.
-- Fullscreen mode has a visible in-view exit action for API/CSS fallback and explicit Safari state handling.
-- PWA announces viewer platform on DataChannel; Android displays the connected/last viewer label.
-- Network online/offline and browser connection-change events trigger automatic RTC recovery.
-- Android chooses the rear camera with the widest estimated horizontal field of view first.
-- Torch selection prefers the active compatible rear camera, falls back to another flash-capable rear camera, and returns an explanatory error on hardware failure.
-- Data mode options explain actual encoder bitrate/FPS caps; monthly app traffic is shown separately.
-- Android "wait now" starts with no schedule and no automatic stop. Scheduled start/end use a time picker instead of manual numeric entry.
-- Android UI refreshed with clearer status, pairing/viewer, and scheduling cards.
-- PWA Push settings and waiting Push camera activity are removed.
+- Improve torch selection by trying a separate compatible rear flash module before the active camera.
+- Recreate the Camera2 capturer after lock-screen / biometric interruptions and retry camera recovery.
+- Detect Android Wi-Fi/mobile network path changes and tell the PWA over Ably to reconnect sooner.
+- Keep the foreground service independent of Activity recreation and distinguish paired-idle from active RTC state.
+- Acknowledge Web pairing immediately over Ably; keep GAS as fallback/revocation authority.
+- Add one-use pairing-code expiry choices: 10 minutes, 1 hour, 24 hours, or unlimited. The code renews only after GAS reports expiry; it is never reusable.
+- Remove fixed capture-aspect-ratio choices. Choose from each camera's supported output sizes and keep the source frame intact.
+- Route Web microphone audio to Android's speaker and apply the Web volume control during dragging as well as on save.
+- Align Web / GAS / APK version markers at 3.5.0, reduce stale PWA cache effects, and load bookmarklet code from one tracked source.
+- Improve white UI styling with additional restrained color accents while retaining the large live-view panel.
 
 ## Validation gates
 
-1. `node --check app.js` and Node contract tests, including unique DOM IDs and no dangling JS element references.
+1. Browser script syntax check and all Node contract tests.
 2. Kotlin compile and Debug APK artifact.
-3. Same-network pair, video/audio/PTT/camera/torch/diagnostics tests.
-4. DataChannel ACK correlation, viewer-info report, live-setting application before GAS persistence.
-5. Fullscreen enter/exit on iPad Safari and PC browser; verify the full frame is not cropped.
-6. Android no-schedule wait start, TimePicker schedule, next-day rollover, foreground-notification stop.
-7. Wi-Fi to cellular and reconnect tests; repeated interruptions and long-run/battery/thermal tests.
-8. STUN-only direct connectivity on different networks. Failures must be recorded instead of silently claiming universal reachability.
+3. Same-network pair by QR and numeric code; verify Android pair-state updates immediately.
+4. All pairing expiry modes including unlimited; verify one-time consumption and no early refresh.
+5. Video frame aspect preservation, widest rear camera, camera switches, and repeated torch on/off during live capture.
+6. Bidirectional audio, PTT, and Android speaker slider at 0 / 25 / 50 / 75 / 100%.
+7. Lock / face unlock / unlock while streaming; repeated APK open / close while streaming.
+8. Wi-Fi ↔ mobile transitions in both directions; repeat for extended sessions.
+9. PWA iPad Safari fullscreen, bookmarklet on permissive and restrictive host pages, PWA update/cache behavior.
+10. Foreground notification stop; long-run, battery, thermal, and permission-revocation tests.
 
-A green CI result proves source checks and compilation only. It does not replace Galaxy A22 / iPad Safari / cross-network real-device testing.
+A green CI run proves source checks and compilation only. It does not replace Galaxy A22 / Android 13 / iPad Safari / cross-network real-device testing.
 
-## Release gates
+## Commercial release gates
 
-- Complete real-device camera, audio, torch, fullscreen, data-mode and network-switch tests.
-- Verify the active GAS deployment still issues valid scoped Ably JWTs and pairing revocation remains authoritative.
-- Produce a signed Release APK with a persistent keystore stored in GitHub Actions Secrets. Debug APKs from separate Actions runs may have different debug signatures.
-- Complete privacy, security, reliability, capacity and commercial-service reviews before a public production launch.
+- Complete and record real-device tests.
+- Deploy and verify matching GAS 3.5.0 and GitHub Pages assets.
+- Produce a signed Release APK with a persistent keystore stored in GitHub Actions Secrets. Debug APK is not a commercial release artifact.
+- Complete privacy, security, reliability, capacity, accessibility, support, and incident-response reviews.
