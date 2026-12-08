@@ -606,14 +606,36 @@ class MonitorService : Service() {
     }
 
     private fun setTorch(enabled:Boolean) {
-        val manager=getSystemService(CAMERA_SERVICE) as CameraManager
-        val backId=manager.cameraIdList.firstOrNull { id ->
-            val chars=manager.getCameraCharacteristics(id)
-            chars.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_BACK &&
-                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
-        } ?: error("ライト対応の背面カメラが見つかりません。")
-        manager.setTorchMode(backId,enabled)
-        torchEnabled = enabled
+        val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+        val preferredId = rtc?.currentCameraId()
+        val candidates = (listOfNotNull(preferredId) + manager.cameraIdList.toList()).distinct()
+        val torchId = candidates.firstOrNull { id ->
+            try {
+                val chars = manager.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } catch (error: Exception) {
+                Log.w("RemoteCameraService", "Could not inspect torch camera $id", error)
+                false
+            }
+        }
+        if (torchId == null) {
+            torchEnabled = false
+            if (enabled) error("この端末にライト対応の背面カメラがありません。")
+            return
+        }
+        try {
+            manager.setTorchMode(torchId, enabled)
+            torchEnabled = enabled
+        } catch (error: Exception) {
+            torchEnabled = false
+            Log.e("RemoteCameraService", "Flashlight request failed for camera $torchId", error)
+            throw IllegalStateException(
+                if (enabled) "ライトを点灯できません。カメラが使用中か、端末がライト操作を拒否しています。"
+                else "ライトを消灯できません。Androidのライト状態を確認してください。",
+                error
+            )
+        }
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
@@ -685,8 +707,9 @@ class MonitorService : Service() {
         val flashAvailable = flashAvailableCache ?: try {
             val cameraManager = getSystemService(CAMERA_SERVICE) as CameraManager
             cameraManager.cameraIdList.any { cameraId ->
-                cameraManager.getCameraCharacteristics(cameraId)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val chars = cameraManager.getCameraCharacteristics(cameraId)
+                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }.also { flashAvailableCache = it }
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Could not query flash availability", error)
