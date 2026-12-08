@@ -911,9 +911,12 @@ class MonitorService : Service() {
                             rtc?.dispose()
                             rtc = null
                             sessionReplyChannels.clear()
+                            sessionViewerNames.clear()
                             updateStreamWakeLock(false)
                         }
-                        prefs.edit().putBoolean("serverPaired", false).apply()
+                        prefs.edit().putBoolean("serverPaired", false)
+                            .putBoolean("viewerConnected", false).apply()
+                        broadcastCode("", prefs.getString("deviceId", "") ?: "")
                         releaseMotionMonitorCamera()
                         notifyState("Web端末からペアリング解除を受信しました")
                         delay(1200L)
