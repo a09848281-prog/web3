@@ -96,12 +96,33 @@ function doPost(e) {
  * not to the intermediate sandbox parent.
  */
 function bridge_(id, result) {
-  const json = JSON.stringify({
+  const message = JSON.stringify({
     channel: "remote-camera-gas", requestId: String(id || ""), result: result
   }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const targetOrigin = "https://a09848281-prog.github.io";
+
+  // The Web app may itself be inside a bookmarklet iframe on another site.
+  // In that case window.top is the host site, not GitHub Pages. Walk the
+  // ancestor chain and post only to windows whose origin exactly matches the
+  // trusted GitHub Pages origin. This also handles Google's nested HtmlService
+  // frames without exposing API results to the outer host page.
+  const relayScript =
+    "(function(){" +
+      "var message=" + message + ";" +
+      "var targetOrigin=" + JSON.stringify(targetOrigin) + ";" +
+      "var current=window;" +
+      "for(var i=0;i<12;i++){" +
+        "var parentWindow;" +
+        "try{parentWindow=current.parent;}catch(_){break;}" +
+        "if(!parentWindow||parentWindow===current)break;" +
+        "try{parentWindow.postMessage(message,targetOrigin);}catch(_){}" +
+        "current=parentWindow;" +
+      "}" +
+    "})();";
+
   return HtmlService.createHtmlOutput(
     "<!doctype html><html><head><meta charset='utf-8'></head><body>" +
-    "<script>window.top.postMessage(" + json + ",'https://a09848281-prog.github.io');</script>" +
+    "<script>" + relayScript + "</script>" +
     "<p>処理が完了しました。</p></body></html>"
   ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
