@@ -427,6 +427,10 @@ class RtcEngine(
                 try { oldPeer.close() } catch (_: Exception) {}
                 try { oldPeer.dispose() } catch (_: Exception) {}
             }
+            // A reconnect with the same session ID must not reuse stale ICE state.
+            remoteDescriptionReady.remove(sessionId)
+            pendingRemoteIce.remove(sessionId)
+            videoSenders.remove(sessionId)
             check(peers.size < 3) { "同時に監視できるWeb端末は最大3台です。先に別の接続を切断してください。" }
             ensureMedia()
             val iceServers = buildIceServers()

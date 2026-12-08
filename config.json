@@ -1,8 +1,13 @@
 {
-  "appVersion": "3.5.0",
+  "appVersion": "3.6.0",
   "gasUrl": "https://script.google.com/macros/s/AKfycbzwUJQI5pDACEaJVYjoqtXnlqKwShkpElpcDvLrX08dr5NKF4JWZqx0cVTkeFyzQcbP_A/exec",
   "pairingTokenTtlSeconds": 0,
-  "pairingCodeTtlOptionsMinutes": [10, 60, 1440, 0],
+  "pairingCodeTtlOptionsMinutes": [
+    10,
+    60,
+    1440,
+    0
+  ],
   "signalTtlSeconds": 30,
   "maxViewers": 3,
   "ablyDeviceSdk": "@ably/pubsub-device@3.3.0",

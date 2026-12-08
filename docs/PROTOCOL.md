@@ -1,4 +1,4 @@
-# Remote Camera Web3 3.5 — Signalling / Media Protocol
+# Remote Camera Web3 3.6 — Signalling / Media Protocol
 
 ## Components and responsibilities
 
@@ -68,3 +68,13 @@ When Android network transport changes, the foreground service sends a session-s
 - Android receives `viewer_info` over DataChannel and displays the last connected viewer type/name.
 - Android foreground notification has an explicit stop action. This Android system notification is required for foreground camera/microphone service; PWA Web Push has been removed.
 - Controller revocation remains authoritative in GAS.
+
+
+## v3.6 controller management and QR links
+
+- Android pairing QR encodes an HTTPS PWA URL with a `?pair=` payload. A standard camera app opens the site; the PWA consumes the one-use pairing payload on page load. Legacy `#pair=` links remain accepted.
+- Android can list paired browser controllers using its device secret, block a controller, and unblock it later. Blocked controller tokens are rejected by GAS. When the camera service is online, Android also publishes a scoped `blocked` event and closes that viewer's RTC session.
+- The Controllers sheet adds a trailing `controllerName` column. Running `setupDatabase()` adds the new header without clearing existing rows.
+- The 3-slot indicator counts active paired controller records, not currently open video streams. Active records with no authenticated activity for 30 minutes are automatically expired. Blocked entries do not consume a slot.
+- Android QR sharing exports the QR image through Android's share sheet. The QR contains a one-use pairing token and should only be shared with intended viewers.
+- Scheduled start/end is managed by the Android foreground service rather than the Activity coroutine. The service persists the scheduled start and end deadline across Activity recreation and attempts to resume after a normal process restart. Android force-stop still cancels service execution.
