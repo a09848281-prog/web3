@@ -425,5 +425,5 @@ test("PWA visible branding and local asset cache versions match public config", 
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
     assert.ok(html.includes(`./${asset}?v=${version}`), `${asset} must use the current app version for cache busting`);
   }
-  assert.match(serviceWorker, new RegExp(`remote-camera-web3-shell-${version.replace(/\\./g, "\\\\.")}`));
+  assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${version}`));
 });
