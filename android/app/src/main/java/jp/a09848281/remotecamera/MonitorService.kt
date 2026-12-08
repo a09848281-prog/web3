@@ -602,10 +602,22 @@ class MonitorService : Service() {
         try {
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             audio.isSpeakerphoneOn = true
-            val voiceMax = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-            val musicMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (voiceMax * value / 100.0).toInt(), 0)
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (musicMax * value / 100.0).toInt(), 0)
+            var applied = false
+            try {
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+                audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (max * value / 100.0).toInt(), 0)
+                applied = true
+            } catch (error: Exception) {
+                Log.w("RemoteCameraService", "Voice-call output volume is not adjustable; trying media stream", error)
+            }
+            try {
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * value / 100.0).toInt(), 0)
+                applied = true
+            } catch (error: Exception) {
+                Log.w("RemoteCameraService", "Media output volume is not adjustable", error)
+            }
+            if (!applied) throw IllegalStateException("Androidが音量変更を許可しませんでした。")
             prefs.edit().putInt("speakerVolume", value).apply()
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Could not apply Web-to-Android speaker volume", error)

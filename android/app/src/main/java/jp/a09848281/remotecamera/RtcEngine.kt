@@ -301,24 +301,41 @@ class RtcEngine(
             try {
                 for (waitMs in listOf(350L, 900L, 1800L)) {
                     delay(waitMs)
-                    val current = capturer ?: break
                     val restored = synchronized(this@RtcEngine) {
-                        if (disposed.get() || capturer !== current || peers.isEmpty()) false
-                        else try {
-                            current.stopCapture()
-                            current.startCapture(captureWidth, captureHeight, captureFps)
-                            true
-                        } catch (error: Exception) {
-                            Log.w("RemoteCameraRTC", "Camera restart attempt failed", error)
+                        if (disposed.get() || peers.isEmpty() || videoSource == null || helper == null) {
                             false
+                        } else {
+                            val previous = capturer
+                            capturer = null
+                            try { previous?.stopCapture() } catch (error: Exception) {
+                                Log.w("RemoteCameraRTC", "Stopping interrupted camera failed", error)
+                            }
+                            try { previous?.dispose() } catch (error: Exception) {
+                                Log.w("RemoteCameraRTC", "Disposing interrupted camera failed", error)
+                            }
+                            try {
+                                val enumerator = Camera2Enumerator(context)
+                                val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
+                                val restarted = startCaptureWithFallback(
+                                    enumerator, selectedCameraId, helper!!, videoSource!!, profile
+                                )
+                                capturer = restarted.capturer
+                                captureWidth = restarted.width
+                                captureHeight = restarted.height
+                                captureFps = restarted.fps
+                                true
+                            } catch (error: Exception) {
+                                Log.w("RemoteCameraRTC", "Recreating camera capturer failed", error)
+                                false
+                            }
                         }
                     }
                     if (restored) {
-                        onState("カメラを自動復旧しました")
+                        onState("カメラを再初期化して自動復旧しました")
                         return@launch
                     }
                 }
-                onState(reason + "。画面ロック解除後も映像が戻らない場合は再接続します。")
+                onState(reason + "。カメラの再初期化に失敗しました。端末のロックを解除してから再接続してください。")
             } finally {
                 cameraRecoveryInProgress.set(false)
             }

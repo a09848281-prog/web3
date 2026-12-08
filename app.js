@@ -2214,8 +2214,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
   $("fps").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
+  let speakerVolumeSendTimer = null;
+  $("androidSpeakerVolume").addEventListener("input", event => {
+    updateSliderLabels();
+    if (speakerVolumeSendTimer) clearTimeout(speakerVolumeSendTimer);
+    const percent = Number(event.target.value);
+    if (S.control?.readyState === "open") {
+      speakerVolumeSendTimer = setTimeout(() => {
+        speakerVolumeSendTimer = null;
+        sendDataChannelCommand("volume", { percent }).catch(error => console.warn("Live Android speaker volume update failed", error));
+      }, 90);
+    }
+  });
   $("androidSpeakerVolume").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
-  $("androidSpeakerVolume").addEventListener("input",updateSliderLabels);
   $("receiveVolume").addEventListener("input", event => setReceiveVolume(event.target.value, true));
   // Microphone mode is stored locally and sent by DataChannel when connected.
   $("diagnostics").addEventListener("click",()=>command("diagnostics").then(data=>{

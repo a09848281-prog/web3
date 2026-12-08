@@ -637,10 +637,13 @@ class MainActivity : Activity() {
         }
         val viewerName = prefs.getString("lastViewerName", "") ?: ""
         val viewerConnected = prefs.getBoolean("viewerConnected", false)
+        val serverPaired = prefs.getBoolean("serverPaired", false)
         pairedViewerView.text = when {
-            viewerConnected && viewerName.isNotBlank() -> "Web閲覧端末：$viewerName（接続中）"
-            viewerName.isNotBlank() -> "最後の閲覧端末：$viewerName（未接続）"
-            else -> "Web閲覧端末：未接続"
+            viewerConnected && viewerName.isNotBlank() -> "Web閲覧端末：$viewerName（RTC接続中）"
+            viewerConnected -> "Web閲覧端末：RTC接続中"
+            serverPaired -> "Web端末：ペアリング済み・接続待ち"
+            viewerName.isNotBlank() -> "前回のWeb閲覧端末：$viewerName（現在は未接続）"
+            else -> "Web端末：未ペアリング"
         }
         if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else qrImageView.visibility = View.GONE
     }

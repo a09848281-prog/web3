@@ -4,6 +4,6 @@
   "version": "3.5.0",
   "type": "module",
   "scripts": {
-    "check": "node --check app.js && node --test tests/*.test.mjs"
+    "check": "node scripts/check-browser-script.cjs && node --test tests/*.test.mjs"
   }
 }

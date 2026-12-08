@@ -369,3 +369,22 @@ test("Bookmarklet uses the tracked source and offers a top-level fallback for if
   assert.match(bookmarklet, /別タブで開く/);
   assert.match(bookmarklet, /frame\.allow="camera; microphone; autoplay; fullscreen; clipboard-write"/);
 });
+
+
+test("APK distinguishes paired-but-idle from an unpaired Web controller", () => {
+  assert.match(mainActivity, /serverPaired/);
+  assert.match(mainActivity, /ペアリング済み・接続待ち/);
+  assert.match(mainActivity, /RTC接続中/);
+});
+
+test("Camera interruption recovery recreates the capturer instead of only retrying the old camera handle", () => {
+  assert.match(rtc, /Recreating camera capturer failed/);
+  assert.match(rtc, /Camera2Enumerator\(context\)/);
+  assert.match(rtc, /startCaptureWithFallback\(/);
+});
+
+test("Android speaker volume is sent while dragging, then persisted on release", () => {
+  assert.match(app, /speakerVolumeSendTimer/);
+  assert.match(app, /sendDataChannelCommand\("volume", \{ percent \}\)/);
+  assert.match(app, /androidSpeakerVolume.*addEventListener\("change"/s);
+});
