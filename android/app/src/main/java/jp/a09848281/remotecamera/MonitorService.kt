@@ -449,6 +449,10 @@ class MonitorService : Service() {
                         if (engine != null && !engine.hasPeers()) {
                             engine.dispose()
                             if (rtc === engine) rtc = null
+                            sessionViewerNames.clear()
+                            sessionReplyChannels.clear()
+                            prefs.edit().putBoolean("viewerConnected", false).apply()
+                            broadcastCode("", prefs.getString("deviceId", "") ?: "")
                         }
                         updateStreamWakeLock(rtc?.hasPeers() == true)
                     }
