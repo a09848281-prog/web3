@@ -416,3 +416,14 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.ok(body.indexOf("setStreamVolume(AudioManager.STREAM_VOICE_CALL") < body.indexOf("setStreamVolume(AudioManager.STREAM_MUSIC"));
   assert.match(body, /Voice-call output volume is not adjustable; falling back to media stream/);
 });
+
+test("PWA visible branding and local asset cache versions match public config", () => {
+  const version = config.appVersion;
+  assert.equal(version, "3.5.0");
+  assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
+  assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
+  for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
+    assert.ok(html.includes(`./${asset}?v=${version}`), `${asset} must use the current app version for cache busting`);
+  }
+  assert.match(serviceWorker, new RegExp(`remote-camera-web3-shell-${version.replace(/\\./g, "\\\\.")}`));
+});
