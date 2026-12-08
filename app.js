@@ -649,7 +649,12 @@ function readDevices() {
   }
 }
 function saveDevices() {
-  return storageSet(STORAGE_KEY, JSON.stringify(S.devices));
+  // Short-lived Ably bootstrap JWTs stay in memory; never persist them in browser storage.
+  const safeDevices = S.devices.map(device => {
+    const { bootstrapToken, bootstrapTokenExpiresAt, ...persistable } = device;
+    return persistable;
+  });
+  return storageSet(STORAGE_KEY, JSON.stringify(safeDevices));
 }
 async function loadConfig() {
   const response = await fetch("./config.json", { cache: "no-store" });
@@ -792,8 +797,22 @@ async function ensureAblyInternal(device) {
     S.ably=createClient({
       authCallback: async (_params, callback) => {
         try {
-          const token = await api("ably_token", { role:"controller", deviceId:device.deviceId, controllerToken:device.controllerToken });
-          callback(null, token.token);
+          let tokenValue = "";
+          if (device.bootstrapToken &&
+              Number(device.bootstrapTokenExpiresAt) > Date.now() + 10000) {
+            tokenValue = device.bootstrapToken;
+            // Consume the bootstrap token in memory only. It is not stored in localStorage.
+            device.bootstrapToken = "";
+            device.bootstrapTokenExpiresAt = 0;
+          } else {
+            const token = await api("ably_token", {
+              role:"controller",
+              deviceId:device.deviceId,
+              controllerToken:device.controllerToken
+            });
+            tokenValue = token.token;
+          }
+          callback(null, tokenValue);
         } catch (error) { callback(error, null); }
       }
     });
@@ -896,6 +915,12 @@ function savePairedDevice(result, fallbackName) {
   const device = { deviceId:result.deviceId, controllerId:result.controllerId,
     deviceName:result.deviceName || fallbackName || "Androidカメラ", controllerToken:result.controllerToken,
     sendChannel:result.sendChannel, receiveChannel:result.receiveChannel };
+  if (typeof result.ablyBootstrapToken === "string" &&
+      result.ablyBootstrapToken.length > 40 &&
+      Number(result.ablyBootstrapExpiresAt) > Date.now() + 10000) {
+    device.bootstrapToken = result.ablyBootstrapToken;
+    device.bootstrapTokenExpiresAt = Number(result.ablyBootstrapExpiresAt);
+  }
   const existing = S.devices.filter(x => x.deviceId !== device.deviceId);
   S.devices = [...existing, device];
   const persisted = saveDevices();
