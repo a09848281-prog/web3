@@ -18,7 +18,6 @@
 .videoPane video{transform-origin:center center;will-change:transform;transition:transform .12s ease-out}
 .motionRows{max-height:55vh;overflow:auto}
 #motionStatus{min-height:2.8em;overflow-wrap:anywhere}
-#motionNotify:disabled{opacity:.55}
 #zoom{accent-color:#2865d6}
 
 /* v1.2 layout: clean white cards, large live view and compact status */
@@ -289,3 +288,4 @@ button{min-height:42px}
  #map{min-height:340px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
