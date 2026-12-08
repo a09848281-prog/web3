@@ -606,14 +606,16 @@ class MonitorService : Service() {
                 audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (max * value / 100.0).toInt(), 0)
                 applied = true
             } catch (error: Exception) {
-                Log.w("RemoteCameraService", "Voice-call output volume is not adjustable; trying media stream", error)
-            }
-            try {
-                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * value / 100.0).toInt(), 0)
-                applied = true
-            } catch (error: Exception) {
-                Log.w("RemoteCameraService", "Media output volume is not adjustable", error)
+                // Some devices route WebRTC communication audio through the media stream.
+                // Do not alter normal media volume unless the communication stream cannot be used.
+                Log.w("RemoteCameraService", "Voice-call output volume is not adjustable; falling back to media stream", error)
+                try {
+                    val mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, (mediaMax * value / 100.0).toInt(), 0)
+                    applied = true
+                } catch (mediaError: Exception) {
+                    Log.w("RemoteCameraService", "Media output volume fallback is not adjustable", mediaError)
+                }
             }
             if (!applied) throw IllegalStateException("Androidが音量変更を許可しませんでした。")
             prefs.edit().putInt("speakerVolume", value).apply()

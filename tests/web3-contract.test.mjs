@@ -407,3 +407,12 @@ test("Forced network-change recovery replaces an older long retry timer", () => 
   assert.match(app, /network-change notification must supersede an older, slower backoff timer/);
   assert.match(app, /if\(S\.reconnectTimer\)\{\s*if\(!forceReconnect\)return;\s*clearTimeout\(S\.reconnectTimer\);\s*S\.reconnectTimer=null;/);
 });
+
+
+test("Android speaker slider uses communication volume first and media volume only as fallback", () => {
+  const start = monitor.indexOf("private fun applySpeakerVolume");
+  const end = monitor.indexOf("private fun registerNetworkCallback", start);
+  const body = monitor.slice(start, end);
+  assert.ok(body.indexOf("setStreamVolume(AudioManager.STREAM_VOICE_CALL") < body.indexOf("setStreamVolume(AudioManager.STREAM_MUSIC"));
+  assert.match(body, /Voice-call output volume is not adjustable; falling back to media stream/);
+});
