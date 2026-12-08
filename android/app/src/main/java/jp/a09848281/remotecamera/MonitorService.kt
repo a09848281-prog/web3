@@ -43,6 +43,10 @@ class MonitorService : Service() {
         const val ACTION_START = "jp.a09848281.remotecamera.START"
         const val ACTION_REFRESH_CODE = "jp.a09848281.remotecamera.REFRESH_CODE"
         const val ACTION_STOP = "jp.a09848281.remotecamera.STOP"
+        const val ACTION_SCHEDULE = "jp.a09848281.remotecamera.SCHEDULE"
+        const val ACTION_BLOCK_CONTROLLER = "jp.a09848281.remotecamera.BLOCK_CONTROLLER"
+        const val EXTRA_SCHEDULED_START_AT_MS = "scheduled_start_at_ms"
+        const val EXTRA_CONTROLLER_ID = "controller_id"
         const val ACTION_CODE = "jp.a09848281.remotecamera.CODE"
         const val EXTRA_GAS_URL = "gas_url"
         const val EXTRA_POLL_INTERVAL_SECONDS = "poll_interval_seconds"
@@ -67,6 +71,7 @@ class MonitorService : Service() {
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
     private var pollJob: Job? = null
     private var runLimitJob: Job? = null
+    private var scheduledStartJob: Job? = null
     private var latestStartId: Int = 0
     private var locationJob: Job? = null
     private var afterSeq = 0
@@ -124,6 +129,11 @@ class MonitorService : Service() {
             stopMonitoringNow(startId)
             return START_NOT_STICKY
         }
+        if (action == ACTION_BLOCK_CONTROLLER) {
+            notifyControllerBlocked(intent?.getStringExtra(EXTRA_CONTROLLER_ID).orEmpty())
+            return START_STICKY
+        }
+        if (action == ACTION_SCHEDULE) return scheduleMonitoring(intent!!, startId)
         if (intent != null && action != ACTION_START && action != ACTION_REFRESH_CODE) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -145,7 +155,25 @@ class MonitorService : Service() {
         ) ?: prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
         pollIntervalSeconds = requestedPoll.coerceIn(AppConfig.MIN_POLL_SECONDS,AppConfig.MAX_POLL_SECONDS).toLong()
         prefs.edit().putInt("pollIntervalSeconds",pollIntervalSeconds.toInt()).apply()
+        if (intent == null) {
+            val savedStartAt = prefs.getLong("scheduledStartAtMs", 0L)
+            if (savedStartAt > 0L) {
+                try {
+                    startMonitoringForeground("監視予約を復元中")
+                    armScheduledStart(savedStartAt, prefs.getInt("runDurationSeconds", 0))
+                    return START_STICKY
+                } catch (error: Exception) {
+                    Log.e("RemoteCameraService", "Could not restore scheduled monitoring", error)
+                    prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
+        }
         if (action == ACTION_START) {
+            scheduledStartJob?.cancel()
+            scheduledStartJob = null
+            prefs.edit().remove("scheduledStartAtMs").apply()
             val runSeconds = intent?.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0) ?: 0
             val editor = prefs.edit()
             if (runSeconds > 0) editor.putLong("runDeadlineAtMs", System.currentTimeMillis() + runSeconds * 1000L)
@@ -173,6 +201,10 @@ class MonitorService : Service() {
             return START_NOT_STICKY
         }
 
+        connectedLocationEnabled = prefs.getBoolean("connectedLocationEnabled", false)
+        idleLocationEnabled = prefs.getBoolean("idleLocationEnabled", false)
+        connectedInterval = prefs.getLong("connectedInterval", 30L).coerceIn(10L, 3600L)
+        idleInterval = prefs.getLong("idleInterval", 300L).coerceIn(10L, 3600L)
         if (pollJob?.isActive != true) pollJob = scope.launch { pollLoop() }
         if (locationJob?.isActive != true) locationJob = scope.launch { locationLoop() }
 
@@ -189,10 +221,102 @@ class MonitorService : Service() {
         return START_STICKY
     }
 
-    private fun startMonitoringForeground() {
+    private fun scheduleMonitoring(intent: Intent, startId: Int): Int {
+        gasUrl = intent.getStringExtra(EXTRA_GAS_URL) ?: prefs.getString("gasUrl", "").orEmpty()
+        if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
+            !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
+            gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
+            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val startAt = intent.getLongExtra(EXTRA_SCHEDULED_START_AT_MS, 0L)
+        val runSeconds = intent.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0)
+        if (startAt <= 0L || runSeconds !in 1..86400) {
+            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val pollSeconds = intent.getIntExtra(EXTRA_POLL_INTERVAL_SECONDS, AppConfig.POLL_SECONDS.toInt())
+            .coerceIn(AppConfig.MIN_POLL_SECONDS, AppConfig.MAX_POLL_SECONDS)
+        prefs.edit()
+            .putString("gasUrl", gasUrl)
+            .putInt("pollIntervalSeconds", pollSeconds)
+            .putBoolean("monitoringEnabled", true)
+            .putLong("scheduledStartAtMs", startAt)
+            .putInt("runDurationSeconds", runSeconds)
+            .remove("runDeadlineAtMs")
+            .apply()
+        try {
+            startMonitoringForeground("監視予約中：開始時刻まで待機")
+            armScheduledStart(startAt, runSeconds)
+            notifyState("予約を保存しました。アプリ画面を閉じてもサービスが開始時刻を管理します。")
+            return START_STICKY
+        } catch (error: Exception) {
+            Log.e("RemoteCameraService", "Scheduled foreground startup failed", error)
+            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+    }
+
+    private fun armScheduledStart(startAt: Long, runSeconds: Int) {
+        scheduledStartJob?.cancel()
+        scheduledStartJob = scope.launch {
+            while (isActive && prefs.getBoolean("monitoringEnabled", false)) {
+                val remaining = startAt - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                delay(minOf(1000L, remaining))
+            }
+            if (!isActive || !prefs.getBoolean("monitoringEnabled", false)) return@launch
+            val scheduledEnd = startAt + runSeconds * 1000L
+            val remainingMs = scheduledEnd - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                notifyState("予約時間が過ぎたため監視を開始せず終了しました")
+                stopMonitoringNow(latestStartId)
+                return@launch
+            }
+            val remainingSeconds = ((remainingMs + 999L) / 1000L).coerceAtMost(86400L).toInt()
+            prefs.edit().remove("scheduledStartAtMs").apply()
+            notifyState("予約時刻になりました。監視を開始します。")
+            val startIntent = Intent(this@MonitorService, MonitorService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_GAS_URL, gasUrl)
+                putExtra(EXTRA_POLL_INTERVAL_SECONDS, prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt()))
+                putExtra(EXTRA_RUN_DURATION_SECONDS, remainingSeconds)
+            }
+            onStartCommand(startIntent, 0, latestStartId)
+        }
+    }
+
+    private fun notifyControllerBlocked(controllerId: String) {
+        if (controllerId.isBlank()) return
+        scope.launch {
+            val targets = sessionReplyChannels.entries
+                .filter { it.value.endsWith(":" + controllerId) }
+                .map { it.key to it.value }
+            targets.forEach { (sessionId, replyChannel) ->
+                try {
+                    withContext(Dispatchers.IO) {
+                        ablySignal?.publish(
+                            replyChannel, sessionId, "blocked",
+                            JSONObject().put("reason", "Android側でこのWeb端末がブロックされました。")
+                        )
+                    }
+                } catch (error: Exception) {
+                    Log.w("RemoteCameraService", "Could not notify blocked Web controller", error)
+                }
+                delay(120L)
+                closeRtcViewerSession(sessionId)
+            }
+            notifyState("Web端末のブロックを反映しました")
+        }
+    }
+
+    private fun startMonitoringForeground(text: String = "監視待機中（接続要求を確認しています）") {
         createChannel()
         prefs.edit().putBoolean("monitoringEnabled", true).apply()
-        val notification = notification("監視待機中（接続要求を確認しています）")
+        val notification = notification(text)
         if (Build.VERSION.SDK_INT >= 29) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
@@ -241,6 +365,9 @@ class MonitorService : Service() {
     }
 
     private fun stopMonitoringNow(startId: Int) {
+        scheduledStartJob?.cancel()
+        scheduledStartJob = null
+        prefs.edit().remove("scheduledStartAtMs").apply()
         runLimitJob?.cancel()
         runLimitJob = null
         pollJob?.cancel()
@@ -1169,6 +1296,7 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         networkChangeJob?.cancel()
+        scheduledStartJob?.cancel()
         try {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { manager.unregisterNetworkCallback(it) }

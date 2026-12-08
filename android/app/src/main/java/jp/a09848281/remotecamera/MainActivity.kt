@@ -2,6 +2,7 @@ package jp.a09848281.remotecamera
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,10 +26,13 @@ import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
@@ -47,6 +51,12 @@ class MainActivity : Activity() {
     private lateinit var startNowButton: Button
     private lateinit var startTimeInput: EditText
     private lateinit var endTimeInput: EditText
+    private lateinit var scheduleStatusView: TextView
+    private lateinit var controllerStatusView: TextView
+    private lateinit var manageControllersButton: Button
+    private lateinit var shareQrButton: Button
+    private var pairingQrBitmap: Bitmap? = null
+    private var pairingQrUrl: String = ""
     private var pendingStartImmediately = false
     private var pendingRefreshCode = false
     private var scheduleJob: Job? = null
@@ -114,7 +124,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "SMART MONITORING  ·  WEB3 3.5"
+                text = "SMART MONITORING  ·  WEB3 3.6.0"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
@@ -144,7 +154,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         pairInfo.addView(TextView(this).apply {
-            text = "SECURE PAIRING"
+            text = "② WEBとのペアリング"
             textSize = 10f
             letterSpacing = 0.12f
             setTextColor(0xFF8492A6.toInt())
@@ -206,6 +216,17 @@ class MainActivity : Activity() {
             setOnClickListener { requestRefreshCode() }
         }
         pairInfo.addView(refreshCodeButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        shareQrButton = Button(this).apply {
+            text = "QRコードを共有"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(42)
+            textSize = 12f
+            backgroundTintList = ColorStateList.valueOf(0xFFE9F6F3.toInt())
+            setTextColor(0xFF176B5E.toInt())
+            setOnClickListener { sharePairingQr() }
+        }
+        pairInfo.addView(shareQrButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         pairingCard.addView(pairInfo, LinearLayout.LayoutParams(0, -2, 1f))
 
         qrImageView = ImageView(this).apply {
@@ -217,7 +238,7 @@ class MainActivity : Activity() {
         pairingCard.addView(qrImageView, LinearLayout.LayoutParams(dp(138), dp(138)).apply {
             leftMargin = dp(8)
         })
-        root.addView(pairingCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        // Pairing card is added after the schedule card so the primary action appears first.
 
         val scheduleCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -225,17 +246,25 @@ class MainActivity : Activity() {
             background = cardBackground()
         }
         scheduleCard.addView(TextView(this).apply {
-            text = "監視スケジュール"
+            text = "① 監視する時間"
             textSize = 15f
             setTextColor(0xFF203B5F.toInt())
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         scheduleCard.addView(TextView(this).apply {
-            text = "開始予約は時刻を選ぶだけ。終了時刻なしの待機開始にも対応します。"
+            text = "開始時刻と終了時刻を指定すると、自動で開始・終了します。今すぐ開始も選べます。"
             textSize = 11f
             setTextColor(0xFF7C8BA1.toInt())
             setPadding(0, dp(2), 0, dp(7))
         })
+        scheduleStatusView = TextView(this).apply {
+            text = "予約なし"
+            textSize = 12f
+            setTextColor(0xFF245FB5.toInt())
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            background = cardBackground(0xFFEAF2FF.toInt())
+        }
+        scheduleCard.addView(scheduleStatusView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         val startEndRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -272,7 +301,7 @@ class MainActivity : Activity() {
         scheduleCard.addView(startEndRow)
 
         startButton = Button(this).apply {
-            text = "時刻を指定して予約"
+            text = "この時間で開始・終了を予約"
             isEnabled = false
             isAllCaps = false
             minHeight = dp(48)
@@ -283,7 +312,7 @@ class MainActivity : Activity() {
             setOnClickListener { requestStart(false) }
         }
         startNowButton = Button(this).apply {
-            text = "待機を開始（終了時間なし）"
+            text = "今すぐ開始（自動終了なし）"
             isEnabled = false
             isAllCaps = false
             minHeight = dp(46)
@@ -303,17 +332,46 @@ class MainActivity : Activity() {
             setOnClickListener { stopMonitoring() }
         }
         val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        actionRow.addView(startButton, LinearLayout.LayoutParams(0, -2, 1f))
-        actionRow.addView(startNowButton, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(7) })
+        actionRow.addView(startButton, LinearLayout.LayoutParams(-1, -2))
+        actionRow.addView(startNowButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         scheduleCard.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         scheduleCard.addView(stopButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        root.addView(scheduleCard, LinearLayout.LayoutParams(-1, -2))
+        root.addView(scheduleCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        root.addView(pairingCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val controllerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(11), dp(13), dp(12))
+            background = cardBackground()
+        }
+        controllerCard.addView(TextView(this).apply {
+            text = "③ Web端末の管理"
+            textSize = 15f
+            setTextColor(0xFF203B5F.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        controllerStatusView = TextView(this).apply {
+            text = "Web端末：読み込み待ち（最大3台）"
+            textSize = 12f
+            setTextColor(0xFF516782.toInt())
+            setPadding(0, dp(6), 0, dp(8))
+        }
+        controllerCard.addView(controllerStatusView)
+        manageControllersButton = Button(this).apply {
+            text = "Web端末一覧・ブロック／解除"
+            isEnabled = false
+            isAllCaps = false
+            minHeight = dp(46)
+            setOnClickListener { refreshControllerList(showDialog = true) }
+        }
+        controllerCard.addView(manageControllersButton, LinearLayout.LayoutParams(-1, -2))
+        root.addView(controllerCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         root.addView(TextView(this).apply {
-            text = "待機中は通知が表示されます。カメラ・マイク権限を許可してください。強制停止・再起動後の自動復帰は保証されません。"
+            text = "予約後は監視サービスが時刻を管理します。通知欄の「監視を停止」から予約・監視を停止できます。Androidの強制停止では予約が中断されます。"
             textSize = 10f
             setTextColor(0xFF8491A4.toInt())
             setPadding(dp(3), dp(9), dp(3), 0)
@@ -383,7 +441,9 @@ class MainActivity : Activity() {
             status.text = loaded.second
             refreshMonitoringButtons()
             refreshCodeButton.isEnabled = true
+            manageControllersButton.isEnabled = true
             showSavedCode()
+            refreshControllerList(showDialog = false)
         }
     }
 
@@ -436,6 +496,18 @@ class MainActivity : Activity() {
         val configReady = isValidGasUrl(gasUrl)
         val canStart = configReady && !running && !scheduled
         val canStop = running || scheduled
+        val scheduledAt = prefs.getLong("scheduledStartAtMs", 0L)
+        scheduleStatusView.text = when {
+            scheduledAt > 0L -> {
+                val cal = Calendar.getInstance().apply { timeInMillis = scheduledAt }
+                "予約済み：" + (cal.get(Calendar.MONTH) + 1) + "/" + cal.get(Calendar.DAY_OF_MONTH) + " " +
+                    String.format(java.util.Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)) + " 開始"
+            }
+            running -> "監視サービス稼働中：終了時刻まで自動監視"
+            else -> "予約なし・監視停止中"
+        }
+        manageControllersButton.isEnabled = isValidGasUrl(gasUrl) &&
+            (prefs.getString("deviceId", "") ?: "").isNotBlank()
         startButton.isEnabled = canStart
         startNowButton.isEnabled = canStart
         stopButton.isEnabled = canStop
@@ -478,7 +550,6 @@ class MainActivity : Activity() {
         scheduleJob?.cancel()
         scheduleJob = null
         if (immediately) {
-            // Zero means unlimited monitoring until the user explicitly stops it.
             prefs.edit().remove("scheduledStartAtMs").remove("runDeadlineAtMs")
                 .putInt("runDurationSeconds", 0)
                 .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
@@ -492,7 +563,6 @@ class MainActivity : Activity() {
             Toast.makeText(this, "開始時刻と終了時刻は別の時刻にしてください。", Toast.LENGTH_LONG).show()
             return
         }
-
         prefs.edit()
             .putString("scheduleStartTime", startTimeInput.text.toString())
             .putString("scheduleEndTime", endTimeInput.text.toString())
@@ -504,31 +574,38 @@ class MainActivity : Activity() {
         val startCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, startSeconds) }
         if (startCalendar.timeInMillis <= nowMs) startCalendar.add(Calendar.DAY_OF_YEAR, 1)
         val scheduledEnd = (startCalendar.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
-        if (scheduledEnd.timeInMillis <= startCalendar.timeInMillis) {
-            scheduledEnd.add(Calendar.DAY_OF_YEAR, 1)
-        }
+        if (scheduledEnd.timeInMillis <= startCalendar.timeInMillis) scheduledEnd.add(Calendar.DAY_OF_YEAR, 1)
         val runSeconds = ((scheduledEnd.timeInMillis - startCalendar.timeInMillis + 999L) / 1000L).toInt()
         if (runSeconds !in 1..86400) {
             Toast.makeText(this, "監視時間は1秒～24時間以内にしてください。", Toast.LENGTH_LONG).show()
             return
         }
+        scheduleMonitoringAt(startCalendar.timeInMillis, runSeconds)
+    }
 
-        val startAt = startCalendar.timeInMillis
-        prefs.edit()
-            .putLong("scheduledStartAtMs", startAt)
-            .putInt("runDurationSeconds", runSeconds)
-            .apply()
-        status.text = "予約済み：開始 " + startTimeInput.text + " ／ 終了 " + endTimeInput.text
-        refreshMonitoringButtons()
-        scheduleJob = scope.launch {
-            while (isActive) {
-                val remaining = startAt - System.currentTimeMillis()
-                if (remaining <= 0L) break
-                status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"
-                delay(minOf(250L, remaining))
-            }
-            prefs.edit().remove("scheduledStartAtMs").apply()
-            startMonitoringNow(runSeconds)
+    private fun scheduleMonitoringAt(startAt: Long, runSeconds: Int) {
+        if (!isValidGasUrl(gasUrl)) {
+            Toast.makeText(this, "GAS接続設定を確認してください。", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(this, MonitorService::class.java).apply {
+            action = MonitorService.ACTION_SCHEDULE
+            putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
+            putExtra(MonitorService.EXTRA_POLL_INTERVAL_SECONDS, AppConfig.POLL_SECONDS.toInt())
+            putExtra(MonitorService.EXTRA_SCHEDULED_START_AT_MS, startAt)
+            putExtra(MonitorService.EXTRA_RUN_DURATION_SECONDS, runSeconds)
+        }
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            prefs.edit().putBoolean("monitoringEnabled", true)
+                .putLong("scheduledStartAtMs", startAt)
+                .putInt("runDurationSeconds", runSeconds).apply()
+            status.text = "予約を保存しました。アプリを閉じても監視サービスが開始時刻を管理します。"
+            refreshMonitoringButtons()
+        } catch (error: Exception) {
+            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            status.text = "予約を開始できません：" + (error.message ?: "エラー")
+            refreshMonitoringButtons()
         }
     }
 
@@ -554,13 +631,9 @@ class MainActivity : Activity() {
     }
 
     private fun resumeScheduledStart() {
-        val startAt = prefs.getLong("scheduledStartAtMs", 0L)
-        if (startAt <= 0L || prefs.getBoolean("monitoringEnabled", false) || scheduleJob?.isActive == true) return
-        val runSeconds = prefs.getInt("runDurationSeconds", 0)
-        scheduleJob = scope.launch {
-            while (isActive) { val remaining = startAt - System.currentTimeMillis(); if (remaining <= 0L) break; status.text = "開始まで " + ((remaining + 999L) / 1000L) + " 秒"; delay(minOf(250L, remaining)) }
-            prefs.edit().remove("scheduledStartAtMs").apply(); startMonitoringNow(runSeconds)
-        }
+        // Scheduling is owned by MonitorService and is independent of Activity recreation.
+        refreshMonitoringButtons()
+        refreshControllerList(showDialog = false)
     }
 
     private fun requestRefreshCode() {
@@ -645,7 +718,12 @@ class MainActivity : Activity() {
             viewerName.isNotBlank() -> "前回のWeb閲覧端末：$viewerName（現在は未接続）"
             else -> "Web端末：未ペアリング"
         }
-        if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else qrImageView.visibility = View.GONE
+        if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else {
+            qrImageView.visibility = View.GONE
+            pairingQrBitmap = null
+            pairingQrUrl = ""
+            shareQrButton.isEnabled = false
+        }
     }
 
     private fun renderPairQr(code: String, deviceId: String) {
@@ -670,7 +748,7 @@ class MainActivity : Activity() {
                 payload.toString().toByteArray(Charsets.UTF_8),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
             )
-            val qrUrl = "https://a09848281-prog.github.io/web3/#pair=" + encoded
+            val qrUrl = "https://a09848281-prog.github.io/web3/?pair=" + encoded
             val matrix = QRCodeWriter().encode(qrUrl, BarcodeFormat.QR_CODE, 480, 480)
             val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.RGB_565)
             for (y in 0 until 480) {
@@ -678,10 +756,16 @@ class MainActivity : Activity() {
                     bitmap.setPixel(x, y, if (matrix.get(x, y)) 0xFF17243A.toInt() else 0xFFFFFFFF.toInt())
                 }
             }
+            pairingQrBitmap = bitmap
+            pairingQrUrl = qrUrl
             qrImageView.setImageBitmap(bitmap)
             qrImageView.visibility = View.VISIBLE
+            shareQrButton.isEnabled = true
         } catch (error: Exception) {
             qrImageView.visibility = View.GONE
+            pairingQrBitmap = null
+            pairingQrUrl = ""
+            shareQrButton.isEnabled = false
             Toast.makeText(this, "QRコード生成失敗：" + (error.message ?: "不明なエラー"), Toast.LENGTH_LONG).show()
         }
     }
@@ -694,6 +778,7 @@ class MainActivity : Activity() {
         showSavedCode()
         refreshMonitoringButtons()
         resumeScheduledStart()
+        refreshControllerList(showDialog = false)
     }
 
     override fun onPause() {
@@ -710,6 +795,139 @@ class MainActivity : Activity() {
                 renderPairQr(code, id)
             } else {
                 showSavedCode()
+            }
+        }
+    }
+
+    private fun sharePairingQr() {
+        val bitmap = pairingQrBitmap
+        val link = pairingQrUrl
+        if (bitmap == null || link.isBlank()) {
+            Toast.makeText(this, "共有できるQRコードがありません。コードを再発行してください。", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val file = File(cacheDir, "remote-camera-pairing-qr.png")
+            FileOutputStream(file).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "QR画像を保存できませんでした。" }
+            }
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "Remote Camera Web3 ペアリングQR\nこのQRは1回限りです。\n$link")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "ペアリングQRを共有"))
+        } catch (error: Exception) {
+            Toast.makeText(this, "QR共有に失敗しました：" + (error.message ?: "不明なエラー"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun refreshControllerList(showDialog: Boolean) {
+        val deviceId = prefs.getString("deviceId", "") ?: ""
+        val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
+        if (deviceId.isBlank() || deviceSecret.isBlank() || !isValidGasUrl(gasUrl)) {
+            controllerStatusView.text = "Web端末：Androidの初回登録後に表示されます（最大3台）"
+            manageControllersButton.isEnabled = false
+            return
+        }
+        manageControllersButton.isEnabled = false
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ApiClient(gasUrl).call(
+                        "device_list_controllers",
+                        JSONObject().put("deviceId", deviceId).put("deviceSecret", deviceSecret)
+                    )
+                }
+                val active = result.optInt("activeControllers", 0)
+                val rows = result.optJSONArray("controllers") ?: org.json.JSONArray()
+                controllerStatusView.text = "Web端末：$active / 3 台を使用中（ブロック中は枠に含みません）"
+                manageControllersButton.isEnabled = true
+                if (!showDialog) return@launch
+                if (rows.length() == 0) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Web端末一覧（$active / 3 台）")
+                        .setMessage("ペアリング中のWeb端末はありません。QRを共有して新しい端末を登録できます。")
+                        .setPositiveButton("閉じる", null)
+                        .show()
+                    return@launch
+                }
+                val labels = Array(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    val state = row.optString("status")
+                    val stateLabel = if (state == "blocked") "ブロック中・枠外" else "利用可能・枠使用中"
+                    row.optString("controllerName", "Web端末") + "  —  " + stateLabel
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Web端末一覧（$active / 3 台）")
+                    .setItems(labels) { _, index ->
+                        val row = rows.getJSONObject(index)
+                        val controllerId = row.optString("controllerId")
+                        val isBlocked = row.optString("status") == "blocked"
+                        val nextStatus = if (isBlocked) "active" else "blocked"
+                        val actionLabel = if (isBlocked) "ブロック解除" else "ブロック"
+                        val consequence = if (isBlocked) "復元" else "停止"
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle(actionLabel + "しますか？")
+                            .setMessage(row.optString("controllerName", "Web端末") + " の操作権限を" + consequence + "します。")
+                            .setNegativeButton("キャンセル", null)
+                            .setPositiveButton(actionLabel) { _, _ ->
+                                setControllerStatus(controllerId, nextStatus)
+                            }
+                            .show()
+                    }
+                    .setNegativeButton("閉じる", null)
+                    .setNeutralButton("更新") { _, _ -> refreshControllerList(showDialog = true) }
+                    .show()
+            } catch (error: Exception) {
+                controllerStatusView.text = "Web端末一覧を取得できません：" + (error.message ?: "通信エラー")
+                manageControllersButton.isEnabled = true
+                if (showDialog) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Web端末の取得に失敗")
+                        .setMessage(error.message ?: "GAS接続を確認してください。")
+                        .setPositiveButton("閉じる", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun setControllerStatus(controllerId: String, wantedStatus: String) {
+        val deviceId = prefs.getString("deviceId", "") ?: ""
+        val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    ApiClient(gasUrl).call(
+                        "device_set_controller_status",
+                        JSONObject().put("deviceId", deviceId)
+                            .put("deviceSecret", deviceSecret)
+                            .put("controllerId", controllerId)
+                            .put("status", wantedStatus)
+                    )
+                }
+                if (wantedStatus == "blocked" && prefs.getBoolean("monitoringEnabled", false)) {
+                    val intent = Intent(this@MainActivity, MonitorService::class.java).apply {
+                        action = MonitorService.ACTION_BLOCK_CONTROLLER
+                        putExtra(MonitorService.EXTRA_CONTROLLER_ID, controllerId)
+                    }
+                    try { startService(intent) }
+                    catch (_: Exception) {
+                        // GAS revocation remains authoritative if a live realtime notice cannot be sent.
+                    }
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    if (wantedStatus == "blocked") "Web端末をブロックしました。" else "Web端末のブロックを解除しました。",
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshControllerList(showDialog = true)
+            } catch (error: Exception) {
+                Toast.makeText(this@MainActivity, "変更できません：" + (error.message ?: "エラー"), Toast.LENGTH_LONG).show()
+                refreshControllerList(showDialog = true)
             }
         }
     }

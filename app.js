@@ -908,15 +908,30 @@ async function handleAblySignal(data) {
     if (peer.remoteDescription) await peer.addIceCandidate(candidate);
     else if (S.pendingRemoteIce.length < 128) S.pendingRemoteIce.push(candidate);
   } else if (message.messageType === "error") toast("Android RTCエラー: " + (payload.reason || "詳細不明"));
+  else if (message.messageType === "blocked") {
+    toast("このWeb端末はAndroid側でブロックされました。APKから解除できます。");
+    await disconnect(false, false, false);
+    if (S.device) {
+      S.device.blocked = true;
+      S.devices = S.devices.map(item => item.deviceId === S.device.deviceId ? S.device : item);
+      saveDevices();
+      renderDevices();
+      $("deviceMeta").textContent = "Android側でブロック中です。APKから解除してください。";
+      $("viewerCapacity").textContent = "このWeb端末はブロック中";
+      $("viewerCapacity").classList.add("blocked");
+    }
+  }
   else if (message.messageType === "hangup") { toast("Androidから切断されました。"); await disconnect(false, false, false); }
 }
 
 function decodePairQrUrl(value) {
   const url = new URL(value, window.location.href);
-  if (url.origin !== window.location.origin || !url.hash.startsWith("#pair=")) {
+  const encodedValue = url.searchParams.get("pair") ||
+    (url.hash.startsWith("#pair=") ? url.hash.slice(6) : "");
+  if (url.origin !== window.location.origin || !encodedValue) {
     throw Error("対応していないQRコードです。Remote Camera Web3用のQRを読み取ってください。");
   }
-  const encoded = url.hash.slice(6).replace(/-/g, "+").replace(/_/g, "/");
+  const encoded = encodedValue.replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="));
   const pair = JSON.parse(raw);
   const issuedAt = Number(pair.issuedAt);
@@ -965,14 +980,23 @@ async function claimPairQr(pair, name) {
 }
 
 function consumePairQrFragment() {
-  if (!window.location.hash.startsWith("#pair=")) return;
-  const hash = window.location.hash;
-  history.replaceState(null, "", window.location.pathname + window.location.search);
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("pair") && !url.hash.startsWith("#pair=")) return;
   try {
-    const pair = decodePairQrUrl(window.location.origin + window.location.pathname + hash);
-    claimPairQr(pair, "Androidカメラ").then(() => { $("pairDialog")?.close(); toast("QRコードでAndroidをペアリングしました。"); })
-      .catch(error => toast("QRペアリング失敗: " + error.message));
-  } catch (error) { toast("QRペアリング失敗: " + error.message); }
+    const pair = decodePairQrUrl(url.href);
+    const cleanParams = new URLSearchParams(url.searchParams);
+    cleanParams.delete("pair");
+    history.replaceState(null, "", url.pathname + (cleanParams.toString() ? "?" + cleanParams.toString() : ""));
+    claimPairQr(pair, detectViewerDeviceName()).then(() => {
+      $("pairDialog")?.close();
+      toast("QRコードでAndroidをペアリングしました。");
+    }).catch(error => toast("QRペアリング失敗: " + error.message));
+  } catch (error) {
+    const cleanParams = new URLSearchParams(url.searchParams);
+    cleanParams.delete("pair");
+    history.replaceState(null, "", url.pathname + (cleanParams.toString() ? "?" + cleanParams.toString() : ""));
+    toast("QRペアリング失敗: " + error.message);
+  }
 }
 
 function startPairQrScanner() {
@@ -1042,6 +1066,46 @@ function stopPairQrScanner() {
   if ($("pairScanVideo")) $("pairScanVideo").srcObject = null;
 }
 
+async function refreshViewerCapacity() {
+  const target = S.device;
+  const box = $("viewerCapacity");
+  if (!box) return;
+  if (!target) {
+    box.textContent = "Web端末の登録数：0 / 3 台";
+    box.classList.remove("full", "blocked");
+    return;
+  }
+  try {
+    const result = await api("controller_capacity", {
+      deviceId: target.deviceId,
+      controllerToken: target.controllerToken
+    });
+    if (!S.device || S.device.deviceId !== target.deviceId) return;
+    const active = Number(result.activeControllers || 0);
+    const limit = Number(result.maxViewers || 3);
+    target.blocked = false;
+    saveDevices();
+    box.textContent = "Web端末の登録数：" + active + " / " + limit + " 台";
+    box.classList.toggle("full", active >= limit);
+    box.classList.remove("blocked");
+    box.title = "操作権限のあるWeb端末数です。30分以上利用のない端末は自動解除されます。";
+  } catch (error) {
+    if (!S.device || S.device.deviceId !== target.deviceId) return;
+    const reason = String(error && error.message || error);
+    const denied = /操作権限|ペアリングが必要|権限がありません/.test(reason);
+    if (denied) {
+      target.blocked = true;
+      saveDevices();
+      box.textContent = "このWeb端末はブロック中／権限なし";
+      box.classList.add("blocked");
+      box.classList.remove("full");
+    } else {
+      box.textContent = "Web端末の登録数を確認できません（通信エラー）";
+      box.classList.remove("full", "blocked");
+    }
+  }
+}
+
 function renderDevices() {
   const box = $("devices");
   box.replaceChildren();
@@ -1108,7 +1172,8 @@ function selectDevice(device) {
   }
   storageSet(SELECTED_KEY, device.deviceId);
   $("deviceName").textContent = device.deviceName || "Android端末";
-  $("deviceMeta").textContent = "端末ID: " + device.deviceId + " / このiPadにペアリング済み";
+  $("deviceMeta").textContent = "端末ID: " + device.deviceId + " / このブラウザーにペアリング済み";
+  refreshViewerCapacity();
   renderDevices();
   setControlsEnabled(true);
   refreshReservationUi();
@@ -2053,7 +2118,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }, true);
 
-  $("refresh").addEventListener("click", refreshDeviceList);
+  $("refresh").addEventListener("click", () => { refreshDeviceList(); refreshViewerCapacity(); });
   $("pair").addEventListener("click", () => $("pairDialog").showModal());
   document.querySelectorAll("[data-dialog-close]").forEach(button => {
     button.addEventListener("click", event => {
@@ -2293,6 +2358,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       } else {
         $("pair").disabled = false;
         refreshDeviceList();
+        if (S.device) refreshViewerCapacity().catch(() => {});
+        window.setInterval(() => { if (S.device) refreshViewerCapacity().catch(() => {}); }, 30000);
         status(S.device ? "ペアリング済み" : "GAS接続済み・端末未登録", true);
         handleQuickLaunch();
       }

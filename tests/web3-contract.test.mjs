@@ -137,7 +137,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 505/);
+  assert.match(androidBuild, /versionCode = 506/);
   assert.match(androidBuild, /versionName = "3\.5\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -151,7 +151,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.5.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -228,7 +228,7 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 });
 
 test("Public client config is v3.5 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.5.0");
+  assert.equal(config.appVersion, "3.6.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -419,11 +419,39 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.5.0");
+  assert.equal(version, "3.6.0");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
     assert.ok(html.includes(`./${asset}?v=${version}`), `${asset} must use the current app version for cache busting`);
   }
   assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${version}`));
+});
+
+
+test("Android paired controller management includes block/unblock and three-slot status", () => {
+  assert.match(gas, /function listDeviceControllers_/);
+  assert.match(gas, /function setDeviceControllerStatus_/);
+  assert.match(gas, /function controllerCapacity_/);
+  assert.match(mainActivity, /device_list_controllers/);
+  assert.match(mainActivity, /device_set_controller_status/);
+  assert.match(monitor, /ACTION_BLOCK_CONTROLLER/);
+  assert.match(app, /messageType === "blocked"/);
+  assert.match(html, /id="viewerCapacity"/);
+});
+test("Pairing QR supports a normal HTTPS query URL and legacy URL fragments", () => {
+  assert.match(mainActivity, /web3\/\?pair=/);
+  assert.match(app, /url\.searchParams\.get\("pair"\)/);
+  assert.match(app, /url\.hash\.startsWith\("#pair="\)/);
+});
+test("APK QR sharing uses FileProvider and URI read permission", () => {
+  assert.match(mainActivity, /FileProvider\.getUriForFile/);
+  assert.match(mainActivity, /Intent\.ACTION_SEND/);
+  assert.match(read("../android/app/src/main/AndroidManifest.xml"), /androidx\.core\.content\.FileProvider/);
+});
+test("Scheduled monitoring is service-owned, not tied to the Activity coroutine", () => {
+  assert.match(mainActivity, /ACTION_SCHEDULE/);
+  assert.match(monitor, /ACTION_SCHEDULE/);
+  assert.match(monitor, /armScheduledStart/);
+  assert.match(monitor, /scheduledEnd/);
 });

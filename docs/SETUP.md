@@ -71,3 +71,12 @@ Debug APKはActions実行ごとに署名が変わる場合があります。上�
 このバージョンはTURN / SFUを使いません。Ablyはシグナリングのみで映像・音声を中継しません。STUNで直接ICE接続できないNAT・キャリア網の組合せでは接続できない場合があります。
 
 CIが緑でも、Galaxy A22 / Android 13、iPad Safari、モバイル回線の実機試験を省略しないでください。
+
+
+## v3.6.0 update
+
+1. In Apps Script, replace `Code.gs` with the v3.6.0 file from the repository.
+2. Run `setupDatabase()` once. It adds the `controllerName` column to the existing `Controllers` sheet without deleting rows.
+3. Deploy → Manage deployments → Edit → New version → Deploy. Keep the same /exec URL.
+4. Confirm the health endpoint reports version `3.6.0` and `databaseReady: true`.
+5. Use v3.6.0 Web/PWA and APK together only after GAS has been updated.

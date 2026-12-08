@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.4
+ * Remote Camera GAS API v3.6.0
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
@@ -8,7 +8,7 @@ const TABLES = {
   Commands: ["commandId","deviceId","ownerUserId","command","payloadJson","createdAt","expiresAt","status"],
   Signals: ["seq","sessionId","deviceId","sender","recipient","kind","sdp","candidateJson","createdAt","expiresAt"],
   Settings: ["deviceId","settingsJson","updatedAt"],
-  Controllers: ["controllerId","deviceId","controllerTokenHash","createdAt","lastSeen","status"],
+  Controllers: ["controllerId","deviceId","controllerTokenHash","createdAt","lastSeen","status","controllerName"],
   LocationHistory: ["locationId","userId","deviceId","lat","lng","accuracy","timestamp","mode"],
   SecurityLog: ["timestamp","userId","deviceId","eventType","success","detail"],
   MotionEvents: ["eventId","deviceId","detectedAt","motionScore","sensitivity","source"]
@@ -31,7 +31,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.5.0";
+  const version = "3.6.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -117,6 +117,9 @@ function dispatch_(r) {
     case "ably_token": return ablyToken_(r);
     case "unpair_device": return unpairDevice_(r);
     case "device_poll": return devicePoll_(r);
+    case "device_list_controllers": return listDeviceControllers_(r);
+    case "device_set_controller_status": return setDeviceControllerStatus_(r);
+    case "controller_capacity": return controllerCapacity_(r);
     case "send_signal": return sendSignal_(r);
     case "poll_signals": return pollSignals_(r);
     case "send_command": return sendCommand_(r);
@@ -418,7 +421,8 @@ function claimDevice_(r) {
       log_("", "pair_claim", false, "invalid or expired code");
       throw Error("登録コードが無効または期限切れです。Android側で再発行してください。");
     }
-    const name = String(r.deviceName || hit.v[2] || "Android端末").trim().slice(0, 40) || "Android端末";
+    const deviceName = String(hit.v[2] || "Android端末").trim().slice(0, 40) || "Android端末";
+    const controllerName = String(r.controllerName || r.deviceName || "Web閲覧端末").trim().slice(0, 40) || "Web閲覧端末";
     deviceId = String(hit.v[0]);
     // Migrate the original single-controller hash before admitting a new viewer,
     // so an already-paired browser keeps working after the schema upgrade.
@@ -428,7 +432,7 @@ function claimDevice_(r) {
       const alreadyMigrated = existingControllers.some(function(row) {
         return String(row[1]) === deviceId && String(row[2]) === legacyHash && String(row[5]) === "active";
       });
-      if (!alreadyMigrated) append_("Controllers", [Utilities.getUuid(), deviceId, legacyHash, hit.v[7] || now_(), now_(), "active"]);
+      if (!alreadyMigrated) append_("Controllers", [Utilities.getUuid(), deviceId, legacyHash, hit.v[7] || now_(), now_(), "active", "以前のWeb端末"]);
       sheet_("Devices").getRange(hit.row, 11).clearContent();
     }
     if (activeControllerCount_(deviceId) >= 3) throw Error("このAndroid端末はWeb操作端末を最大3台まで登録できます。使っていないブラウザーのペアリングを解除してください。");
@@ -436,13 +440,12 @@ function claimDevice_(r) {
     const controllerId = Utilities.getUuid();
     const sh = sheet_("Devices");
     sh.getRange(hit.row, 2).setValue("");
-    sh.getRange(hit.row, 3).setValue(name);
     sh.getRange(hit.row, 5, 1, 2).setValues([["", ""]]); // one-time code is consumed
     sh.getRange(hit.row, 8, 1, 3).setValues([[now_(), hit.v[8], "active"]]);
-    append_("Controllers", [controllerId, deviceId, hash_(controllerToken), now_(), now_(), "active"]);
+    append_("Controllers", [controllerId, deviceId, hash_(controllerToken), now_(), now_(), "active", controllerName]);
     clearPairRate_();
     log_(deviceId, "pair_claim", true, "viewer paired; active viewers=" + activeControllerCount_(deviceId));
-    return { ok: true, deviceId: deviceId, deviceName: name, controllerId: controllerId, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId) };
+    return { ok: true, deviceId: deviceId, deviceName: deviceName, controllerName: controllerName, controllerId: controllerId, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId), maxViewers: 3 };
   } finally {
     lock.releaseLock();
   }
@@ -531,6 +534,85 @@ function devicePoll_(r) {
     latestSeq: signals.reduce(function(max, signal) { return Math.max(max, signal.seq); }, after),
     settings: settings,
     iceServers: iceServers_()
+  };
+}
+
+function controllerRowsForDevice_(deviceId) {
+  activeControllerCount_(deviceId);
+  return rows_("Controllers").map(function(row) {
+    return {
+      controllerId: String(row[0] || ""),
+      deviceId: String(row[1] || ""),
+      controllerName: String(row[6] || "Web閲覧端末"),
+      createdAt: iso_(row[3]),
+      lastSeen: iso_(row[4]),
+      status: String(row[5] || "revoked")
+    };
+  }).filter(function(item) {
+    return item.deviceId === String(deviceId) && ["active", "blocked"].includes(item.status);
+  });
+}
+
+function listDeviceControllers_(r) {
+  const device = authDevice_(String(r.deviceId || ""), String(r.deviceSecret || ""));
+  const active = activeControllerCount_(device.deviceId);
+  return {
+    ok: true,
+    controllers: controllerRowsForDevice_(device.deviceId),
+    activeControllers: active,
+    maxViewers: 3
+  };
+}
+
+function setDeviceControllerStatus_(r) {
+  const device = authDevice_(String(r.deviceId || ""), String(r.deviceSecret || ""));
+  const controllerId = String(r.controllerId || "");
+  const wanted = String(r.status || "");
+  if (!controllerId || !["active", "blocked"].includes(wanted)) {
+    throw Error("Web端末の指定が正しくありません。");
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  let active = 0;
+  try {
+    const data = rows_("Controllers");
+    const index = data.findIndex(function(row) {
+      return String(row[0]) === controllerId && String(row[1]) === device.deviceId;
+    });
+    if (index < 0) throw Error("指定したWeb端末が見つかりません。");
+    const current = String(data[index][5] || "");
+    if (current === "revoked") {
+      throw Error("解除済みのWeb端末は再有効化できません。もう一度ペアリングしてください。");
+    }
+    if (wanted === "active" && current !== "active") {
+      if (activeControllerCount_(device.deviceId) >= 3) {
+        throw Error("3台の上限に達しています。先に別のWeb端末をブロックしてください。");
+      }
+      sheet_("Controllers").getRange(index + 2, 5).setValue(now_());
+    }
+    sheet_("Controllers").getRange(index + 2, 6).setValue(wanted);
+    active = activeControllerCount_(device.deviceId);
+  } finally {
+    lock.releaseLock();
+  }
+  log_(device.deviceId, wanted === "blocked" ? "controller_block" : "controller_unblock", true, controllerId);
+  return {
+    ok: true,
+    controllerId: controllerId,
+    status: wanted,
+    activeControllers: active,
+    maxViewers: 3
+  };
+}
+
+function controllerCapacity_(r) {
+  const controller = authController_(r);
+  const active = activeControllerCount_(controller.deviceId);
+  return {
+    ok: true,
+    activeControllers: active,
+    maxViewers: 3,
+    currentControllerActive: true
   };
 }
 
@@ -800,7 +882,7 @@ function pairClaimQr_(r) {
     log_(deviceId, "qr_claim", false, "invalid or expired QR token");
     throw Error("QRコードは無効または使用済みです。Android側で再発行してください。");
   }
-  const result = claimDevice_({ code: token, deviceName: String(r.controllerName || "Web閲覧端末") });
+  const result = claimDevice_({ code: token, controllerName: String(r.controllerName || "Web閲覧端末") });
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
@@ -817,7 +899,7 @@ function pairClaimQr_(r) {
 }
 
 function pairClaimCode_(r) {
-  const result = claimDevice_({ code: String(r.code || ""), deviceName: String(r.controllerName || "Web閲覧端末") });
+  const result = claimDevice_({ code: String(r.code || ""), controllerName: String(r.controllerName || "Web閲覧端末") });
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
