@@ -2,6 +2,7 @@ package jp.a09848281.remotecamera
 
 import android.Manifest
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var status: TextView
     private lateinit var codeView: TextView
+    private lateinit var pairedViewerView: TextView
     private lateinit var qrImageView: ImageView
     private lateinit var startButton: Button
     private lateinit var refreshCodeButton: Button
@@ -64,14 +66,25 @@ class MainActivity : Activity() {
         }
 
         fun timeField(value: String): EditText = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT
+            inputType = InputType.TYPE_NULL
+            isFocusable = false
+            isClickable = true
             setSingleLine(true)
             textSize = 19f
             setPadding(dp(12), dp(8), dp(12), dp(8))
             setText(value)
-            hint = "HH:mm:ss"
-            setSelectAllOnFocus(true)
+            hint = "時刻を選択"
             background = cardBackground(0xFFF8FAFD.toInt())
+            setOnClickListener {
+                val parts = text.toString().split(":")
+                val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23)
+                    ?: Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59)
+                    ?: Calendar.getInstance().get(Calendar.MINUTE)
+                TimePickerDialog(this@MainActivity, { _, selectedHour, selectedMinute ->
+                    setText(String.format(java.util.Locale.US, "%02d:%02d", selectedHour, selectedMinute))
+                }, hour, minute, true).show()
+            }
         }
 
         val root = LinearLayout(this).apply {
@@ -133,6 +146,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), dp(4), dp(6))
         }
         pairInfo.addView(codeView)
+        pairedViewerView = TextView(this).apply {
+            text = "Web閲覧端末：未接続"
+            textSize = 11f
+            setTextColor(0xFF516782.toInt())
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        pairInfo.addView(pairedViewerView)
         pairInfo.addView(TextView(this).apply {
             text = "QR / 8桁コード · 10分有効"
             textSize = 10f
@@ -174,7 +194,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         scheduleCard.addView(TextView(this).apply {
-            text = "開始と終了を秒単位で指定できます。日付をまたぐ予約にも対応します。"
+            text = "開始予約は時刻を選ぶだけ。終了時刻なしの待機開始にも対応します。"
             textSize = 11f
             setTextColor(0xFF7C8BA1.toInt())
             setPadding(0, dp(2), 0, dp(7))
@@ -189,14 +209,13 @@ class MainActivity : Activity() {
         val endDefault = (now.clone() as Calendar).apply { add(Calendar.MINUTE, 31) }
         fun formatClock(calendar: Calendar): String =
             String.format(
-                java.util.Locale.US, "%02d:%02d:%02d",
+                java.util.Locale.US, "%02d:%02d",
                 calendar.get(Calendar.HOUR_OF_DAY),
-                calendar.get(Calendar.MINUTE),
-                calendar.get(Calendar.SECOND)
+                calendar.get(Calendar.MINUTE)
             )
 
         val startColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        startColumn.addView(label("開始時刻（秒まで）"))
+        startColumn.addView(label("開始時刻"))
         startTimeInput = timeField(
             prefs.getString("scheduleStartTime", formatClock(startDefault)) ?: formatClock(startDefault)
         )
@@ -207,7 +226,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        endColumn.addView(label("終了時刻（秒まで）"))
+        endColumn.addView(label("終了時刻"))
         endTimeInput = timeField(
             prefs.getString("scheduleEndTime", formatClock(endDefault)) ?: formatClock(endDefault)
         )
@@ -216,7 +235,7 @@ class MainActivity : Activity() {
         scheduleCard.addView(startEndRow)
 
         startButton = Button(this).apply {
-            text = "指定時刻に予約"
+            text = "時刻を指定して予約"
             isEnabled = false
             isAllCaps = false
             minHeight = dp(48)
@@ -227,7 +246,7 @@ class MainActivity : Activity() {
             setOnClickListener { requestStart(false) }
         }
         startNowButton = Button(this).apply {
-            text = "今すぐ開始"
+            text = "待機を開始（終了時間なし）"
             isEnabled = false
             isAllCaps = false
             minHeight = dp(46)
@@ -394,15 +413,15 @@ class MainActivity : Activity() {
 
     private fun parseClockSeconds(input: EditText, label: String): Int? {
         val value = input.text?.toString()?.trim().orEmpty()
-        val match = Regex("^(\\d{2}):(\\d{2}):(\\d{2})$").matchEntire(value)
+        val match = Regex("^(\\d{2}):(\\d{2})(?::(\\d{2}))?$").matchEntire(value)
         if (match == null) {
-            Toast.makeText(this, "${label}は HH:mm:ss 形式で入力してください。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "${label}は時刻選択ボタンから設定してください。", Toast.LENGTH_LONG).show()
             input.requestFocus()
             return null
         }
         val hour = match.groupValues[1].toInt()
         val minute = match.groupValues[2].toInt()
-        val second = match.groupValues[3].toInt()
+        val second = match.groupValues[3].takeIf { it.isNotBlank() }?.toInt() ?: 0
         if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
             Toast.makeText(this, "${label}の時刻が範囲外です。", Toast.LENGTH_LONG).show()
             input.requestFocus()
@@ -419,6 +438,17 @@ class MainActivity : Activity() {
     }
 
     private fun startMonitoring(immediately: Boolean) {
+        scheduleJob?.cancel()
+        scheduleJob = null
+        if (immediately) {
+            // Zero means unlimited monitoring until the user explicitly stops it.
+            prefs.edit().remove("scheduledStartAtMs").remove("runDeadlineAtMs")
+                .putInt("runDurationSeconds", 0)
+                .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
+                .apply()
+            startMonitoringNow(0)
+            return
+        }
         val startSeconds = parseClockSeconds(startTimeInput, "開始時刻") ?: return
         val endSeconds = parseClockSeconds(endTimeInput, "終了時刻") ?: return
         if (startSeconds == endSeconds) {
@@ -432,7 +462,6 @@ class MainActivity : Activity() {
             .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
             .apply()
 
-        scheduleJob?.cancel()
         val now = Calendar.getInstance()
         val nowMs = System.currentTimeMillis()
         val endCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
@@ -582,6 +611,13 @@ class MainActivity : Activity() {
             prefs.getBoolean("serverPaired", false) ->
                 "ペアリング済み\n端末ID：$id"
             else -> "端末情報あり・認証待ち\n端末ID：$id"
+        }
+        val viewerName = prefs.getString("lastViewerName", "") ?: ""
+        val viewerConnected = prefs.getBoolean("viewerConnected", false)
+        pairedViewerView.text = when {
+            viewerConnected && viewerName.isNotBlank() -> "Web閲覧端末：$viewerName（接続中）"
+            viewerName.isNotBlank() -> "最後の閲覧端末：$viewerName（未接続）"
+            else -> "Web閲覧端末：未接続"
         }
         if (code.isNotBlank() && id.isNotBlank()) renderPairQr(code, id) else qrImageView.visibility = View.GONE
     }
