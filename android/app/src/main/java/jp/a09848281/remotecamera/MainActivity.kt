@@ -95,29 +95,35 @@ class MainActivity : Activity() {
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(12))
+            setPadding(dp(17), dp(16), dp(17), dp(16))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF15365D.toInt(), 0xFF2869C7.toInt())).apply {
+                cornerRadius = dp(18).toFloat()
+            }
+            elevation = dp(3).toFloat()
             addView(TextView(this@MainActivity).apply {
                 text = "REMOTE CAMERA"
                 textSize = 23f
-                letterSpacing = 0.04f
-                setTextColor(0xFF17365D.toInt())
+                letterSpacing = 0.06f
+                setTextColor(0xFFFFFFFF.toInt())
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "SMART MONITORING  ·  WEB3"
+                text = "SMART MONITORING  ·  WEB3 3.4"
                 textSize = 10f
                 letterSpacing = 0.14f
-                setTextColor(0xFF8190A5.toInt())
+                setTextColor(0xFFDCEAFF.toInt())
+                setPadding(0, dp(3), 0, 0)
             })
         }
-        root.addView(header)
+        root.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         status = TextView(this).apply {
             text = "公開設定を確認しています…"
             textSize = 13f
-            setTextColor(0xFF40536E.toInt())
-            setPadding(dp(13), dp(11), dp(13), dp(11))
-            background = cardBackground()
+            setTextColor(0xFF1D477E.toInt())
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = cardBackground(0xFFEAF2FF.toInt())
             elevation = dp(1).toFloat()
         }
         root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
@@ -407,7 +413,7 @@ class MainActivity : Activity() {
         startNowButton.alpha = if (canStart) 1f else 0.52f
         stopButton.alpha = if (canStop) 1f else 0.52f
         startButton.contentDescription = if (!configReady) "接続先を読み込み中" else "指定時刻に監視を予約"
-        startNowButton.contentDescription = if (!configReady) "接続先を読み込み中" else "監視を今すぐ開始"
+        startNowButton.contentDescription = if (!configReady) "接続先を読み込み中" else "終了時刻を設定せず監視待機を開始"
         stopButton.contentDescription = if (canStop) "監視または予約を停止" else "現在停止中"
     }
 
@@ -464,20 +470,6 @@ class MainActivity : Activity() {
 
         val now = Calendar.getInstance()
         val nowMs = System.currentTimeMillis()
-        val endCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
-
-        if (immediately) {
-            if (endCalendar.timeInMillis <= nowMs) endCalendar.add(Calendar.DAY_OF_YEAR, 1)
-            val runSeconds = ((endCalendar.timeInMillis - nowMs + 999L) / 1000L).toInt()
-            if (runSeconds !in 1..86400) {
-                Toast.makeText(this, "終了時刻を現在より後に設定してください。", Toast.LENGTH_LONG).show()
-                return
-            }
-            prefs.edit().remove("scheduledStartAtMs").putInt("runDurationSeconds", runSeconds).apply()
-            startMonitoringNow(runSeconds)
-            return
-        }
-
         val startCalendar = (now.clone() as Calendar).apply { setCalendarClock(this, startSeconds) }
         if (startCalendar.timeInMillis <= nowMs) startCalendar.add(Calendar.DAY_OF_YEAR, 1)
         val scheduledEnd = (startCalendar.clone() as Calendar).apply { setCalendarClock(this, endSeconds) }
