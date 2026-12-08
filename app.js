@@ -420,7 +420,6 @@ function loadMotionSettings() {
   $("motionEnabled").checked = S.motion.enabled;
   $("motionSensitivity").value = String(S.motion.sensitivity);
   $("motionStatus").textContent = S.motion.enabled ? "動体検知ON・映像接続待ち（画像は保存しません）" : "動体検知OFF";
-  updateMotionNotificationButton();
 }
 function saveMotionSettings() {
   S.motion.enabled = $("motionEnabled").checked;
@@ -429,22 +428,6 @@ function saveMotionSettings() {
   if (!S.motion.enabled) stopMotionDetection("動体検知OFF");
   else if (S.pc && $("remoteVideo").readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) startMotionDetection();
   else $("motionStatus").textContent = "動体検知ON・映像接続待ち";
-}
-function updateMotionNotificationButton() {
-  const supported = "Notification" in window;
-  $("motionNotify").disabled = !supported;
-  $("motionNotify").textContent = !supported ? "このブラウザーは通知API非対応"
-    : Notification.permission === "granted" ? "検知通知：許可済み"
-    : Notification.permission === "denied" ? "検知通知：ブラウザー設定で許可してください"
-    : "検知通知を有効にする";
-}
-async function enableMotionNotifications() {
-  if (!("Notification" in window)) { toast("このブラウザーでは通知を利用できません。画面内通知は利用できます。"); return; }
-  try {
-    const permission = await Notification.requestPermission();
-    updateMotionNotificationButton();
-    toast(permission === "granted" ? "動体検知通知を有効にしました。" : "通知は許可されませんでした。画面内通知を使用します。");
-  } catch (error) { toast("通知設定を開けませんでした: " + (error.message || "ブラウザーの制限")); }
 }
 function stopMotionDetection(message) {
   if (S.motion.timer) clearInterval(S.motion.timer);
@@ -518,12 +501,6 @@ async function recordMotionEvent(score) {
   storageSet(motionPendingKey(targetDevice.deviceId), JSON.stringify(pending.slice(-100)));
   $("motionStatus").textContent = "動きを検知しました：" + event.motionScore.toFixed(1) + "%";
   toast("動体を検知しました。");
-  if ("Notification" in window && Notification.permission === "granted") {
-    try { new Notification("Remote Camera：動体を検知", {
-      body: "動きの強さ " + event.motionScore.toFixed(1) + "% · " + new Date(event.detectedAt).toLocaleTimeString(),
-      tag: "remote-camera-motion"
-    }); } catch (error) { console.warn("Browser notification unavailable", error); }
-  }
   await flushMotionEvents(targetDevice);
 }
 async function flushMotionEvents(targetDevice = S.device) {
@@ -606,9 +583,10 @@ function applyViewerZoom() {
   $("remoteVideo").style.transform="scale("+(zoom/100)+")";
 }
 function toggleFitMode() {
-  const video = $("remoteVideo");
-  video.style.objectFit = video.style.objectFit === "cover" ? "contain" : "cover";
-  $("fitMode").textContent = video.style.objectFit === "cover" ? "画面に合わせる" : "全体表示";
+  // Always preserve the complete received frame. Never crop with object-fit: cover.
+  $("remoteVideo").style.objectFit = "contain";
+  $("fitMode").textContent = "全体表示";
+  toast("受信した映像全体を表示しています。");
 }
 function nightViewStorageKey() {
   return "rc_night_view_v1_" + String(S.device ? S.device.deviceId : "default");
@@ -677,6 +655,14 @@ async function loadConfig() {
   const response = await fetch("./config.json", { cache: "no-store" });
   if (!response.ok) throw Error("config.jsonを読み込めません。");
   S.cfg = await response.json();
+  const configuredStun = Array.isArray(S.cfg.stunUrls) ? S.cfg.stunUrls : [];
+  const safeStun = configuredStun
+    .filter(url => typeof url === "string" && /^stun:/i.test(url.trim()))
+    .map(url => url.trim());
+  S.iceServers = (safeStun.length ? safeStun : [
+    "stun:stun.l.google.com:19302",
+    "stun:stun1.l.google.com:19302"
+  ]).map(url => ({ urls: url }));
   if (typeof S.cfg.gasUrl !== "string" ||
       !S.cfg.gasUrl.startsWith("https://script.google.com/macros/s/") ||
       !S.cfg.gasUrl.endsWith("/exec") ||
@@ -802,14 +788,8 @@ async function ensureAblyInternal(device) {
   if (!S.ably) {
     const sdk=await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/+esm");
     const createClient=sdk.createClient||sdk.default?.createClient;
-    let Push=null;
-    try{
-      const pushSdk=await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/push/+esm");
-      Push=pushSdk.Push||pushSdk.default?.Push||null;
-    }catch(pushError){console.warn("Ably Push SDK is unavailable; normal RTC signalling remains enabled",pushError);}
     if (typeof createClient !== "function") throw Error("Ably Pub/Sub Device SDKを読み込めませんでした。");
     S.ably=createClient({
-      ...(Push?{plugins:{Push},pushServiceWorkerUrl:new URL("./sw.js",location.href).pathname}:{}),
       authCallback: async (_params, callback) => {
         try {
           const token = await api("ably_token", { role:"controller", deviceId:device.deviceId, controllerToken:device.controllerToken });
@@ -891,20 +871,6 @@ async function handleAblySignal(data) {
   else if (message.messageType === "hangup") { toast("Androidから切断されました。"); await disconnect(false, false, false); }
 }
 
-async function enablePushNotifications(){
-  if(!S.device)throw Error("先にAndroid端末をペアリングしてください。");
-  if(!("serviceWorker" in navigator)||!("PushManager" in window))throw Error("このブラウザーはWeb Pushに対応していません。");
-  await navigator.serviceWorker.register("./sw.js");
-  await ensureAbly(S.device);
-  if(!S.ably?.push)throw Error("Ably Pushプラグインを読み込めませんでした。通常のRTC接続は利用できます。");
-  await S.ably.connection.whenState("connected");
-  await S.ably.push.activate();
-  const channel=S.ably.channels.get(S.device.receiveChannel);
-  await channel.push.subscribeClient();
-  storageSet("rc_web3_push_"+S.device.deviceId,"enabled");
-  $("motionPushNotify").textContent="PWA通知 有効";
-  toast("バックグラウンド通知を有効にしました。");
-}
 function decodePairQrUrl(value) {
   const url = new URL(value, window.location.href);
   if (url.origin !== window.location.origin || !url.hash.startsWith("#pair=")) {
@@ -1203,19 +1169,13 @@ async function connect(automatic = false) {
     S.pendingRemoteIce = [];
     S.hasReceivedVideoFrame = false;
     await ensureAbly(device);
-    try {
-      const iceConfig = await api("get_ice_config", { controllerToken:device.controllerToken, deviceId:device.deviceId });
-      if (!S.device || S.device.deviceId !== device.deviceId) throw Error("接続先端末が変更されました。");
-      if(Array.isArray(iceConfig.iceServers)&&iceConfig.iceServers.length){
-        S.iceServers=iceConfig.iceServers.filter(server=>{
-          const urls=Array.isArray(server.urls)?server.urls:[server.urls];
-          return urls.some(url=>typeof url==="string"&&url.toLowerCase().startsWith("stun:"));
-        }).map(server=>({urls:(Array.isArray(server.urls)?server.urls:[server.urls]).filter(url=>String(url).toLowerCase().startsWith("stun:"))}));
-      }
-      if(!S.iceServers.length)S.iceServers=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"}];
-    } catch (iceError) {
-      console.warn("STUN configuration unavailable; continue with public STUN", iceError);
-      S.iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+    // ICE servers are read from the public, validated STUN-only config at app startup.
+    // Do not add a GAS round-trip to every connection attempt.
+    if (!Array.isArray(S.iceServers) || !S.iceServers.length) {
+      S.iceServers = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" }
+      ];
     }
     const pc = new RTCPeerConnection({ iceServers:S.iceServers,iceCandidatePoolSize:4,iceTransportPolicy:"all" });
     S.pc = pc;
@@ -1229,6 +1189,8 @@ async function connect(automatic = false) {
       $("streamState").textContent = "映像・音声・DataChannel接続中";
       startRtcStats();
       startVideoWatchdog(pc);
+      sendDataChannelCommand("viewer_info",{name:detectViewerDeviceName()})
+        .catch(error=>console.warn("Viewer name could not be sent to Android",error));
       sendDataChannelCommand("settings_update",readLiveSettings()).catch(error=>console.warn("Initial Android settings could not be applied",error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
@@ -1362,6 +1324,16 @@ async function connect(automatic = false) {
     $("connect").disabled = !S.device || !!S.pc;
   }
 }
+function detectViewerDeviceName() {
+  const ua = String(navigator.userAgent || "");
+  if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+  if (/iPhone/i.test(ua)) return "iPhone";
+  if (/Android/i.test(ua)) return "Android端末";
+  if (/Windows/i.test(ua)) return "Windows PC";
+  if (/Macintosh|Mac OS/i.test(ua)) return "Mac";
+  return "Webブラウザー";
+}
+
 function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
   if(S.manualDisconnect||S.reconnectTimer||!S.device)return;
   const waits=[1500,3000,5000,10000,20000,30000,45000,60000],attempt=S.reconnectAttempts+1;
@@ -1824,8 +1796,11 @@ function applyAspectRatio(value) {
   }
 }
 function updateFullscreenButton(){
-  const active=!!(document.fullscreenElement||document.webkitFullscreenElement||$("remoteVideo")?.webkitDisplayingFullscreen||S.fullscreenFallback);
+  const nativeActive = !!$("remoteVideo")?.webkitDisplayingFullscreen;
+  const active=!!(document.fullscreenElement||document.webkitFullscreenElement||nativeActive||S.fullscreenFallback);
   $("fullscreen").textContent=active?"全画面を終了":"全画面";
+  const exit = $("fullscreenExit");
+  if (exit) exit.classList.toggle("hidden", !S.fullscreenFallback && !document.fullscreenElement && !document.webkitFullscreenElement);
 }
 async function toggleFullscreen(){
   const pane=$("videoPane"),video=$("remoteVideo");
@@ -2008,6 +1983,14 @@ function checkConnectionReservation(){
 document.addEventListener("DOMContentLoaded", async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(error => console.warn("PWA service worker unavailable", error));
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && S.fullscreenFallback) {
+      S.fullscreenFallback=false;
+      $("videoPane").classList.remove("fullscreen-fallback");
+      document.body.classList.remove("fullscreen-open");
+      updateFullscreenButton();
+      restoreRemotePlayback();
+      return;
+    }
     if (event.key === "Escape" && window.parent !== window) {
       window.parent.postMessage({ type: "rc-web3-escape" }, "*");
     }
@@ -2047,6 +2030,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("remoteMute").addEventListener("click", () => setRemoteAudioMuted(!S.remoteAudioMuted));
   $("keepAwake").addEventListener("click", toggleScreenWakeLock);
   $("fitMode").addEventListener("click", toggleFitMode);
+  $("fullscreenExit").addEventListener("click", toggleFullscreen);
   document.addEventListener("keydown", event => {
     if (event.code !== "Space" && event.code !== "Enter") return;
     const target = event.target;
@@ -2087,13 +2071,28 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("fullscreen").addEventListener("click", toggleFullscreen);
   $("motionEnabled").addEventListener("change", saveMotionSettings);
   $("motionSensitivity").addEventListener("change", saveMotionSettings);
+  let networkRecoveryTimer = null;
+  const requestNetworkRecovery = (reason) => {
+    if (!S.device || !S.everConnected || S.manualDisconnect || !S.pc) return;
+    if (networkRecoveryTimer) clearTimeout(networkRecoveryTimer);
+    networkRecoveryTimer = setTimeout(() => {
+      networkRecoveryTimer = null;
+      if (S.pc && S.everConnected && !S.manualDisconnect) {
+        status("ネットワーク変更を検出・再接続中");
+        scheduleReconnect(S.pc, true, 250);
+      }
+    }, 900);
+  };
   window.addEventListener("online",()=>{
     if(S.device){
       flushMotionEvents(S.device).catch(error=>console.warn("Motion retry after network recovery failed",error));
-      if(S.everConnected&&!S.manualDisconnect&&S.pc?.connectionState!=="connected")scheduleReconnect(S.pc,true,500);
+      requestNetworkRecovery("online");
     }
   });
   window.addEventListener("offline",()=>{if(S.pc)status("ネットワーク復帰を待機中");});
+  if (navigator.connection && typeof navigator.connection.addEventListener === "function") {
+    navigator.connection.addEventListener("change", () => requestNetworkRecovery("connection-change"));
+  }
   if (!S.motion.retryTimer) {
     S.motion.retryTimer = setInterval(() => {
       if (navigator.onLine && S.device) {
@@ -2101,8 +2100,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     }, 30000);
   }
-  $("motionNotify").addEventListener("click", enableMotionNotifications);
-  $("motionPushNotify").addEventListener("click",()=>enablePushNotifications().catch(error=>toast("通知設定に失敗しました: "+error.message)));
   $("motionHistory").addEventListener("click", () => loadMotionHistory().catch(error => toast(error.message)));
   $("motionExport").addEventListener("click", () => exportMotionCsv().catch(error => toast(error.message)));
   $("motionClear").addEventListener("click", () => clearMotionHistory().catch(error => toast(error.message)));
@@ -2139,7 +2136,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   };
   document.addEventListener("fullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
   document.addEventListener("webkitfullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
-  $("remoteVideo").addEventListener("webkitendfullscreen", restoreAfterViewportChange);
+  $("remoteVideo").addEventListener("webkitbeginfullscreen",()=>{updateFullscreenButton();restoreAfterViewportChange();});
+  $("remoteVideo").addEventListener("webkitendfullscreen",()=>{updateFullscreenButton();restoreAfterViewportChange();});
   window.addEventListener("pageshow", restoreAfterViewportChange);
   window.addEventListener("resize", () => {
     if (S.pc) restoreAfterViewportChange();
@@ -2182,7 +2180,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);
   $("micMode").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
-  $("motionPushEnabled").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
   $("nightMode").addEventListener("change",()=>{applyNightViewFilter();storageSet(nightViewStorageKey(),String($("nightMode").checked));});
   updateSliderLabels();
   applyAspectRatio($("aspectRatio").value);
@@ -2194,13 +2191,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("remoteMute").disabled = true;
   $("keepAwake").disabled = true;
   $("sessionDuration").textContent = "未接続";
+  updateFullscreenButton();
   const storedVolume = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedVolume === null ? 70 : Number(storedVolume), false);
-  $("fitMode").addEventListener("click", () => {
-    const video = $("remoteVideo");
-    video.style.objectFit = video.style.objectFit === "cover" ? "contain" : "cover";
-    $("fitMode").textContent = video.style.objectFit === "cover" ? "画面に合わせる" : "全体表示";
-  });
+  $("remoteVideo").style.objectFit = "contain";
   $("camera").addEventListener("change", event => {
     const option=event.target.selectedOptions && event.target.selectedOptions[0];
     command("camera", { cameraId: event.target.value, facing: option?.dataset.facing || event.target.value }).catch(error => toast(error.message));
