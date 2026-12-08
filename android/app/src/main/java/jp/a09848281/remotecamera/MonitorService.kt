@@ -365,9 +365,8 @@ class MonitorService : Service() {
                         updateStreamWakeLock(false)
                         syncMotionMonitorCamera()
                         val pairingCodeActive = response.optBoolean("pairingCodeActive", false)
-                        if (!pairingCodeActive || System.currentTimeMillis() - lastCodeRefresh > 8 * 60 * 1000L) {
-                            refreshCode()
-                        }
+                        // Respect the selected TTL, including unlimited codes. Refresh only when GAS says it expired.
+                        if (!pairingCodeActive) refreshCode()
                         notifyState("Android端末の登録待ち：Webに8桁コードを入力")
                     } else {
                         val needsPairing = response.optBoolean("needsPairing", false)
@@ -382,9 +381,8 @@ class MonitorService : Service() {
                                 rtc = null
                                 updateStreamWakeLock(false)
                             }
-                            if (System.currentTimeMillis() - lastCodeRefresh > 8 * 60 * 1000L) {
-                                refreshCode()
-                            }
+                            // Keep 1-hour / 24-hour / unlimited codes stable; GAS reports false only after expiry.
+                            if (!codeActive) refreshCode()
                         } else if (!codeActive && (prefs.getString("registrationCode", "") ?: "").isNotBlank()) {
                             prefs.edit().remove("registrationCode").apply()
                             broadcastCode("", deviceId)

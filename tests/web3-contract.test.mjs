@@ -393,3 +393,11 @@ test("Android speaker volume is sent while dragging, then persisted on release",
   assert.match(app, /sendDataChannelCommand\("volume", \{ percent \}\)/);
   assert.match(app, /androidSpeakerVolume.*addEventListener\("change"/s);
 });
+
+
+test("Android does not rotate a still-valid pairing code before its configured TTL", () => {
+  assert.match(monitor, /Respect the selected TTL, including unlimited codes/);
+  assert.match(monitor, /if \(!pairingCodeActive\) refreshCode\(\)/);
+  assert.match(monitor, /if \(!codeActive\) refreshCode\(\)/);
+  assert.doesNotMatch(monitor, /lastCodeRefresh > 8 \* 60 \* 1000L/);
+});
