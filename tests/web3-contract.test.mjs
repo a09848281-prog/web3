@@ -350,6 +350,11 @@ test("Android network changes notify the browser over Ably and use shorter recov
   assert.match(app, /const waits=\[600,1200,2500/);
 });
 
+test("Android manifest declares audio-routing permission for the Web speaker volume control", () => {
+  const manifest = read("../android/app/src/main/AndroidManifest.xml");
+  assert.match(manifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
+});
+
 test("Web-to-Android microphone audio volume controls the communication speaker route", () => {
   assert.match(monitor, /MODE_IN_COMMUNICATION/);
   assert.match(monitor, /STREAM_VOICE_CALL/);
