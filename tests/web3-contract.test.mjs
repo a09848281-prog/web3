@@ -163,7 +163,7 @@ test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () =>
   assert.doesNotMatch(gas, /TURN_URLS|TURN_SHARED_SECRET|computeHmacSha1Signature/);
   assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
   assert.doesNotMatch(rtc, /startsWith\("turns?:/);
-  assert.match(app, /startsWith\("stun:"\)/);
+  assert.match(app, /\^stun:\/i/);
   assert.match(app, /iceCandidatePoolSize:4/);
 });
 
@@ -284,7 +284,7 @@ test("Fullscreen fallback has an in-view exit control and never crops remote vid
   assert.match(html, /id="fullscreenExit"/);
   assert.match(app, /fullscreenExit/);
   assert.match(app, /function updateFullscreenButton/);
-  assert.match(app, /video\.style\.objectFit = "contain"/);
+  assert.match(app, /style\.objectFit = "contain"/);
   assert.match(read("../app.css"), /object-fit:contain!important/);
 });
 
