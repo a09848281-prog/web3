@@ -1,0 +1,84 @@
+name: Web3 validation and Pages deployment
+on:
+  push:
+    branches: ["main", "feature/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: "web3-${{ github.ref }}"
+  cancel-in-progress: true
+jobs:
+  web-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check
+      - name: Prevent hard-coded relay endpoints in public client files
+        shell: bash
+        run: |
+          if grep -nEi 'turns?:|SFU_URL|TURN_URL|iceTransportPolicy.*relay' app.js config.json; then
+            echo "Do not commit TURN/SFU endpoints or relay credentials to app.js or config.json; use authenticated GAS configuration."
+            exit 1
+          fi
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-camera-web3-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+  deploy-pages:
+    if: github.ref == 'refs/heads/main'
+    needs: [web-check, android-build]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Validate GAS deployment URL before publishing
+        run: |
+          node - <<'NODE'
+          const config = require("./config.json");
+          const valid = typeof config.gasUrl === "string" &&
+            /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(config.gasUrl) &&
+            !config.gasUrl.includes("GAS_EXEC_URL_HERE");
+          if (!valid) {
+            console.error("Pages deployment blocked: set config.json gasUrl to the deployed Apps Script /exec URL.");
+            process.exit(1);
+          }
+          NODE
+      - name: Prepare web-only site
+        run: |
+          mkdir -p dist
+          cp index.html app.js app.css audio-utils.js motion-core.js config.json manifest.webmanifest sw.js icon.svg dist/
+          cp -R bookmarklet dist/bookmarklet
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
