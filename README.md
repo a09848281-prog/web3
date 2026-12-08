@@ -31,7 +31,7 @@ Androidアプリでは開始・終了時刻は時刻ピッカーで `HH:mm` を�
 
 ## セットアップ
 
-手順は [`docs/SETUP.md`](docs/SETUP.md) を参照してください。重要不具合の監査記録は [`docs/BUG-AUDIT-3.4.md`](docs/BUG-AUDIT-3.3.md) にあります。
+手順は [`docs/SETUP.md`](docs/SETUP.md) を参照してください。重要不具合の監査記録は [`docs/BUG-AUDIT-3.4.md`](docs/BUG-AUDIT-3.4.md) にあります。
 
 ## ネットワーク制約
 
