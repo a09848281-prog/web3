@@ -784,6 +784,15 @@ function pairClaimQr_(r) {
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
+  // Bootstrap the first realtime WebSocket with a narrowly scoped five-minute JWT.
+  // The API Key secret stays in Script Properties and never reaches the PWA.
+  const auth = ablyToken_({
+    role: "controller",
+    deviceId: result.deviceId,
+    controllerToken: result.controllerToken
+  });
+  result.ablyBootstrapToken = auth.token;
+  result.ablyBootstrapExpiresAt = auth.expiresAt;
   return result;
 }
 
@@ -792,6 +801,13 @@ function pairClaimCode_(r) {
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
   result.protocolVersion = 3;
+  const auth = ablyToken_({
+    role: "controller",
+    deviceId: result.deviceId,
+    controllerToken: result.controllerToken
+  });
+  result.ablyBootstrapToken = auth.token;
+  result.ablyBootstrapExpiresAt = auth.expiresAt;
   return result;
 }
 
