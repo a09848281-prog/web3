@@ -64,6 +64,7 @@ class MonitorService : Service() {
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
+    private val sessionViewerNames = ConcurrentHashMap<String, String>()
     private var pollJob: Job? = null
     private var runLimitJob: Job? = null
     private var latestStartId: Int = 0
@@ -243,43 +244,21 @@ class MonitorService : Service() {
         ablySignal = null
         try { setTorch(false) } catch (_: Exception) {}
         updateStreamWakeLock(false)
-        prefs.edit().putBoolean("monitoringEnabled", false).remove("runDeadlineAtMs").apply()
+        sessionViewerNames.clear()
+        prefs.edit().putBoolean("monitoringEnabled", false)
+            .putBoolean("viewerConnected", false).putBoolean("motionPushEnabled", false)
+            .remove("runDeadlineAtMs").apply()
+        broadcastCode("", prefs.getString("deviceId", "") ?: "")
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopSelf(startId)
     }
 
     private fun syncMotionMonitorCamera() {
-        val shouldRun = prefs.getBoolean("monitoringEnabled", false) &&
-            prefs.getBoolean("serverPaired", false) &&
-            prefs.getBoolean("motionPushEnabled", false) &&
-            rtc?.hasPeers() != true
-        synchronized(motionMonitorLock) {
-            if (!shouldRun) {
-                motionMonitorCamera?.stop()
-                return
-            }
-            if (motionMonitorCamera == null) {
-                motionMonitorCamera = MotionMonitorCamera(applicationContext) {
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            val currentApi = api ?: return@launch
-                            val deviceId = prefs.getString("deviceId", "") ?: ""
-                            val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
-                            if (deviceId.isNotBlank() && deviceSecret.isNotBlank()) {
-                                currentApi.call(
-                                    "push_motion",
-                                    JSONObject().put("deviceId", deviceId).put("deviceSecret", deviceSecret)
-                                )
-                            }
-                        } catch (error: Exception) {
-                            Log.w("RemoteCameraService", "Motion Push publish failed", error)
-                        }
-                    }
-                }
-            }
-            if (motionMonitorCamera?.isRunning != true) motionMonitorCamera?.start()
-        }
+        // v3.4 removes unattended Push detection. Do not keep a second Camera2
+        // instance alive while waiting; RTC opens the camera only after an offer.
+        stopMotionMonitorCamera()
+        prefs.edit().putBoolean("motionPushEnabled", false).apply()
     }
 
     private fun stopMotionMonitorCamera() {
@@ -481,6 +460,10 @@ class MonitorService : Service() {
     private fun closeRtcViewerSession(sessionId: String) {
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
+            sessionViewerNames.remove(sessionId)
+            val viewersRemain = sessionViewerNames.isNotEmpty()
+            prefs.edit().putBoolean("viewerConnected", viewersRemain).apply()
+            if (!viewersRemain) broadcastCode("", prefs.getString("deviceId", "") ?: "")
             val engine = rtc ?: return
             engine.closeSession(sessionId)
             val hasPeers = engine.hasPeers()
@@ -562,6 +545,16 @@ class MonitorService : Service() {
             "night_mode" -> rtc?.setNightMode(payload.optBoolean("enabled",false))
             "diagnostics" -> sendNetworkDiagnostic(sessionId)
             "location_once" -> requestLocation("manual")
+            "viewer_info" -> {
+                val viewerName = payload.optString("name", "Web閲覧端末")
+                    .trim().take(48).ifBlank { "Web閲覧端末" }
+                sessionViewerNames[sessionId] = viewerName
+                val id = prefs.getString("deviceId", "") ?: ""
+                prefs.edit().putString("lastViewerName", viewerName)
+                    .putLong("lastViewerAtMs", System.currentTimeMillis())
+                    .putBoolean("viewerConnected", true).apply()
+                broadcastCode("", id)
+            }
             "disconnect" -> return "切断要求を受信しました。"
             else -> error("未対応の命令："+name)
         }
@@ -844,12 +837,11 @@ class MonitorService : Service() {
         idleInterval=settings.optLong("idleInterval",idleInterval).coerceIn(10,3600)
         val speakerVolume=settings.optInt("speakerVolume",prefs.getInt("speakerVolume",70)).coerceIn(0,100)
         val micMode=if(settings.optString("micMode",prefs.getString("micMode","ambient")?:"ambient")=="voice")"voice" else "ambient"
-        val motionPushEnabled=settings.optBoolean("motionPushEnabled",prefs.getBoolean("motionPushEnabled",false))
         prefs.edit().putBoolean("connectedLocationEnabled",connectedLocationEnabled)
             .putBoolean("idleLocationEnabled",idleLocationEnabled)
             .putLong("connectedInterval",connectedInterval).putLong("idleInterval",idleInterval)
             .putInt("speakerVolume",speakerVolume).putString("micMode",micMode)
-            .putBoolean("motionPushEnabled",motionPushEnabled).apply()
+            .putBoolean("motionPushEnabled",false).apply()
         applyVideoSettings(settings)
         try {
             val audio=getSystemService(AUDIO_SERVICE) as AudioManager
