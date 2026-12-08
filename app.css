@@ -289,3 +289,31 @@ button{min-height:42px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
+
+/* v3.5 UI refinement: vivid but restrained accents, simple controls, large live image */
+:root{--accent:#3867e8;--accent2:#7b4de2;--teal:#159e9a;--amber:#e59b20;--coral:#e05b70;--violet:#7950d8;--ink:#17243b;--muted:#6f7e95}
+.top{background:linear-gradient(100deg,#fff 0%,#f5f7ff 62%,#f0fbfa 100%)}
+.primary{background:linear-gradient(110deg,#3567e8,#7550df);box-shadow:0 4px 12px #526de22b}
+.primary:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px)}
+.side,.view{border-color:#d8e0f0;box-shadow:0 8px 26px #293c6310}
+.controlGroup{border-left:3px solid #a9b7f3;padding-left:10px}
+.controlGroup:nth-of-type(2n){border-left-color:#68c4bd}
+button:not(:disabled){transition:filter .15s ease,transform .15s ease,box-shadow .15s ease}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8aabff;outline-offset:2px}
+.deviceitem.selected{background:linear-gradient(110deg,#e8efff,#f2eaff);border-color:#8a9df2;color:#2f4eb6}
+#torch.active{background:linear-gradient(110deg,#ffc34d,#f18a32);color:#472b06}
+.ptt{background:linear-gradient(110deg,#df5874,#9e4fca);box-shadow:0 5px 14px #c24f8025}
+.ptt.active{background:linear-gradient(110deg,#a72c57,#682e91)}
+.viewhead button.active{background:linear-gradient(110deg,#dce8ff,#eee5ff);color:#3e4fb0}
+.liveMeta span{border-radius:999px;padding:5px 9px;background:#edf4ff;color:#415c97}
+.liveMeta span:nth-child(3n+2){background:#e9f9f6;color:#197c72}
+.liveMeta span:nth-child(3n){background:#fff5e3;color:#94600d}
+.videoPane{min-height:clamp(420px,68vh,920px);box-shadow:0 10px 30px #101d3322}
+.videoPane video{object-fit:contain!important}
+.telemetry>div:nth-child(4n+1){border-top:3px solid #5d83ed}
+.telemetry>div:nth-child(4n+2){border-top:3px solid #36aaa1}
+.telemetry>div:nth-child(4n+3){border-top:3px solid #dfa34b}
+.telemetry>div:nth-child(4n){border-top:3px solid #9b73d9}
+#map{min-height:380px}
+@media(max-width:900px){.videoPane{min-height:clamp(320px,54vh,700px)}}
+@media(max-width:550px){.videoPane{min-height:300px}}

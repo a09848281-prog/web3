@@ -15,6 +15,7 @@ const TABLES = {
 };
 const SESSION_DAYS = 7;
 const CODE_MINUTES = 10;
+const ALLOWED_CODE_TTL_MINUTES = [0, 10, 60, 1440];
 const COMMAND_MINUTES = 3;
 const SIGNAL_MINUTES = 3;
 const PAIR_FAIL_LIMIT = 25;
@@ -30,7 +31,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.4.0";
+  const version = "3.5.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -224,6 +225,21 @@ function safeError_(err) {
 function log_(deviceId, eventType, success, detail) {
   append_("SecurityLog", [now_(), "", deviceId || "", eventType, !!success, String(detail || "").slice(0, 240)]);
 }
+function pairingCodeTtl_(value) {
+  const ttl = Number(value);
+  return ALLOWED_CODE_TTL_MINUTES.includes(ttl) ? ttl : CODE_MINUTES;
+}
+function pairingCodeExpiresAt_(value) {
+  const ttl = pairingCodeTtl_(value);
+  return ttl === 0 ? "" : new Date(Date.now() + ttl * 60000);
+}
+function pairingCodeIsActive_(codeHash, expiryValue) {
+  if (!codeHash) return false;
+  if (expiryValue === "" || expiryValue === null || typeof expiryValue === "undefined") return true;
+  const expiry = expiryValue instanceof Date ? expiryValue.getTime() : new Date(expiryValue).getTime();
+  return Number.isFinite(expiry) && expiry > Date.now();
+}
+
 function newCode_() {
   const bytes = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256,
@@ -343,25 +359,29 @@ function deviceBegin_(r) {
   const name = String(r.deviceName || "Android端末").slice(0, 40);
   const secret = randomToken_();
   const code = newCode_();
-  const expiry = new Date(Date.now() + CODE_MINUTES * 60000);
+  const ttlMinutes = pairingCodeTtl_(r.codeTtlMinutes);
+  const expiry = pairingCodeExpiresAt_(ttlMinutes);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     checkDeviceBeginRate_();
-    if (find_("Devices", 0, id)) throw Error("端末IDが既に登録されています。アプリのデータを確認してください。");
+    if (find_("Devices", 0, id)) throw Error("端末IDが既に登録されています。");
     append_("Devices", [id, "", name, hash_(secret), hash_(code), expiry, now_(), "", "", "pending", ""]);
   } finally {
     lock.releaseLock();
   }
   log_(id, "device_begin", true, "Android device initialized");
-  return { ok: true, deviceId: id, deviceSecret: secret, registrationCode: code, expiresAt: expiry.toISOString() };
+  return { ok: true, deviceId: id, deviceSecret: secret, registrationCode: code,
+    expiresAt: expiry ? expiry.toISOString() : "", expiresAtMs: expiry ? expiry.getTime() : 0,
+    pairingTtlMinutes: ttlMinutes };
 }
 
 function refreshDeviceCode_(r) {
   const id = String(r.deviceId || "");
   const device = authDevice_(id, String(r.deviceSecret || ""));
   const code = newCode_();
-  const expiry = new Date(Date.now() + CODE_MINUTES * 60000);
+  const ttlMinutes = pairingCodeTtl_(r.codeTtlMinutes);
+  const expiry = pairingCodeExpiresAt_(ttlMinutes);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -372,7 +392,9 @@ function refreshDeviceCode_(r) {
     lock.releaseLock();
   }
   log_(id, "pair_code_refresh", true, "pairing code refreshed");
-  return { ok: true, registrationCode: code, expiresAt: expiry.toISOString() };
+  return { ok: true, registrationCode: code,
+    expiresAt: expiry ? expiry.toISOString() : "", expiresAtMs: expiry ? expiry.getTime() : 0,
+    pairingTtlMinutes: ttlMinutes };
 }
 
 function claimDevice_(r) {
@@ -387,8 +409,7 @@ function claimDevice_(r) {
     let hit = null;
     for (let i = 0; i < data.length; i++) {
       const v = data[i];
-      const expiry = new Date(v[5]).getTime();
-      if (v[4] && v[4] === hash_(code) && expiry > Date.now() && ["pending", "active"].includes(String(v[9]))) {
+      if (v[4] && v[4] === hash_(code) && pairingCodeIsActive_(v[4], v[5]) && ["pending", "active"].includes(String(v[9]))) {
         hit = { row: i + 2, v: v };
         break;
       }
@@ -467,7 +488,7 @@ function devicePoll_(r) {
   const secret = String(r.deviceSecret || "");
   const d = authDevice_(id, secret);
   if (d.v[9] === "pending") {
-    const codeActive = !!d.v[4] && new Date(d.v[5]).getTime() > Date.now();
+    const codeActive = pairingCodeIsActive_(d.v[4], d.v[5]);
     return {
       ok: true, registered: false, needsPairing: true,
       pairingCodeActive: codeActive, commands: [], signals: [],
@@ -498,14 +519,14 @@ function devicePoll_(r) {
     }
   }
   const settingsHit = find_("Settings", 0, id);
-  let settings = { quality: "720", dataMode: "standard", fps: 24, aspectRatio: "16:9", micNoise: 0, micSensitivity: 0, micGain: 100, micMode: "ambient", speakerVolume: 70, nightMode: false, connectedLocationEnabled: false, idleLocationEnabled: false, connectedInterval: 30, idleInterval: 300 };
+  let settings = { quality: "720", dataMode: "standard", fps: 24, micNoise: 0, micSensitivity: 0, micGain: 100, micMode: "ambient", speakerVolume: 70, nightMode: false, connectedLocationEnabled: false, idleLocationEnabled: false, connectedInterval: 30, idleInterval: 300 };
   if (settingsHit) {
     try { settings = Object.assign(settings, JSON.parse(settingsHit.v[1] || "{}")); } catch (err) {}
   }
   return {
     ok: true, registered: true,
     needsPairing: activeControllerCount_(id) === 0,
-    pairingCodeActive: !!d.v[4] && new Date(d.v[5]).getTime() > Date.now(),
+    pairingCodeActive: pairingCodeIsActive_(d.v[4], d.v[5]),
     commands: commands, signals: signals,
     latestSeq: signals.reduce(function(max, signal) { return Math.max(max, signal.seq); }, after),
     settings: settings,
@@ -591,7 +612,7 @@ function clamp_(value, min, max, fallback) {
 function getSettings_(r) {
   const d = authController_(r);
   const found = find_("Settings", 0, d.deviceId);
-  let settings = { quality: "720", dataMode: "standard", fps: 24, aspectRatio: "16:9", micNoise: 0, micSensitivity: 0, micGain: 100, micMode: "ambient", speakerVolume: 70, nightMode: false, connectedLocationEnabled: false, idleLocationEnabled: false, connectedInterval: 30, idleInterval: 300 };
+  let settings = { quality: "720", dataMode: "standard", fps: 24, micNoise: 0, micSensitivity: 0, micGain: 100, micMode: "ambient", speakerVolume: 70, nightMode: false, connectedLocationEnabled: false, idleLocationEnabled: false, connectedInterval: 30, idleInterval: 300 };
   if (found) {
     try { settings = Object.assign(settings, JSON.parse(found.v[1] || "{}")); } catch (err) {}
   }
@@ -604,7 +625,6 @@ function saveSettings_(r) {
     quality: ["auto", "360", "480", "720", "1080"].includes(String(s.quality)) ? String(s.quality) : "720",
     dataMode: ["auto", "ultra", "save", "standard", "high"].includes(String(s.dataMode)) ? String(s.dataMode) : "standard",
     fps: clamp_(s.fps, 10, 60, 24),
-    aspectRatio: ["16:9", "4:3", "1:1", "9:16", "original"].includes(String(s.aspectRatio)) ? String(s.aspectRatio) : "16:9",
     micNoise: clamp_(s.micNoise, 0, 100, 0),
     micSensitivity: clamp_(s.micSensitivity, 0, 100, 0),
     micGain: clamp_(s.micGain, 0, 100, 100),
@@ -770,13 +790,13 @@ function pairClaimQr_(r) {
   if (!deviceId || pairId !== deviceId || !/^\d{8}$/.test(token)) {
     throw Error("QRペアリング情報が正しくありません。");
   }
-  if (!issuedAt || !expiresAt || expiresAt <= Date.now() ||
-      expiresAt - issuedAt > 600000 || issuedAt > Date.now() + 30000) {
+  const unlimited = String(r.expiryMode || "") === "unlimited" && expiresAt === 0;
+  if (!issuedAt || (!unlimited && (!expiresAt || expiresAt <= Date.now() || expiresAt - issuedAt > 86400000)) || issuedAt > Date.now() + 30000) {
     throw Error("QRコードの有効期限が切れているか、発行情報が不正です。");
   }
   const device = find_("Devices", 0, deviceId);
   if (!device || String(device.v[4] || "") !== hash_(token) ||
-      new Date(device.v[5]).getTime() <= Date.now()) {
+      !pairingCodeIsActive_(device.v[4], device.v[5])) {
     log_(deviceId, "qr_claim", false, "invalid or expired QR token");
     throw Error("QRコードは無効または使用済みです。Android側で再発行してください。");
   }

@@ -1,6 +1,7 @@
 package jp.a09848281.remotecamera
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -30,7 +31,6 @@ class RtcEngine(
     private val onDataChannelMessage: (String, String) -> Unit,
     private val onConnectionState: (String, String) -> Unit,
     private val microphoneMode: String = "ambient",
-    private val captureAspectRatio: String = "16:9",
     private val onSignal: (String, String, JSONObject) -> Unit = { _, _, _ -> }
 ) {
     companion object {
@@ -56,6 +56,7 @@ class RtcEngine(
     private val pendingRemoteIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
     private val remoteDescriptionReady = ConcurrentHashMap.newKeySet<String>()
     private val disposed = AtomicBoolean(false)
+    private val cameraRecoveryInProgress = AtomicBoolean(false)
     @Volatile private var noiseSuppressionLevel=70
     @Volatile private var micSensitivity=70
     @Volatile private var micGain=100
@@ -74,7 +75,6 @@ class RtcEngine(
     private var currentQuality = "720"
     private var currentDataMode = "standard"
     private var currentFps = 24
-    private var currentAspectRatio = captureAspectRatio.takeIf { it in setOf("16:9", "4:3", "1:1", "9:16") } ?: "16:9"
     private var captureWidth = 1280
     private var captureHeight = 720
     private var captureFps = 24
@@ -177,35 +177,40 @@ class RtcEngine(
             .put("selectedCameraId", selectedCameraId))
     }
 
-    private fun profileFor(quality: String, dataMode: String, requestedFps: Int = currentFps): VideoProfile {
-        // Aspect ratio is fixed for the life of this RTC engine. A ratio change is
-        // applied on the next connection so we never restart a live camera abruptly.
+    private fun supportedCaptureSizes(cameraId: String, maxEdge: Int): List<Pair<Int, Int>> {
+        return try {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val chars = manager.getCameraCharacteristics(cameraId)
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val available = map?.getOutputSizes(SurfaceTexture::class.java)
+                ?.map { it.width to it.height }
+                ?.filter { it.first > 0 && it.second > 0 }
+                .orEmpty()
+            val withinTier = available.filter { maxOf(it.first, it.second) <= maxEdge }
+            (if (withinTier.isNotEmpty()) withinTier else available)
+                .distinct()
+                .sortedByDescending { it.first.toLong() * it.second.toLong() }
+        } catch (error: Exception) {
+            Log.w("RemoteCameraRTC", "Could not inspect supported camera output sizes for $cameraId", error)
+            emptyList()
+        }
+    }
+
+    private fun profileFor(
+        quality: String,
+        dataMode: String,
+        requestedFps: Int = currentFps,
+        cameraId: String = selectedCameraId
+    ): VideoProfile {
         val tier = when (quality) { "360" -> 360; "480" -> 480; "1080" -> 1080; else -> 720 }
-        val dimensions = when (currentAspectRatio) {
-            "4:3" -> when (tier) {
-                360 -> 640 to 480
-                480 -> 854 to 640
-                1080 -> 1440 to 1080
-                else -> 1280 to 960
-            }
-            "1:1" -> when (tier) {
-                360 -> 360 to 360
-                480 -> 480 to 480
-                1080 -> 1080 to 1080
-                else -> 720 to 720
-            }
-            "9:16" -> when (tier) {
-                360 -> 360 to 640
-                480 -> 480 to 854
-                1080 -> 1080 to 1920
-                else -> 720 to 1280
-            }
-            else -> when (tier) {
-                360 -> 640 to 360
-                480 -> 854 to 480
-                1080 -> 1920 to 1080
-                else -> 1280 to 720
-            }
+        val maxEdge = when (tier) { 360 -> 640; 480 -> 854; 1080 -> 1920; else -> 1280 }
+        val dimensions = if (cameraId.isNotBlank()) supportedCaptureSizes(cameraId, maxEdge).firstOrNull() else null
+        // Use an output size advertised by the active camera, preserving its native ratio.
+        val size = dimensions ?: when (tier) {
+            360 -> 640 to 480
+            480 -> 854 to 640
+            1080 -> 1440 to 1080
+            else -> 1280 to 960
         }
         val baseBitrate = when (tier) {
             360 -> 650000
@@ -213,15 +218,14 @@ class RtcEngine(
             1080 -> 3200000
             else -> 1700000
         }
-        val base = VideoProfile(dimensions.first, dimensions.second, requestedFps.coerceIn(10, 60), baseBitrate)
-        val modeProfile = when (dataMode) {
+        val base = VideoProfile(size.first, size.second, requestedFps.coerceIn(10, 60), baseBitrate)
+        return when (dataMode) {
             "ultra" -> base.copy(fps = minOf(base.fps, 10), bitrate = 350000)
             "save" -> base.copy(fps = minOf(base.fps, 15), bitrate = 650000)
             "high" -> base.copy(bitrate = minOf(3500000, (base.bitrate * 1.25).toInt()))
             "auto" -> base.copy(fps = minOf(base.fps, 20), bitrate = minOf(base.bitrate, 1200000))
             else -> base
         }
-        return modeProfile
     }
 
     private data class StartedCapture(
@@ -231,12 +235,10 @@ class RtcEngine(
         val fps: Int
     )
 
-    private fun fallbackCaptureSizes(): List<Pair<Int, Int>> = when (currentAspectRatio) {
-        "4:3" -> listOf(960 to 720, 640 to 480)
-        "1:1" -> listOf(720 to 720, 480 to 480, 360 to 360)
-        "9:16" -> listOf(720 to 1280, 480 to 854, 360 to 640)
-        else -> listOf(960 to 540, 640 to 360)
-    }
+    private fun fallbackCaptureSizes(cameraId: String, requested: VideoProfile): List<Pair<Int, Int>> =
+        supportedCaptureSizes(cameraId, maxOf(requested.width, requested.height))
+            .filter { it != (requested.width to requested.height) }
+            .sortedByDescending { it.first.toLong() * it.second.toLong() }
 
     private fun startCaptureWithFallback(
         enumerator: Camera2Enumerator,
@@ -246,9 +248,7 @@ class RtcEngine(
         requested: VideoProfile
     ): StartedCapture {
         val requestedSize = requested.width to requested.height
-        val alternativeSizes = fallbackCaptureSizes()
-            .filter { it != requestedSize }
-            .sortedBy { it.first.toLong() * it.second.toLong() }
+        val alternativeSizes = fallbackCaptureSizes(cameraId, requested)
         val sizes = listOf(requestedSize) + alternativeSizes
         val fpsOptions = listOf(requested.fps, 30, 24, 20, 15, 10)
             .distinct()
@@ -259,7 +259,7 @@ class RtcEngine(
             for (fps in fpsOptions) {
                 var candidate: CameraVideoCapturer? = null
                 try {
-                    candidate = enumerator.createCapturer(cameraId, null)
+                    candidate = enumerator.createCapturer(cameraId, cameraEventsHandler(cameraId))
                         ?: throw IllegalStateException("カメラを開けません。")
                     candidate.initialize(surfaceHelper, context.applicationContext, source.capturerObserver)
                     candidate.startCapture(width, height, fps)
@@ -276,6 +276,55 @@ class RtcEngine(
         throw lastError ?: IllegalStateException("対応する撮影形式がありません。")
     }
 
+    private fun cameraEventsHandler(cameraId: String): CameraVideoCapturer.CameraEventsHandler =
+        object : CameraVideoCapturer.CameraEventsHandler {
+            override fun onCameraError(errorDescription: String) {
+                Log.e("RemoteCameraRTC", "Camera error on $cameraId: $errorDescription")
+                requestCameraRecovery("カメラエラー: $errorDescription")
+            }
+            override fun onCameraDisconnected() {
+                Log.w("RemoteCameraRTC", "Camera disconnected: $cameraId")
+                requestCameraRecovery("カメラが一時切断されました")
+            }
+            override fun onCameraFreezed(errorDescription: String) {
+                Log.w("RemoteCameraRTC", "Camera preview frozen on $cameraId: $errorDescription")
+                requestCameraRecovery("カメラ映像が一時停止しました")
+            }
+            override fun onCameraOpening(cameraName: String) {}
+            override fun onFirstFrameAvailable() { onState("カメラ映像を再開しました") }
+            override fun onCameraClosed() {}
+        }
+
+    private fun requestCameraRecovery(reason: String) {
+        if (disposed.get() || capturer == null || cameraRecoveryInProgress.getAndSet(true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (waitMs in listOf(350L, 900L, 1800L)) {
+                    delay(waitMs)
+                    val current = capturer ?: break
+                    val restored = synchronized(this@RtcEngine) {
+                        if (disposed.get() || capturer !== current || peers.isEmpty()) false
+                        else try {
+                            current.stopCapture()
+                            current.startCapture(captureWidth, captureHeight, captureFps)
+                            true
+                        } catch (error: Exception) {
+                            Log.w("RemoteCameraRTC", "Camera restart attempt failed", error)
+                            false
+                        }
+                    }
+                    if (restored) {
+                        onState("カメラを自動復旧しました")
+                        return@launch
+                    }
+                }
+                onState(reason + "。画面ロック解除後も映像が戻らない場合は再接続します。")
+            } finally {
+                cameraRecoveryInProgress.set(false)
+            }
+        }
+    }
+
     @Synchronized
     private fun ensureMedia() {
         check(!disposed.get()) { "RTC engine is already disposed." }
@@ -285,7 +334,9 @@ class RtcEngine(
                 ensureWebRtcInitialized(context.applicationContext)
                 egl = EglBase.create()
                 try {
-                    (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode = AudioManager.MODE_NORMAL
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    audio.mode = AudioManager.MODE_IN_COMMUNICATION
+                    audio.isSpeakerphoneOn = true
                 } catch (error: Exception) {
                     Log.w("RemoteCameraRTC", "Could not set normal audio mode", error)
                 }
@@ -598,7 +649,7 @@ class RtcEngine(
         try {
             // Create and initialise a candidate only once. The fallback helper owns
             // every failed capturer and disposes it before trying the next format.
-            val profile = profileFor(currentQuality, currentDataMode, currentFps)
+            val profile = profileFor(currentQuality, currentDataMode, currentFps, cameraId)
             val started = startCaptureWithFallback(
                 enumerator, cameraId, currentHelper, currentSource, profile
             )
@@ -625,7 +676,7 @@ class RtcEngine(
         currentQuality = quality
         currentDataMode = dataMode
         currentFps = fps.coerceIn(10, 60)
-        val profile = profileFor(currentQuality, currentDataMode, currentFps)
+        val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
         val camera = capturer
         if (camera != null &&
             (profile.width != captureWidth || profile.height != captureHeight || profile.fps != captureFps)
@@ -671,6 +722,13 @@ class RtcEngine(
         videoSource = null
         try { audioSource?.dispose() } catch (_: Exception) {}
         audioSource = null
+        try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio.isSpeakerphoneOn = false
+            audio.mode = AudioManager.MODE_NORMAL
+        } catch (error: Exception) {
+            Log.w("RemoteCameraRTC", "Could not restore audio routing after stream cleanup", error)
+        }
     }
 
     fun dispose(){

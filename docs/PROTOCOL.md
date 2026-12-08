@@ -1,4 +1,4 @@
-# Remote Camera Web3 3.4 — Signalling / Media Protocol
+# Remote Camera Web3 3.5 — Signalling / Media Protocol
 
 ## Components and responsibilities
 
@@ -7,7 +7,7 @@
 - GAS is the trusted management plane: device registration, one-use pairing claim/revocation, five-minute scoped Ably token issuance, settings/history persistence, and low-rate registration-state fallback.
 - Ably Pub/Sub is the WebSocket-based realtime signalling plane: offer / answer / ICE / hangup / unpair.
 - WebRTC DataChannel `remote-control` is the connected control plane: camera/torch/audio/settings/location commands, request-correlated ACKs, telemetry, and the `viewer_info` device label.
-- Video and audio use WebRTC direct ICE with STUN only. No TURN/SFU/media relay is configured.
+- Video/audio use WebRTC DTLS-SRTP and DataChannel uses DTLS. The clients reject SDP without a DTLS certificate fingerprint. Ably/GAS use TLS/HTTPS. Media remains peer-to-peer with STUN only; no TURN/SFU/media relay is configured.
 
 ## Why GAS still exists
 
@@ -41,8 +41,8 @@ GAS `device_poll` does not deliver commands. It remains a low-rate registration/
 
 ## Pairing
 
-- QR and 8-digit pairing codes are one-use and valid for ten minutes.
-- QR payload contains `pairId`, `token`, `deviceId`, `issuedAt`, and `expiresAt`.
+- QR and 8-digit pairing codes are one-use. Android selects 10 minutes, 1 hour, 24 hours, or unlimited (`expiresAt=0`, explicit `expiryMode=unlimited`). Unlimited means no time expiry until consumed or replaced; it does not make the code reusable.
+- QR payload contains `pairId`, `token`, `deviceId`, `issuedAt`, `expiresAt`, and `expiryMode`.
 - Pairing and controller-token hashes are stored in Sheets.
 - After successful claim, the same HTTPS response contains the scoped five-minute Ably JWT. The PWA keeps it in memory only (never localStorage) and immediately opens the Ably WebSocket for SDP/ICE. Later token refresh still uses the authenticated GAS token endpoint. This removes a second GAS round-trip from first pairing without exposing the API Key secret.
 - Ably API Key secret is never shipped to the PWA/APK.
@@ -50,8 +50,8 @@ GAS `device_poll` does not deliver commands. It remains a low-rate registration/
 ## Video, camera and bandwidth
 
 - PWA displays the full received frame with `object-fit: contain`; no `cover` crop mode is used.
-- Android Camera2 characteristics are used to estimate horizontal field of view (sensor width + focal length), and the rear lens with the widest measured field of view is offered first.
-- The torch command prefers a compatible rear flash module and returns a visible error if Android refuses the request.
+- Android Camera2 characteristics estimate horizontal field of view and offer the widest rear lens first. Capture dimensions use the active lens's supported SurfaceTexture sizes, preserving its output ratio instead of forcing 16:9.
+- Torch tries a compatible rear flash module other than the active camera first, then the active camera as a last resort. Some Camera2 HALs still prohibit torch while that camera is streaming.
 - Data mode caps the encoder: `ultra` ≈350 kbps / max 10 FPS, `save` ≈650 kbps / max 15 FPS, `standard` uses the resolution profile, `high` raises target bitrate by up to 25%, and `auto` is adaptive / capped around 1.2 Mbps and 20 FPS. These are encoder targets, not guaranteed carrier-billed byte counts.
 - Monthly Android app traffic is based on the app UID's `TrafficStats` counters. It is app traffic, not a complete measurement of all device or carrier usage.
 
@@ -59,7 +59,7 @@ GAS `device_poll` does not deliver commands. It remains a low-rate registration/
 
 ICE server list is STUN-only. Ably and GAS never carry video/audio RTP. Networks whose NAT/firewall policy prevents a direct ICE path may fail to connect in this TURN-free version. IPv6 can improve direct reachability when available on both peers, but cannot defeat every firewall or carrier policy.
 
-When browser network state changes, the PWA schedules an automatic RTC reconnect. Browsers without the Network Information API still use online/offline and ICE/connection-state events. A successful callback cannot guarantee a direct path under symmetric CGNAT or UDP-blocking firewalls.
+When Android network transport changes, the foreground service sends a session-scoped Ably `network_changed` event; the PWA reconnects quickly. The PWA also watches online/offline and Network Information API events. Retries use short exponential backoff. A successful callback cannot guarantee a direct path under symmetric CGNAT or UDP-blocking firewalls.
 
 ## Time, viewer status and cleanup
 

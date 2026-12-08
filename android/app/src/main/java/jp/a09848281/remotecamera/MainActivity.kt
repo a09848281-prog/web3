@@ -20,6 +20,9 @@ import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
@@ -35,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var codeView: TextView
     private lateinit var pairedViewerView: TextView
+    private lateinit var pairingTtlSpinner: Spinner
+    private var pairingTtlSpinnerInitialized = false
     private lateinit var qrImageView: ImageView
     private lateinit var startButton: Button
     private lateinit var refreshCodeButton: Button
@@ -109,7 +114,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "SMART MONITORING  ·  WEB3 3.4"
+                text = "SMART MONITORING  ·  WEB3 3.5"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
@@ -160,10 +165,36 @@ class MainActivity : Activity() {
         }
         pairInfo.addView(pairedViewerView)
         pairInfo.addView(TextView(this).apply {
-            text = "QR / 8桁コード · 10分有効"
-            textSize = 10f
-            setTextColor(0xFF8592A5.toInt())
+            text = "ペアリングコードの有効期限"
+            textSize = 11f
+            setTextColor(0xFF66758C.toInt())
+            setPadding(0, dp(7), 0, dp(2))
         })
+        pairingTtlSpinner = Spinner(this)
+        val ttlLabels = arrayOf("10分", "1時間", "24時間", "無制限")
+        val ttlValues = intArrayOf(10, 60, 1440, 0)
+        val ttlAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, ttlLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        pairingTtlSpinner.adapter = ttlAdapter
+        val savedTtl = prefs.getInt("pairingCodeTtlMinutes", 10)
+        pairingTtlSpinner.setSelection(ttlValues.indexOf(savedTtl).takeIf { it >= 0 } ?: 0)
+        pairingTtlSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedTtl = ttlValues.getOrElse(position) { 10 }
+                val previousTtl = prefs.getInt("pairingCodeTtlMinutes", 10)
+                prefs.edit().putInt("pairingCodeTtlMinutes", selectedTtl).apply()
+                if (!pairingTtlSpinnerInitialized) {
+                    pairingTtlSpinnerInitialized = true
+                    return
+                }
+                if (previousTtl != selectedTtl && !(prefs.getString("registrationCode", "") ?: "").isNullOrBlank()) {
+                    requestRefreshCode()
+                }
+            }
+        }
+        pairInfo.addView(pairingTtlSpinner, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(2) })
         refreshCodeButton = Button(this).apply {
             text = "コード再発行"
             isEnabled = false
@@ -623,6 +654,7 @@ class MainActivity : Activity() {
             val fallbackIssuedAt = prefs.getLong("codeRefreshedAt", System.currentTimeMillis())
             val issuedAt = prefs.getLong("codeIssuedAtMs", fallbackIssuedAt)
             val expiresAt = prefs.getLong("codeExpiresAtMs", issuedAt + 600_000L)
+            val expiryMode = if (expiresAt == 0L) "unlimited" else "timed"
             val payload = JSONObject()
                 .put("protocolVersion", 3)
                 .put("pairId", deviceId)
@@ -630,6 +662,7 @@ class MainActivity : Activity() {
                 .put("token", code)
                 .put("issuedAt", issuedAt)
                 .put("expiresAt", expiresAt)
+                .put("expiryMode", expiryMode)
             val encoded = Base64.encodeToString(
                 payload.toString().toByteArray(Charsets.UTF_8),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP

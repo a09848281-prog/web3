@@ -375,10 +375,20 @@ function toast(text) {
   toast.timer = setTimeout(() => $("toast").classList.remove("show"), 3200);
 }
 
-function openBookmarkletDialog() {
-  const code = "javascript:(()=>{const id=\"rc-web3-overlay\";const old=document.getElementById(id);if(old){old.remove();return;}const root=document.createElement(\"div\");root.id=id;Object.assign(root.style,{position:\"fixed\",right:\"18px\",bottom:\"18px\",width:\"min(760px,86vw)\",height:\"min(620px,82vh)\",minWidth:\"320px\",minHeight:\"240px\",maxWidth:\"96vw\",maxHeight:\"94vh\",zIndex:\"2147483647\",resize:\"both\",overflow:\"hidden\",background:\"#fff\",border:\"1px solid #d7e0eb\",borderRadius:\"13px\",boxShadow:\"0 12px 44px #152b4933\"});const bar=document.createElement(\"div\");bar.textContent=\"Remote Camera Web3 · ドラッグ移動 / Escで閉じる\";Object.assign(bar.style,{height:\"31px\",display:\"flex\",alignItems:\"center\",padding:\"0 12px\",font:\"600 12px sans-serif\",color:\"#30445e\",background:\"#edf3fa\",cursor:\"move\",userSelect:\"none\"});const close=document.createElement(\"button\");close.textContent=\"×\";Object.assign(close.style,{marginLeft:\"auto\",border:\"0\",background:\"transparent\",fontSize:\"20px\",cursor:\"pointer\"});let cleanup=()=>{};const closePanel=()=>{cleanup();root.remove()};close.onclick=closePanel;bar.append(close);const frame=document.createElement(\"iframe\");frame.src=\"https://a09848281-prog.github.io/web3/\";frame.title=\"Remote Camera Web3\";frame.allow=\"camera; microphone; autoplay; fullscreen; clipboard-write\";frame.allowFullscreen=true;Object.assign(frame.style,{width:\"100%\",height:\"calc(100% - 31px)\",border:\"0\",display:\"block\"});root.append(bar,frame);document.body.append(root);const onMessage=e=>{if(e.source===frame.contentWindow&&e.origin===\"https://a09848281-prog.github.io\"&&e.data&&e.data.type===\"rc-web3-escape\")closePanel()};const onKey=e=>{if(e.key===\"Escape\")closePanel()};window.addEventListener(\"message\",onMessage);window.addEventListener(\"keydown\",onKey,true);cleanup=()=>{window.removeEventListener(\"message\",onMessage);window.removeEventListener(\"keydown\",onKey,true)};let drag=null;bar.addEventListener(\"pointerdown\",e=>{if(e.target===close)return;drag={x:e.clientX-root.offsetLeft,y:e.clientY-root.offsetTop};bar.setPointerCapture(e.pointerId)});bar.addEventListener(\"pointermove\",e=>{if(!drag)return;root.style.left=Math.max(0,Math.min(innerWidth-root.offsetWidth,e.clientX-drag.x))+\"px\";root.style.top=Math.max(0,Math.min(innerHeight-root.offsetHeight,e.clientY-drag.y))+\"px\";root.style.right=\"auto\";root.style.bottom=\"auto\"});bar.addEventListener(\"pointerup\",()=>drag=null);bar.addEventListener(\"pointercancel\",()=>drag=null)})();";
-  $("bookmarkletCode").value = code;
-  $("bookmarkMessage").textContent = "コピーしてブックマークのURL欄へ登録してください。ドラッグ・サイズ変更・Escで閉じることができます。";
+async function openBookmarkletDialog() {
+  const field = $("bookmarkletCode");
+  $("bookmarkMessage").textContent = "最新版のブックマークレットを読み込んでいます…";
+  try {
+    const response = await fetch("./bookmarklet/bookmarklet.txt", { cache: "no-store" });
+    if (!response.ok) throw Error("ブックマークレットファイルを読み込めませんでした。");
+    const code = (await response.text()).trim();
+    if (!code.startsWith("javascript:")) throw Error("ブックマークレット形式が正しくありません。");
+    field.value = code;
+    $("bookmarkMessage").textContent = "コピーしてブックマークのURL欄へ登録してください。カメラ・マイクにはHTTPSとブラウザー権限が必要です。埋め込みを拒否するサイトでは別タブで開いてください。";
+  } catch (error) {
+    field.value = "";
+    $("bookmarkMessage").textContent = error.message + " 通常のWeb画面から利用してください。";
+  }
   $("bookmarkDialog").showModal();
 }
 
@@ -861,6 +871,11 @@ async function publishAblyDeviceEvent(messageType, payload = {}) {
   await S.ablySendChannel.publish("signal", envelope);
 }
 
+async function announcePairingToAndroid(device) {
+  if (!device || !S.device || S.device.deviceId !== device.deviceId) return;
+  await publishAblyDeviceEvent("paired", { controllerId: device.controllerId });
+}
+
 async function handleAblySignal(data) {
   let message = data;
   if (typeof message === "string") { try { message = JSON.parse(message); } catch (_) { return; } }
@@ -874,10 +889,16 @@ async function handleAblySignal(data) {
   S.ablySeenMessages.add(message.messageId);
   if (S.ablySeenMessages.size > 500) S.ablySeenMessages.delete(S.ablySeenMessages.values().next().value);
   const peer = S.pc, payload = message.payload || {};
+  if (message.messageType === "network_changed" && S.pc && message.sessionId === S.session) {
+    status("Androidの回線変更を検出・再接続中");
+    scheduleReconnect(S.pc, true, 180);
+    return;
+  }
   if (message.sessionId !== S.session) return;
   if (message.messageType === "answer" && peer && !peer.remoteDescription) {
     const description = payload.description;
     if (!description || description.type !== "answer" || !description.sdp) throw Error("Androidから不正なSDP Answerを受信しました。");
+    if (!/^a=fingerprint:sha-(256|384|512)\s+/mi.test(description.sdp)) throw Error("暗号化用DTLS証明書がないSDP Answerを拒否しました。");
     await peer.setRemoteDescription(description);
     for (const candidate of S.pendingRemoteIce) await peer.addIceCandidate(candidate);
     S.pendingRemoteIce = [];
@@ -898,11 +919,13 @@ function decodePairQrUrl(value) {
   const encoded = url.hash.slice(6).replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="));
   const pair = JSON.parse(raw);
+  const issuedAt = Number(pair.issuedAt);
+  const expiresAt = Number(pair.expiresAt);
+  const unlimited = pair.expiryMode === "unlimited" && expiresAt === 0;
   if (pair.protocolVersion !== 3 || !pair.deviceId || pair.pairId !== pair.deviceId ||
-      !/^\d{8}$/.test(String(pair.token || "")) ||
-      !Number.isFinite(Number(pair.issuedAt)) || !Number.isFinite(Number(pair.expiresAt)) ||
-      Number(pair.expiresAt) <= Number(pair.issuedAt) ||
-      Number(pair.expiresAt) - Number(pair.issuedAt) > 600000) {
+      !/^\d{8}$/.test(String(pair.token || "")) || !Number.isFinite(issuedAt) || issuedAt <= 0 ||
+      !Number.isFinite(expiresAt) ||
+      (!unlimited && (expiresAt <= Date.now() || expiresAt <= issuedAt || expiresAt - issuedAt > 86400000))) {
     throw Error("QRコードが期限切れか、形式が正しくありません。AndroidでQRコードを再発行してください。");
   }
   return pair;
@@ -935,8 +958,10 @@ function savePairedDevice(result, fallbackName) {
 
 async function claimPairQr(pair, name) {
   const result = await api("pair_claim", { pairId:pair.pairId, token:pair.token, deviceId:pair.deviceId,
-    issuedAt:Number(pair.issuedAt), expiresAt:Number(pair.expiresAt), controllerName:name || "Web閲覧端末" });
-  return savePairedDevice(result, name || "Androidカメラ");
+    issuedAt:Number(pair.issuedAt), expiresAt:Number(pair.expiresAt), expiryMode:pair.expiryMode || "", controllerName:name || "Web閲覧端末" });
+  const device = savePairedDevice(result, name || "Androidカメラ");
+  announcePairingToAndroid(device).catch(error => console.warn("Android pairing confirmation will fall back to GAS polling", error));
+  return device;
 }
 
 function consumePairQrFragment() {
@@ -1134,7 +1159,8 @@ async function claimDevice() {
   message("pairMessage", "Android端末を確認しています…", true);
   try {
     const result = await api("pair_claim_code", { code, controllerName: deviceName || "Web閲覧端末" });
-    savePairedDevice(result, deviceName || "Androidカメラ");
+    const pairedDevice = savePairedDevice(result, deviceName || "Androidカメラ");
+    announcePairingToAndroid(pairedDevice).catch(error => console.warn("Android pairing confirmation will fall back to GAS polling", error));
     $("pairCode").value = "";
     $("pairName").value = "";
     $("pairDialog").close();
@@ -1302,7 +1328,7 @@ async function connect(automatic = false) {
         if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
         S.reconnectResetTimer = null;
         stopSessionClock();
-        scheduleReconnect(pc, false, state === "disconnected" ? 8000 : 1500);
+        scheduleReconnect(pc, false, state === "disconnected" ? 1800 : 900);
       }
     };
     const pendingLocalIce = [];
@@ -1327,6 +1353,7 @@ async function connect(automatic = false) {
     };
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    if (!/^a=fingerprint:sha-(256|384|512)\s+/mi.test(pc.localDescription?.sdp || "")) throw Error("DTLS暗号化情報を含まないSDP Offerを拒否しました。");
     await publishAblySignal("offer", { description:{ type:"offer", sdp:pc.localDescription.sdp } });
     offerPublished = true;
     for (const candidate of pendingLocalIce.splice(0)) {
@@ -1361,7 +1388,7 @@ function detectViewerDeviceName() {
 
 function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
   if(S.manualDisconnect||S.reconnectTimer||!S.device)return;
-  const waits=[1500,3000,5000,10000,20000,30000,45000,60000],attempt=S.reconnectAttempts+1;
+  const waits=[600,1200,2500,5000,10000,20000,30000,45000],attempt=S.reconnectAttempts+1;
   const wait=initialWait===null?waits[Math.min(S.reconnectAttempts,waits.length-1)]:initialWait;
   status("再接続を準備中");$("streamState").textContent="再接続 "+attempt+"回目（自動継続）";
   S.reconnectTimer=setTimeout(async()=>{
@@ -1504,8 +1531,6 @@ async function loadSettings() {
   $("nightMode").checked=storageGet(nightViewStorageKey()) === "true";
   applyNightViewFilter();
   $("fps").value=String(settings.fps || 24);
-  $("aspectRatio").value=settings.aspectRatio || "16:9";
-  applyAspectRatio($("aspectRatio").value);
   updateSliderLabels();
 }
 function queueDeviceSettingsSave(device,settings){
@@ -1561,7 +1586,7 @@ function rejectPendingDataChannelCommands(reason="RTC DataChannelが切断され
 }
 function readLiveSettings(){return {
   quality:$("quality").value,dataMode:$("dataMode").value,fps:Number($("fps").value),
-  aspectRatio:$("aspectRatio").value,connectedLocationEnabled:$("connectedLoc").checked,
+connectedLocationEnabled:$("connectedLoc").checked,
   idleLocationEnabled:$("idleLoc").checked,connectedInterval:Number($("connectedInterval").value),
   idleInterval:Number($("idleInterval").value),speakerVolume:Number($("androidSpeakerVolume").value),
   micMode:$("micMode").value
@@ -1821,19 +1846,7 @@ function initMap() {
     updateLocationActions();
   });
 }
-function applyAspectRatio(value) {
-  // The selected ratio is an Android capture preference for the next RTC session.
-  // Never force the viewer pane to crop or distort the decoded incoming frame.
-  const pane = $("videoPane");
-  if (!pane) return;
-  pane.style.aspectRatio = "";
-  pane.style.flex = "1 1 auto";
-  pane.style.height = "";
-  pane.style.minHeight = "";
-  pane.style.maxHeight = "";
-  $("remoteVideo").style.objectFit = "contain";
-}
-function updateFullscreenButton(){
+function updateFullscreenButton(){function updateFullscreenButton(){
   const nativeActive = !!$("remoteVideo")?.webkitDisplayingFullscreen;
   const active=!!(document.fullscreenElement||document.webkitFullscreenElement||nativeActive||S.fullscreenFallback);
   $("fullscreen").textContent=active?"全画面を終了":"全画面";
@@ -2121,9 +2134,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       networkRecoveryTimer = null;
       if (S.pc && S.everConnected && !S.manualDisconnect) {
         status("ネットワーク変更を検出・再接続中");
-        scheduleReconnect(S.pc, true, 250);
+        scheduleReconnect(S.pc, true, 120);
       }
-    }, 900);
+    }, 300);
   };
   window.addEventListener("online",()=>{
     if(S.device){
@@ -2201,7 +2214,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
   $("fps").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
-  $("aspectRatio").addEventListener("change", () => { applyAspectRatio($("aspectRatio").value); saveSettings().catch(error => toast(error.message)); });
   $("androidSpeakerVolume").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
   $("androidSpeakerVolume").addEventListener("input",updateSliderLabels);
   $("receiveVolume").addEventListener("input", event => setReceiveVolume(event.target.value, true));
@@ -2224,7 +2236,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("micMode").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
   $("nightMode").addEventListener("change",()=>{applyNightViewFilter();storageSet(nightViewStorageKey(),String($("nightMode").checked));});
   updateSliderLabels();
-  applyAspectRatio($("aspectRatio").value);
   applyViewerZoom();
   applyNightViewFilter();
   loadMotionSettings();
@@ -2255,8 +2266,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       const health = await api("health");
       S.apiVersion = String(health.version || "unknown");
       if (S.cfg.appVersion && S.apiVersion !== String(S.cfg.appVersion)) {
-        toast("Web v" + S.cfg.appVersion + " と GAS API v" + S.apiVersion +
-          " が一致していません。最新版の gas/Code.gs を貼り付けて再デプロイしてください。");
+        toast("バージョン不一致：Web v" + S.cfg.appVersion + " / GAS API v" + S.apiVersion + "。公開Webの更新と、同じGAS URLへの新バージョン再デプロイを確認してください。");
       }
       if (!health.databaseReady) {
         $("pair").disabled = true;

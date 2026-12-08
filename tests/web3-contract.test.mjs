@@ -33,15 +33,16 @@ test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC contro
   assert.doesNotMatch(app, /api\(["']poll_signals["']/);
 });
 
-test("QR and numeric pairing share a one-use ten-minute lifetime", () => {
+test("QR and numeric pairing support one-use configurable expiry including unlimited", () => {
   assert.match(bookmarklet, /frame\.allow="camera; microphone/);
   assert.match(app, /claimPairQr/);
   assert.match(app, /window\.jsQR\(pixels\.data/);
   assert.match(html, /jsQR\.min\.js/);
-  assert.match(app, /expiresAt.*600000|600000/);
-  assert.match(gas, /const CODE_MINUTES = 10/);
-  assert.match(gas, /expiresAt - issuedAt > 600000/);
-  assert.match(monitor, /600_000L/);
+  assert.match(app, /pair\.expiryMode === "unlimited"/);
+  assert.match(gas, /ALLOWED_CODE_TTL_MINUTES = \[0, 10, 60, 1440\]/);
+  assert.match(gas, /pairingCodeIsActive_/);
+  assert.match(monitor, /pairingCodeTtlMinutes/);
+  assert.match(mainActivity, /無制限/);
   assert.match(gas, /function pairClaimQr_/);
 });
 
@@ -136,8 +137,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 504/);
-  assert.match(androidBuild, /versionName = "3\.4\.0"/);
+  assert.match(androidBuild, /versionCode = 505/);
+  assert.match(androidBuild, /versionName = "3\.5\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -150,7 +151,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.4.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.5.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -226,10 +227,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Public client config is v3.4 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.4.0");
+test("Public client config is v3.5 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.5.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
-  assert.equal(config.pairingTokenTtlSeconds, 600);
+  assert.equal(config.pairingTokenTtlSeconds, 0);
+  assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
   assert.equal(config.networkMode, "stun-only");
   assert.equal(config.turnEnabled, false);
   assert.ok(!Object.keys(config).some(key => /secret|api.?key/i.test(key)));
@@ -268,10 +270,11 @@ test("Android defaults to the widest rear camera using measured horizontal field
   assert.match(rtc, /背面・最広角/);
 });
 
-test("Flashlight targets a supported rear camera and reports hardware failures", () => {
-  assert.match(monitor, /val preferredId = rtc\?\.currentCameraId\(\)/);
+test("Flashlight tries an unused rear flash module before the active camera", () => {
+  assert.match(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
   assert.match(monitor, /manager\.setTorchMode\(torchId, enabled\)/);
-  assert.match(monitor, /ライトを点灯できません/);
+  assert.match(monitor, /別の背面フラッシュも試しました/);
+  assert.match(monitor, /torchCameraId/);
 });
 
 test("Mobile network changes trigger automatic connection recovery", () => {
@@ -320,4 +323,49 @@ test("Ably bootstrap JWT is stripped before browser storage persistence", () => 
   assert.match(body, /safeDevices/);
   assert.match(body, /bootstrapToken/);
   assert.match(body, /storageSet\(STORAGE_KEY, JSON\.stringify\(safeDevices\)\)/);
+});
+
+
+test("Camera output keeps the selected lens native aspect ratio and auto-recovers from interruptions", () => {
+  assert.doesNotMatch(html, /id="aspectRatio"/);
+  assert.doesNotMatch(app, /aspectRatio/);
+  assert.match(rtc, /SCALER_STREAM_CONFIGURATION_MAP/);
+  assert.match(rtc, /getOutputSizes\(SurfaceTexture::class\.java\)/);
+  assert.match(rtc, /CameraVideoCapturer\.CameraEventsHandler/);
+  assert.match(rtc, /requestCameraRecovery/);
+});
+
+test("Android acknowledges completed pairing over Ably so APK state updates immediately", () => {
+  assert.match(app, /announcePairingToAndroid/);
+  assert.match(app, /publishAblyDeviceEvent\("paired"/);
+  assert.match(monitor, /"paired" ->/);
+  assert.match(monitor, /putBoolean\("serverPaired", true\)/);
+  assert.match(monitor, /broadcastCode\("", expectedDeviceId\)/);
+});
+
+test("Android network changes notify the browser over Ably and use shorter recovery", () => {
+  assert.match(monitor, /registerDefaultNetworkCallback/);
+  assert.match(monitor, /"network_changed"/);
+  assert.match(app, /message\.messageType === "network_changed"/);
+  assert.match(app, /const waits=\[600,1200,2500/);
+});
+
+test("Web-to-Android microphone audio volume controls the communication speaker route", () => {
+  assert.match(monitor, /MODE_IN_COMMUNICATION/);
+  assert.match(monitor, /STREAM_VOICE_CALL/);
+  assert.match(monitor, /applySpeakerVolume/);
+  assert.match(html, /id="androidSpeakerVolume"/);
+});
+
+test("RTC descriptions require DTLS fingerprints and PWA shell updates are network-first", () => {
+  assert.match(app, /a=fingerprint:sha-/);
+  assert.match(monitor, /DTLS暗号化フィンガープリント/);
+  assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.5\.0/);
+});
+
+test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
+  assert.match(app, /fetch\("\.\/bookmarklet\/bookmarklet\.txt"/);
+  assert.match(bookmarklet, /別タブで開く/);
+  assert.match(bookmarklet, /frame\.allow="camera; microphone; autoplay; fullscreen; clipboard-write"/);
 });

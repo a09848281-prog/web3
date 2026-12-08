@@ -92,8 +92,18 @@ class MonitorService : Service() {
     private val apiReady = CompletableDeferred<Unit>()
     private var streamWakeLock: PowerManager.WakeLock? = null
     private var powerSaveActive = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkChangeJob: Job? = null
+    @Volatile private var lastNetworkSignature = ""
+    private var torchCameraId: String? = null
+    @Volatile private var pairingAwaiting = true
     private var torchEnabled = false
     @Volatile private var flashAvailableCache: Boolean? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerNetworkCallback()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -347,6 +357,7 @@ class MonitorService : Service() {
                     }
                     updateMonthlyUsage()
                     if (!response.optBoolean("registered", false)) {
+                        pairingAwaiting = true
                         prefs.edit().putBoolean("serverPaired", false).apply()
                         // A controller can revoke pairing remotely. Stop media immediately on the next poll.
                         rtc?.dispose()
@@ -360,6 +371,7 @@ class MonitorService : Service() {
                         notifyState("Android端末の登録待ち：Webに8桁コードを入力")
                     } else {
                         val needsPairing = response.optBoolean("needsPairing", false)
+                        pairingAwaiting = needsPairing
                         prefs.edit().putBoolean("serverPaired", !needsPairing).apply()
                         val codeActive = response.optBoolean("pairingCodeActive", false)
                         if (needsPairing) {
@@ -402,7 +414,7 @@ class MonitorService : Service() {
                 }
                 // Ably handles pairing and SDP/ICE signalling. Live controls use RTC DataChannel.
                 // GAS remains a low-rate registration/revocation fallback.
-                delay(if (rtc?.hasOpenControlChannel()==true) 250L else pollIntervalSeconds*1000L)
+                delay(if (rtc?.hasOpenControlChannel()==true) 250L else if (pairingAwaiting) 5000L else pollIntervalSeconds*1000L)
             }
         } catch (e: Exception) {
             Log.e("RemoteCameraService", "Initial GAS registration failed; retry will continue", e)
@@ -531,13 +543,7 @@ class MonitorService : Service() {
                 }
             }
             "torch" -> setTorch(payload.optBoolean("enabled",false))
-            "volume","speaker_volume" -> {
-                val pct=payload.optInt("percent",70).coerceIn(0,100)
-                val audio=getSystemService(AUDIO_SERVICE) as AudioManager
-                val stream=AudioManager.STREAM_MUSIC
-                audio.mode = AudioManager.MODE_NORMAL
-                audio.setStreamVolume(stream,(audio.getStreamMaxVolume(stream)*pct/100.0).toInt(),0)
-            }
+            "volume","speaker_volume" -> applySpeakerVolume(payload.optInt("percent", 70))
             "adaptive_quality" -> {
                 if (!powerSaveActive) applyAdaptiveQuality(payload)
             }
@@ -590,6 +596,69 @@ class MonitorService : Service() {
             .put("localIpAddresses",JSONArray(ips))
             .put("networkInterface",links?.interfaceName?:"")
     }
+    private fun applySpeakerVolume(percent: Int) {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val value = percent.coerceIn(0, 100)
+        try {
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            audio.isSpeakerphoneOn = true
+            val voiceMax = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            val musicMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (voiceMax * value / 100.0).toInt(), 0)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (musicMax * value / 100.0).toInt(), 0)
+            prefs.edit().putInt("speakerVolume", value).apply()
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Could not apply Web-to-Android speaker volume", error)
+            throw IllegalStateException("Androidスピーカー音量を変更できません。端末の音量制限を確認してください。", error)
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        try {
+            val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            lastNetworkSignature = currentNetworkSignature()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) = scheduleNetworkChangeCheck()
+                override fun onLost(network: android.net.Network) = scheduleNetworkChangeCheck()
+                override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) = scheduleNetworkChangeCheck()
+            }
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Network callback registration failed; RTC recovery remains active", error)
+        }
+    }
+
+    private fun currentNetworkSignature(): String {
+        val info = networkInfo()
+        return info.optString("transport") + "|" + info.optString("networkInterface") + "|" +
+            (info.optJSONArray("localIpAddresses")?.toString() ?: "")
+    }
+
+    private fun scheduleNetworkChangeCheck() {
+        networkChangeJob?.cancel()
+        networkChangeJob = scope.launch {
+            delay(450L)
+            val signature = currentNetworkSignature()
+            if (signature == lastNetworkSignature) return@launch
+            lastNetworkSignature = signature
+            if (rtc?.hasPeers() != true) return@launch
+            lastNetworkError = "Android network path changed"
+            val info = networkInfo()
+            sessionReplyChannels.toMap().forEach { (sessionId, replyChannel) ->
+                try {
+                    withContext(Dispatchers.IO) {
+                        ablySignal?.publish(replyChannel, sessionId, "network_changed",
+                            JSONObject().put("transport", info.optString("transport")))
+                    }
+                } catch (error: Exception) {
+                    Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
+                }
+            }
+            notifyState("回線変更を検出しました。Web側へ再接続を通知しています。")
+        }
+    }
+
     private fun updateStreamWakeLock(active: Boolean) {
         try {
             val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -611,9 +680,8 @@ class MonitorService : Service() {
 
     private fun setTorch(enabled:Boolean) {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-        val preferredId = rtc?.currentCameraId()
-        val candidates = (listOfNotNull(preferredId) + manager.cameraIdList.toList()).distinct()
-        val torchId = candidates.firstOrNull { id ->
+        val activeCameraId = rtc?.currentCameraId()
+        val compatibleIds = manager.cameraIdList.filter { id ->
             try {
                 val chars = manager.getCameraCharacteristics(id)
                 chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
@@ -623,23 +691,32 @@ class MonitorService : Service() {
                 false
             }
         }
-        if (torchId == null) {
+        val rememberedId = torchCameraId
+        val orderedIds = (listOfNotNull(rememberedId) + compatibleIds.filter { it != activeCameraId && it != rememberedId } +
+            compatibleIds.filter { it == activeCameraId && it != rememberedId }).distinct()
+        if (orderedIds.isEmpty()) {
             torchEnabled = false
             if (enabled) error("この端末にライト対応の背面カメラがありません。")
             return
         }
-        try {
-            manager.setTorchMode(torchId, enabled)
-            torchEnabled = enabled
-        } catch (error: Exception) {
-            torchEnabled = false
-            Log.e("RemoteCameraService", "Flashlight request failed for camera $torchId", error)
-            throw IllegalStateException(
-                if (enabled) "ライトを点灯できません。カメラが使用中か、端末がライト操作を拒否しています。"
-                else "ライトを消灯できません。Androidのライト状態を確認してください。",
-                error
-            )
+        var lastError: Exception? = null
+        for (torchId in orderedIds) {
+            try {
+                manager.setTorchMode(torchId, enabled)
+                torchEnabled = enabled
+                torchCameraId = if (enabled) torchId else null
+                return
+            } catch (error: Exception) {
+                lastError = error
+                Log.w("RemoteCameraService", "Torch request failed for camera $torchId; trying next rear flash", error)
+            }
         }
+        torchEnabled = false
+        throw IllegalStateException(
+            if (enabled) "ライトを点灯できません。別の背面フラッシュも試しました。端末のカメラ制御または発熱制限を確認してください。"
+            else "ライトを消灯できません。Androidのライト状態を確認してください。",
+            lastError
+        )
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
@@ -741,7 +818,10 @@ class MonitorService : Service() {
         var secret = prefs.getString("deviceSecret", "") ?: ""
         if (id.isBlank() || secret.isBlank()) {
             id = UUID.randomUUID().toString()
-            val response = api!!.call("device_begin", JSONObject().put("deviceId", id).put("deviceName", Build.MODEL ?: "Android"))
+            val response = api!!.call("device_begin", JSONObject()
+                .put("deviceId", id)
+                .put("deviceName", Build.MODEL ?: "Android")
+                .put("codeTtlMinutes", prefs.getInt("pairingCodeTtlMinutes", 10)))
             secret = response.getString("deviceSecret")
             prefs.edit().putString("deviceId", id).putString("deviceSecret", secret)
                 .putBoolean("serverPaired", false).putInt("afterSeq", 0).apply()
@@ -759,24 +839,27 @@ class MonitorService : Service() {
             "device_refresh_code",
             JSONObject().put("deviceId", prefs.getString("deviceId", ""))
                 .put("deviceSecret", prefs.getString("deviceSecret", ""))
+                .put("codeTtlMinutes", prefs.getInt("pairingCodeTtlMinutes", 10))
         )
         showPairingCode(response.optString("registrationCode"), prefs.getString("deviceId", "") ?: "", response.optString("expiresAt"))
     }
 
     private fun showPairingCode(code: String, id: String, expiresAtIso: String) {
         lastCodeRefresh = System.currentTimeMillis()
-        val expiresAtMs = try {
+        val ttlMinutes = prefs.getInt("pairingCodeTtlMinutes", 10).coerceIn(0, 1440)
+        val expiresAtMs = if (ttlMinutes == 0) 0L else try {
             java.time.Instant.parse(expiresAtIso).toEpochMilli()
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Could not parse server pairing-code expiry; using local estimate", error)
-            lastCodeRefresh + 600_000L
+            lastCodeRefresh + ttlMinutes * 60_000L
         }
-        val issuedAtMs = expiresAtMs - 600_000L
+        val issuedAtMs = lastCodeRefresh
         prefs.edit()
             .putString("registrationCode", code)
             .putLong("codeRefreshedAt", lastCodeRefresh)
             .putLong("codeIssuedAtMs", issuedAtMs)
             .putLong("codeExpiresAtMs", expiresAtMs)
+            .putString("codeExpiryMode", if (expiresAtMs == 0L) "unlimited" else "timed")
             .apply()
         broadcastCode(code, id)
         notifyState("端末登録待ち：8桁コードをWebへ入力")
@@ -800,13 +883,10 @@ class MonitorService : Service() {
         val previousDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
         val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode
         val requestedFps = settings.optInt("fps", prefs.getInt("fps", 24)).coerceIn(10, 60)
-        val requestedRatio = settings.optString("aspectRatio", prefs.getString("aspectRatio", "16:9") ?: "16:9")
-            .takeIf { it in setOf("16:9", "4:3", "1:1", "9:16", "original") } ?: "16:9"
         val editor = prefs.edit()
             .putString("requestedQuality", requestedQuality)
             .putString("requestedDataMode", requestedDataMode)
             .putInt("fps", requestedFps)
-            .putString("aspectRatio", requestedRatio)
         if (requestChanged) {
             editor.remove("adaptiveQuality")
                 .remove("adaptiveDataMode")
@@ -870,14 +950,7 @@ class MonitorService : Service() {
             .putInt("speakerVolume",speakerVolume).putString("micMode",micMode)
             .putBoolean("motionPushEnabled",false).apply()
         applyVideoSettings(settings)
-        try {
-            val audio=getSystemService(AUDIO_SERVICE) as AudioManager
-            audio.mode=AudioManager.MODE_NORMAL
-            val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC,(max*speakerVolume/100.0).toInt(),0)
-        } catch(error:Exception) {
-            Log.w("RemoteCameraService","Could not apply speaker volume",error)
-        }
+        applySpeakerVolume(speakerVolume)
         syncMotionMonitorCamera()
     }
 
@@ -909,6 +982,17 @@ class MonitorService : Service() {
             if (message.optString("_ablyClientId") != "controller-$controllerId") return
             val payload = message.optJSONObject("payload") ?: JSONObject()
             when (message.optString("messageType")) {
+                "paired" -> {
+                    if (payload.optString("controllerId") != controllerId) return
+                    pairingAwaiting = false
+                    prefs.edit().putBoolean("serverPaired", true)
+                        .putBoolean("viewerConnected", false)
+                        .putString("lastViewerName", "Web閲覧端末")
+                        .remove("registrationCode").remove("codeExpiresAtMs")
+                        .remove("codeExpiryMode").apply()
+                    broadcastCode("", expectedDeviceId)
+                    notifyState("Web端末とのペアリングが完了しました")
+                }
                 "unpair" -> scope.launch {
                     try {
                         synchronized(rtcEngineLock) {
@@ -951,6 +1035,9 @@ class MonitorService : Service() {
                         if (description.optString("type") != "offer" || sdp.isBlank()) {
                             throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
                         }
+                        if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\s+").containsMatchIn(sdp)) {
+                            throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
+                        }
                         synchronized(rtcEngineLock) {
                             if (rtc == null) {
                                 val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
@@ -961,7 +1048,6 @@ class MonitorService : Service() {
                                     onDataChannelMessage = ::handleDataChannelMessage,
                                     onConnectionState = ::onRtcConnectionState,
                                     microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
-                                    captureAspectRatio = prefs.getString("aspectRatio", "16:9") ?: "16:9",
                                     onSignal = { sid, type, data ->
                                         val target = sessionReplyChannels[sid]
                                         if (target != null) {
@@ -1070,6 +1156,14 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        networkChangeJob?.cancel()
+        try {
+            val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            networkCallback?.let { manager.unregisterNetworkCallback(it) }
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Network callback cleanup failed", error)
+        }
+        networkCallback = null
         runLimitJob?.cancel()
         pollJob?.cancel()
         locationJob?.cancel()
