@@ -1387,7 +1387,13 @@ function detectViewerDeviceName() {
 }
 
 function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
-  if(S.manualDisconnect||S.reconnectTimer||!S.device)return;
+  if(S.manualDisconnect||!S.device)return;
+  // A new network-change notification must supersede an older, slower backoff timer.
+  if(S.reconnectTimer){
+    if(!forceReconnect)return;
+    clearTimeout(S.reconnectTimer);
+    S.reconnectTimer=null;
+  }
   const waits=[600,1200,2500,5000,10000,20000,30000,45000],attempt=S.reconnectAttempts+1;
   const wait=initialWait===null?waits[Math.min(S.reconnectAttempts,waits.length-1)]:initialWait;
   status("再接続を準備中");$("streamState").textContent="再接続 "+attempt+"回目（自動継続）";

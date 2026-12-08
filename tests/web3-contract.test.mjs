@@ -401,3 +401,9 @@ test("Android does not rotate a still-valid pairing code before its configured T
   assert.match(monitor, /if \(!codeActive\) refreshCode\(\)/);
   assert.doesNotMatch(monitor, /lastCodeRefresh > 8 \* 60 \* 1000L/);
 });
+
+
+test("Forced network-change recovery replaces an older long retry timer", () => {
+  assert.match(app, /network-change notification must supersede an older, slower backoff timer/);
+  assert.match(app, /if\(S\.reconnectTimer\)\{\s*if\(!forceReconnect\)return;\s*clearTimeout\(S\.reconnectTimer\);\s*S\.reconnectTimer=null;/);
+});
