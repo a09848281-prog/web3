@@ -18,6 +18,7 @@ import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.nio.ByteBuffer
+import kotlin.math.atan
 
 class RtcEngine(
     private val context: Context,
@@ -115,7 +116,10 @@ class RtcEngine(
     )
 
     private data class CameraOption(
-        val id: String, val facing: String, val focalLength: Float?
+        val id: String,
+        val facing: String,
+        val focalLength: Float?,
+        val horizontalFovDegrees: Float?
     )
 
     private fun cameraOptions(): List<CameraOption> {
@@ -129,31 +133,33 @@ class RtcEngine(
                     CameraCharacteristics.LENS_FACING_FRONT -> "front"
                     else -> return@mapNotNull null
                 }
-                val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.minOrNull()
-                CameraOption(id, facing, focal)
+                val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
+                val sensorWidth = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
+                val horizontalFov = if (sensorWidth != null && focal != null && sensorWidth > 0f && focal > 0f) {
+                    Math.toDegrees(2.0 * atan(sensorWidth.toDouble() / (2.0 * focal.toDouble()))).toFloat()
+                } else null
+                CameraOption(id, facing, focal, horizontalFov)
             } catch (e: Exception) {
                 Log.w("RemoteCameraRTC", "Could not inspect camera $id", e)
                 null
             }
         }.sortedWith(
             compareBy<CameraOption> { if (it.facing == "back") 0 else 1 }
-                .thenBy { it.focalLength ?: Float.MAX_VALUE }
+                .thenByDescending { it.horizontalFovDegrees ?: (it.focalLength?.let { focal -> 1f / focal } ?: 0f) }
         )
     }
 
     private fun cameraLabel(option: CameraOption, all: List<CameraOption>): String {
         if (option.facing == "front") return "前面カメラ"
-        val rear = all.filter { it.facing == "back" }.sortedBy { it.focalLength ?: Float.MAX_VALUE }
-        if (rear.size <= 1) return "背面カメラ"
-        val focal = option.focalLength ?: return "背面カメラ"
-        val shortest = rear.firstNotNullOfOrNull { it.focalLength } ?: focal
-        val ratio = focal / shortest.coerceAtLeast(0.01f)
-        return when {
-            ratio <= 1.15f -> "背面・広角"
-            ratio >= 1.65f -> "背面・望遠"
-            else -> "背面・標準"
+        val rear = all.filter { it.facing == "back" }.sortedByDescending {
+            it.horizontalFovDegrees ?: (it.focalLength?.let { focal -> 1f / focal } ?: 0f)
         }
+        if (rear.size <= 1) return "背面カメラ"
+        if (rear.first().id == option.id) return "背面・最広角"
+        val widest = rear.first().horizontalFovDegrees
+        val current = option.horizontalFovDegrees
+        if (widest != null && current != null && current < widest * 0.72f) return "背面・望遠"
+        return "背面・標準"
     }
 
     fun sendCameraCapabilities(sessionId: String) {
