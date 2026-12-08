@@ -1846,7 +1846,7 @@ function initMap() {
     updateLocationActions();
   });
 }
-function updateFullscreenButton(){function updateFullscreenButton(){
+function updateFullscreenButton(){
   const nativeActive = !!$("remoteVideo")?.webkitDisplayingFullscreen;
   const active=!!(document.fullscreenElement||document.webkitFullscreenElement||nativeActive||S.fullscreenFallback);
   $("fullscreen").textContent=active?"全画面を終了":"全画面";
