@@ -44,7 +44,7 @@ GAS `device_poll` does not deliver commands. It remains a low-rate registration/
 - QR and 8-digit pairing codes are one-use and valid for ten minutes.
 - QR payload contains `pairId`, `token`, `deviceId`, `issuedAt`, and `expiresAt`.
 - Pairing and controller-token hashes are stored in Sheets.
-- After successful claim, the PWA obtains a scoped Ably token and uses Ably for SDP/ICE.
+- After successful claim, the same HTTPS response contains the scoped five-minute Ably JWT. The PWA keeps it in memory only (never localStorage) and immediately opens the Ably WebSocket for SDP/ICE. Later token refresh still uses the authenticated GAS token endpoint. This removes a second GAS round-trip from first pairing without exposing the API Key secret.
 - Ably API Key secret is never shipped to the PWA/APK.
 
 ## Video, camera and bandwidth
