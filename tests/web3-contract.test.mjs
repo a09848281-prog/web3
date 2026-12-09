@@ -557,6 +557,7 @@ test("APK QR sharing uses FileProvider and URI read permission", () => {
 });
 test("Scheduled monitoring uses separate wake-up alarms for start and end", () => {
   assert.match(mainActivity, /MonitorScheduleAlarms\.schedule\(this, startAt, endAt\)/);
+  assert.match(scheduleReceiver, /setAlarmClock/);
   assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
   assert.match(scheduleReceiver, /ACTION_SCHEDULE_START/);
   assert.match(scheduleReceiver, /ACTION_SCHEDULE_END/);
@@ -642,7 +643,8 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("Web client and Pages artifact versions are v3.6.3", () => {
   assert.equal(config.appVersion, "3.6.3");
-  assert.match(workflow, /web3-pages-v3-8-1-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /web3-pages-v3-8-2-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /cp -R preview-v3\.8\.2 dist\/preview-v3\.8\.2/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
