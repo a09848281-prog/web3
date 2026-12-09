@@ -817,15 +817,17 @@ class MonitorService : Service() {
                 lastNetworkError = "Android network path changed"
                 val info = networkInfo()
                 sessions.forEach { (sessionId, replyChannel) ->
-                    try {
-                        withContext(Dispatchers.IO) {
+                    // Notify viewers in independent IO jobs; a broken Ably socket
+                    // must not hold stale PeerConnections and viewer slots open.
+                    scope.launch(Dispatchers.IO) {
+                        try {
                             ablySignal?.publish(
                                 replyChannel, sessionId, "network_changed",
                                 JSONObject().put("transport", info.optString("transport"))
                             )
+                        } catch (error: Exception) {
+                            Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
                         }
-                    } catch (error: Exception) {
-                        Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
                     }
                 }
                 delay(650L)
