@@ -169,3 +169,33 @@ test("36 Camera and microphone controls explain their different media effects", 
   assert.match(html, /Androidからの音声送信を停止します/);
   assert.match(app, /Androidマイク送信 OFF/);
 });
+
+
+test("37 Android torch/camera/microphone commands return operation-specific ACK text", () => {
+  assert.match(monitor, /"torch" -> return setTorch\(/);
+  assert.match(monitor, /"camera_stream" -> return .*setCameraEnabled/);
+  assert.match(monitor, /"microphone_stream" -> return .*setMicrophoneEnabled/);
+  const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
+  const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
+  const body = monitor.slice(start, end);
+  assert.match(body, /return if \(enabled\) "ライトをONにしました。" else "ライトをOFFにしました\."/);
+});
+
+test("38 Successful media control commands immediately broadcast authoritative telemetry", () => {
+  const start = monitor.indexOf("private fun handleDataChannelMessage(");
+  const end = monitor.indexOf("private suspend fun executeDataChannelCommand", start);
+  const body = monitor.slice(start, end);
+  const ack = body.indexOf('.put("ok",true)');
+  const telemetry = body.indexOf("sendTelemetry()");
+  assert.ok(ack >= 0 && telemetry > ack, "State broadcast must follow successful command ACK");
+  assert.match(body, /name == "torch" \|\| name == "camera_stream" \|\| name == "microphone_stream"/);
+});
+
+test("39 Torch OFF is idempotent and always targets the same rear flash camera that was enabled", () => {
+  const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
+  const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
+  const body = monitor.slice(start, end);
+  assert.match(body, /if \(!enabled\) torchCameraId \?: return "ライトはOFFです\."/);
+  assert.match(body, /manager\.setTorchMode\(targetId, enabled\)/);
+  assert.match(body, /torchCameraId = if \(enabled\) targetId else null/);
+});
