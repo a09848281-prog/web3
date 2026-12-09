@@ -150,8 +150,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 509/);
-  assert.match(androidBuild, /versionName = "3\.6\.3"/);
+  assert.match(androidBuild, /versionCode = 512/);
+  assert.match(androidBuild, /versionName = "3\.8\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -640,7 +640,7 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("Web client and Pages artifact versions are v3.6.3", () => {
   assert.equal(config.appVersion, "3.6.3");
-  assert.match(workflow, /web3-pages-v3-6-3/);
+  assert.match(workflow, /web3-pages-v3-8-1-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
