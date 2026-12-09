@@ -151,7 +151,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 511/);
-  assert.match(androidBuild, /versionName = "3\.7\.0"/);
+  assert.match(androidBuild, /versionName = "3\.8\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -385,7 +385,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.7\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -471,7 +471,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.7\.0/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.0/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
