@@ -393,3 +393,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 
 .mediaStreamToggles{margin-top:8px}
 .mediaStreamToggles button{min-height:40px}
+
+.mediaStreamToggles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.mediaStreamToggles button{min-width:0;min-height:42px;padding:8px 5px;font-size:12px;border:1px solid #d7e1ef;background:#f7f9fc;color:#294769}
+.mediaStreamToggles button.active{border-color:#efc5c9;background:#fff0f1;color:#a72f43}
+.mediaStreamHint{margin:3px 0 9px;line-height:1.45}
+.micPermissionState{line-height:1.5}
+@media(max-width:420px){.mediaStreamToggles button{font-size:11px;padding:7px 3px}}
