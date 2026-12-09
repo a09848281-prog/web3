@@ -2889,6 +2889,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     } else {
       restoreRemotePlayback();
+      const rewindTrack = S.remoteVideoStream?.getVideoTracks().find(track => track.readyState === "live");
+      if (S.pc && rewindTrack) startRewindCapture(rewindTrack);
       if (S.motion.enabled) startMotionDetection();
       if (S.keepAwakeWanted && S.pc && S.pc.connectionState === "connected") {
         enableScreenWakeLock().catch(() => {});
