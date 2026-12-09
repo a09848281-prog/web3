@@ -1884,6 +1884,7 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   $("cameraFacing").textContent="カメラ "+(d.cameraFacing||"不明");
   S.flashAvailable=d.flashAvailable===true;
   S.torchEnabled=d.flashEnabled===true;
+  updateLiveActionLabels();
   $("torch").disabled=!S.flashAvailable||!S.control||S.control.readyState!=="open";
   $("torch").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライトをOFF":"ライトをON");
   $("flashState").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライト ON":"ライト OFF");
@@ -2307,7 +2308,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && S.fullscreenFallback) {
       S.fullscreenFallback=false;
-      $("videoPane").classList.remove("fullscreen-fallback");
+      $("liveStage").classList.remove("fullscreen-fallback");
       document.body.classList.remove("fullscreen-open");
       updateFullscreenButton();
       restoreRemotePlayback();
