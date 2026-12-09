@@ -1,11 +1,24 @@
-# Bookmarklet
+# Remote Camera Web3 Bookmarklet
 
-1. Open this file and copy the complete one-line JavaScript from `bookmarklet.txt`.
-2. Create a new browser bookmark.
-3. Set the bookmark name to **Remote Camera**.
-4. Paste the copied code into the bookmark URL / address field.
-5. Open any ordinary web page and activate the bookmark.
+## 登録方法
 
-The bookmarklet opens a draggable, resizable panel in the bottom-right. Drag its title bar to move it, use the browser resize handle to change its size, and press **Esc** or × to close. It contains no token and does not start the camera automatically.
+1. [bookmarklet.txt](./bookmarklet.txt) を開き、先頭から末尾までの1行をコピーします。
+2. Safari / Chrome で新しいブックマークを作成します。
+3. 名前を **Remote Camera Web3** にします。
+4. ブックマークのURL欄へ、コピーした `javascript:` から始まるコードを貼り付けます。
+5. 任意のHTTPSページを開いてブックマークを実行します。
 
-A host page may block the iframe through CSP or frame restrictions. In that case, open the GitHub Pages app in a separate tab. iPad Safari may treat bookmarklet execution differently from desktop browsers.
+## 操作
+
+- **ドラッグ**：タイトルバーをドラッグして移動します。タッチ操作にも対応します。
+- **↗**：Web3をトップレベルの別タブで開きます。
+- **↻**：Web3画面を再読み込みします。
+- **□**：画面いっぱいに拡大します。再度押すと元のサイズへ戻ります。
+- **− / ▢**：パネルを最小化／復元します。
+- **× / Esc**：パネルを閉じます。再度ブックマークを実行しても閉じられます。
+
+## iPad Safari の注意
+
+外部サイト上のiframeでは、Safariのプライバシー制限により、通常タブと保存データ領域・カメラ権限が共有されない場合があります。ペアリング済み端末が表示されない、カメラやマイクが起動しない、GASの応答が届かない場合は、**↗ 別タブで開く** を使用してください。
+
+埋め込み元サイトがCSP等でiframeを拒否する場合も別タブ表示を使用してください。ブックマークレットはカメラ接続を自動開始せず、接続操作はWeb3画面でユーザーが行います。
