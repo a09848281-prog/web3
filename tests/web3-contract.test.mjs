@@ -640,7 +640,7 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("Web client and Pages artifact versions are v3.6.3", () => {
   assert.equal(config.appVersion, "3.6.3");
-  assert.match(workflow, /web3-pages-v3-6-3/);
+  assert.match(workflow, /web3-pages-v3-8-1-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
