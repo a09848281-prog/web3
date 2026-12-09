@@ -226,14 +226,16 @@ class MonitorService : Service() {
         if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
             !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
             gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         val startAt = intent.getLongExtra(EXTRA_SCHEDULED_START_AT_MS, 0L)
         val runSeconds = intent.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0)
         if (startAt <= 0L || runSeconds !in 1..86400) {
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -257,7 +259,7 @@ class MonitorService : Service() {
             Log.e("RemoteCameraService", "Scheduled alarm registration failed", error)
             MonitorScheduleAlarms.cancel(this)
             prefs.edit().putBoolean("monitoringEnabled", false)
-                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
