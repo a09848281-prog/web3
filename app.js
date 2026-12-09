@@ -258,64 +258,48 @@ async function setYouTubeAudioSend(enabled) {
   if (!S.pc || S.pc.connectionState !== "connected") throw Error("先にAndroidとP2P接続してください。");
   if (S.pttActive) ptt(false);
   const sender = audio.sender || S.pc.getSenders().find(item => item.track && item.track.kind === "audio");
-  const originalTrack = audio.originalTrack || S.mic?.getAudioTracks().find(track => track.readyState === "live");
-  if (!sender || !originalTrack) throw Error("iPadの送信用マイクトラックが見つかりません。再接続してください。");
-  let stream;
+  const track = audio.originalTrack || S.mic?.getAudioTracks().find(item => item.readyState === "live");
+  if (!sender || !track || track.readyState !== "live") throw Error("iPadの送信用マイクトラックがありません。P2P接続し直してください。");
+
   let processingWarning = false;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false
-    });
-  } catch (error) {
-    if (["NotAllowedError", "PermissionDeniedError", "SecurityError"].includes(error.name)) {
-      throw Error("マイク権限がありません。Safariのマイク設定を許可してください。");
+  if (typeof track.applyConstraints === "function") {
+    try {
+      await track.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    } catch (error) {
+      processingWarning = true;
+      console.warn("Could not disable microphone audio processing; continuing with current track constraints", error);
     }
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  } else {
     processingWarning = true;
   }
-  const track = stream.getAudioTracks()[0];
-  if (!track) {
-    stream.getTracks().forEach(item => item.stop());
-    throw Error("iPadのマイク音声を取得できませんでした。");
+
+  if (!S.pc || S.pc.connectionState !== "connected" || track.readyState !== "live") {
+    try { await track.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); } catch (_) {}
+    throw Error("音声送信の準備中にRTC接続またはマイクが終了しました。");
   }
-  try {
-    await sender.replaceTrack(track);
-  } catch (error) {
-    stream.getTracks().forEach(item => item.stop());
-    throw Error("Androidへの音声経路を切り替えられませんでした: " + (error.message || "RTC replaceTrack failed"));
-  }
-  track.enabled = true;
-  audio.stream = stream;
   audio.sender = sender;
-  audio.originalTrack = originalTrack;
+  audio.originalTrack = track;
   audio.sending = true;
+  track.enabled = true;
   S.remoteAudioTracks.forEach(remoteTrack => { remoteTrack.enabled = false; });
-  track.addEventListener("ended", () => {
-    if (audio.sending && audio.stream === stream) {
-      stopYouTubeAudioSend(true).catch(error => console.warn("YouTube audio route cleanup failed", error));
-    }
-  }, { once: true });
   updateYouTubeUi(processingWarning
-    ? "Androidへ音声送信中（マイク集音）。端末側の音声処理が残る可能性があります。"
-    : "Androidへ音声送信中。iPad本体スピーカーの音をマイクで集音する方式です。");
+    ? "音声送信中（iPadマイク集音）。Safariが音声処理設定を変更できず、音質が変わる場合があります。"
+    : "音声送信中（iPad本体スピーカーをマイクで集音）。周囲の音も混ざる場合があります。");
   return true;
 }
 
-async function stopYouTubeAudioSend(restoreTrack = true) {
+async function stopYouTubeAudioSend() {
   const audio = S.youtubeAudio;
-  if (!audio.sending && !audio.stream) {
-    updateYouTubeUi();
-    return true;
-  }
-  if (restoreTrack && S.pc && audio.sender && audio.originalTrack) {
-    try {
-      await audio.sender.replaceTrack(audio.originalTrack);
-    } catch (error) {
-      updateYouTubeUi("音声経路の復旧に失敗しました。再接続してください: " + (error.message || "replaceTrack failed"));
-      throw error;
+  if (audio.originalTrack) {
+    audio.originalTrack.enabled = false;
+    if (typeof audio.originalTrack.applyConstraints === "function") {
+      try {
+        await audio.originalTrack.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+      } catch (error) {
+        console.debug("Could not restore microphone audio processing constraints", error);
+      }
     }
   }
-  audio.stream?.getTracks().forEach(track => { try { track.stop(); } catch (_) {} });
   audio.stream = null;
   audio.sending = false;
   audio.sender = null;
