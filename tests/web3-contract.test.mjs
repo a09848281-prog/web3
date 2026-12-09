@@ -385,7 +385,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8.2/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8\.3/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -588,7 +588,8 @@ test("Rear torch selection follows Web2 first rear flash camera", () => {
 });
 test("Adaptive quality does not treat missing RTC stats as good network", () => {
   assert.match(app, /const hasRtt = Number\.isFinite\(rttMs\)/);
-  assert.match(app, /const good = \(hasRtt \|\| hasLoss\)/);
+  assert.match(app, /const hasFps = Number\.isFinite/);
+  assert.match(app, /const good = !bad && networkGood && fpsGood/);
 });
 test("Automatic FPS cannot exceed user selected FPS", () => {
   assert.match(app, /fps: Math\.min\(userFps, tier\.fps\)/);
