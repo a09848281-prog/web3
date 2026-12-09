@@ -549,7 +549,7 @@ test("Bookmarklet source parses and has cleanup, mobile controls, and top-level 
   assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
 test("Pairing QR supports a normal HTTPS query URL and legacy URL fragments", () => {
-  assert.match(mainActivity, /web3\/\?pair=/);
+  assert.ok(mainActivity.includes('AppConfig.WEB_APP_URL + "?pair="'));
   assert.match(app, /url\.searchParams\.get\("pair"\)/);
   assert.match(app, /url\.hash\.startsWith\("#pair="\)/);
 });
