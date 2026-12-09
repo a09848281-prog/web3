@@ -28,7 +28,9 @@ const S = {
   followMap: true,
   locationRefreshTimer: null,
   deviceTelemetry: null,
-  deviceDiagnostics: null, control: null, statsTimer: null, reconnectTimer: null, reconnectDueAt: 0, reconnectAttempts: 0, autoReconnectEnabled: false, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false, handshakeTimer: null,
+  deviceDiagnostics: null, control: null, statsTimer: null, reconnectTimer: null, reconnectDueAt: 0, reconnectAttempts: 0, autoReconnectEnabled: false, everConnected: false, torchEnabled: false, androidCameraEnabled: true, androidMicrophoneEnabled: true,
+  mediaToggleBusy: { camera: false, microphone: false },
+  reservationTimer: null, fullscreenFallback: false, handshakeTimer: null,
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   motion: { enabled: false, sensitivity: 3, timer: null, previous: null, streak: 0, lastEventAt: 0, sendingDevices: new Set(), retryTimer: null },
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
@@ -68,6 +70,12 @@ function prepareAudioOutput() {
 
 function attachRemoteAudio() {
   const tracks = S.remoteAudioTracks.filter(track => track.readyState === "live");
+  if (!S.androidMicrophoneEnabled) {
+    $("audioState").textContent = "Androidマイク送信 OFF";
+    stopAudioMeter();
+    $("audioLevelText").textContent = "マイクOFF";
+    return;
+  }
   if (!tracks.length) {
     $("audioState").textContent = "Androidマイク待機中";
     stopAudioMeter();
@@ -441,6 +449,96 @@ function stopPttSafetyTimer() {
   S.pttTimeout = null;
 }
 
+
+function updateTorchUi(errorMessage = "") {
+  $("torch").disabled = !S.flashAvailable || !S.pc || S.control?.readyState !== "open";
+  $("torch").textContent = !S.flashAvailable ? "ライト非対応" : (S.torchEnabled ? "🔦 ライトをOFF" : "🔦 ライトをON");
+  $("torch").classList.toggle("active", S.torchEnabled);
+  $("flashState").textContent = errorMessage
+    ? "ライトエラー: " + errorMessage
+    : (!S.flashAvailable ? "ライト非対応" : (S.torchEnabled ? "ライト ON" : "ライト OFF"));
+}
+
+function updateAndroidMediaButtons() {
+  const ready = !!S.pc && S.control?.readyState === "open";
+  $("cameraStreamToggle").disabled = !ready || S.mediaToggleBusy.camera;
+  $("microphoneStreamToggle").disabled = !ready || S.mediaToggleBusy.microphone;
+  $("cameraStreamToggle").textContent = S.androidCameraEnabled ? "📷 Androidカメラ OFF" : "📷 Androidカメラ ON";
+  $("microphoneStreamToggle").textContent = S.androidMicrophoneEnabled ? "🎙 Androidマイク OFF" : "🎙 Androidマイク ON";
+  $("cameraStreamToggle").classList.toggle("active", !S.androidCameraEnabled);
+  $("microphoneStreamToggle").classList.toggle("active", !S.androidMicrophoneEnabled);
+  $("camera").disabled = !ready || !S.androidCameraEnabled;
+}
+
+function applyAndroidMediaState(cameraEnabled, microphoneEnabled) {
+  if (typeof cameraEnabled === "boolean" && cameraEnabled !== S.androidCameraEnabled) {
+    S.androidCameraEnabled = cameraEnabled;
+    if (!cameraEnabled) {
+      stopVideoWatchdog();
+      stopRewindCapture();
+      stopMotionDetection("Androidカメラ OFF");
+      $("videoState").textContent = "Androidカメラ OFF";
+      $("rewindStatus").textContent = "AndroidカメラがOFFのため一時記録を停止しています。";
+    } else if (S.pc && S.pc.connectionState === "connected") {
+      $("videoState").textContent = "映像再開中";
+      startVideoWatchdog(S.pc);
+      const track = S.remoteVideoStream?.getVideoTracks().find(item => item.readyState === "live");
+      if (track) startRewindCapture(track);
+      if (S.motion.enabled) startMotionDetection();
+    }
+  }
+  if (typeof microphoneEnabled === "boolean" && microphoneEnabled !== S.androidMicrophoneEnabled) {
+    S.androidMicrophoneEnabled = microphoneEnabled;
+    if (!microphoneEnabled) {
+      stopAudioMeter();
+      $("audioLevelText").textContent = "マイクOFF";
+      $("audioLevel").value = "0";
+      $("audioState").textContent = "Androidマイク送信 OFF";
+    } else if (S.remoteAudioMuted) {
+      $("audioState").textContent = "Android音声 OFF（このWeb端末のみ）";
+    } else {
+      attachRemoteAudio();
+    }
+  }
+  updateAndroidMediaButtons();
+}
+
+async function setAndroidCameraEnabled(enabled) {
+  if (S.mediaToggleBusy.camera) return;
+  if (!S.pc || S.control?.readyState !== "open") return toast("先にAndroidと接続してください。");
+  const wanted = enabled === true;
+  S.mediaToggleBusy.camera = true;
+  updateAndroidMediaButtons();
+  try {
+    const message = await command("camera_stream", { enabled: wanted });
+    applyAndroidMediaState(wanted, S.androidMicrophoneEnabled);
+    toast(message || (wanted ? "AndroidカメラをONにしました。" : "AndroidカメラをOFFにしました。"));
+  } catch (error) {
+    toast("Androidカメラを変更できません: " + error.message);
+  } finally {
+    S.mediaToggleBusy.camera = false;
+    updateAndroidMediaButtons();
+  }
+}
+
+async function setAndroidMicrophoneEnabled(enabled) {
+  if (S.mediaToggleBusy.microphone) return;
+  if (!S.pc || S.control?.readyState !== "open") return toast("先にAndroidと接続してください。");
+  const wanted = enabled === true;
+  S.mediaToggleBusy.microphone = true;
+  updateAndroidMediaButtons();
+  try {
+    const message = await command("microphone_stream", { enabled: wanted });
+    applyAndroidMediaState(S.androidCameraEnabled, wanted);
+    toast(message || (wanted ? "Androidマイク送信をONにしました。" : "Androidマイク送信をOFFにしました。"));
+  } catch (error) {
+    toast("Androidマイクを変更できません: " + error.message);
+  } finally {
+    S.mediaToggleBusy.microphone = false;
+    updateAndroidMediaButtons();
+  }
+}
+
 function getLocalMicTrack() {
   return S.mic?.getAudioTracks().find(track => track.readyState === "live") || null;
 }
@@ -639,6 +737,10 @@ function startVideoWatchdog(peer) {
   let previousCurrentTime = -1;
   const markFrame = () => {
     if (S.pc !== peer) return;
+    if (!S.androidCameraEnabled) {
+      $("videoState").textContent = "Androidカメラ OFF";
+      return;
+    }
     S.hasReceivedVideoFrame = true;
     S.lastVideoFrameAt = Date.now();
     $("videoState").textContent = "映像受信中";
@@ -653,6 +755,10 @@ function startVideoWatchdog(peer) {
   }
   S.videoWatchdogTimer = setInterval(() => {
     if (S.pc !== peer || peer.connectionState !== "connected" || document.hidden) return;
+    if (!S.androidCameraEnabled) {
+      $("videoState").textContent = "Androidカメラ OFF";
+      return;
+    }
     if (!S.videoUsesFrameCallback && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
       if (video.currentTime > previousCurrentTime + 0.015) {
         previousCurrentTime = video.currentTime;
@@ -1501,7 +1607,9 @@ function setControlsEnabled(enabled) {
   $("connect").disabled = !enabled || !!S.pc || S.connecting;
   $("disconnect").disabled = !S.pc;
   $("torch").disabled = !S.pc || !S.control || S.control.readyState !== "open" || !S.flashAvailable;
-  $("camera").disabled = !enabled || !S.pc;
+  $("camera").disabled = !enabled || !S.pc || !S.androidCameraEnabled;
+  updateAndroidMediaButtons();
+  updateTorchUi();
   $("ptt").disabled = !S.pc || !getLocalMicTrack();
   $("remoteMute").disabled = !enabled || !S.pc || !S.control || S.control.readyState !== "open";
   $("pttLock").disabled = !enabled || !S.pc || !getLocalMicTrack();
@@ -1669,6 +1777,8 @@ async function connect(automatic = false) {
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       updateMicPermissionUi();
+      updateAndroidMediaButtons();
+      updateTorchUi();
       $("keepAwake").disabled = false;
       if (S.keepAwakeWanted && !S.wakeLock) enableScreenWakeLock().catch(() => {});
     };
@@ -1677,6 +1787,8 @@ async function connect(automatic = false) {
       $("diagnostics").disabled = true;
       $("torch").disabled = true;
       $("remoteMute").disabled = true;
+      updateAndroidMediaButtons();
+      updateTorchUi();
       $("pttLock").disabled = true;
       if (S.pttActive) ptt(false);
       S.pttLocked = false;
@@ -1973,6 +2085,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   $("disconnect").disabled = true;
   $("camera").disabled = true;
   $("torch").disabled = true;
+  updateAndroidMediaButtons();
+  updateTorchUi();
   $("diagnostics").disabled = true;
   $("remoteMute").disabled = true;
   $("ptt").disabled = true;
@@ -2173,9 +2287,8 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   $("cameraFacing").textContent="カメラ "+(d.cameraFacing||"不明");
   S.flashAvailable=d.flashAvailable===true;
   S.torchEnabled=d.flashEnabled===true;
-  $("torch").disabled=!S.flashAvailable||!S.control||S.control.readyState!=="open";
-  $("torch").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライトをOFF":"ライトをON");
-  $("flashState").textContent=d.flashError?("ライトエラー: "+d.flashError):(!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライト ON":"ライト OFF"));
+  updateTorchUi(d.flashError || "");
+  applyAndroidMediaState(d.cameraEnabled, d.microphoneEnabled);
   if(d.microphoneMode){
     const modes={ambient:"環境音重視",balanced:"バランス",voice:"声重視"};
     $("audioState").textContent="Androidマイク・"+(modes[d.microphoneMode]||d.microphoneMode);
@@ -2530,10 +2643,6 @@ async function reserveConnection(){
  if(!S.device)throw Error("先にAndroid端末をペアリングしてください。");
  const input=$("reserveAt").value;const when=new Date(input).getTime();
  if(!Number.isFinite(when)||when<Date.now()+15000)throw Error("15秒以上先の日時を指定してください。");
- // Request microphone permission during the user gesture; no track is kept while waiting.
- if(!navigator.mediaDevices?.getUserMedia)throw Error("このブラウザーではマイクを利用できません。");
- const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
- stream.getTracks().forEach(track=>track.stop());
  storageSet(RESERVATION_KEY,JSON.stringify({deviceId:S.device.deviceId,when}));
  refreshReservationUi();toast("接続予約を保存しました。予約時刻にこのWeb画面が動作している必要があります。");
 }
@@ -2768,12 +2877,24 @@ document.addEventListener("DOMContentLoaded", async () => {
       if ($("deviceInfoDialog").open) renderDeviceInfo();
     }
   }).catch(e=>toast(e.message)));
-  $("torch").addEventListener("click",()=>{
-    const wanted=!S.torchEnabled;$("torch").disabled=true;
-    command("torch",{enabled:wanted}).then(()=>{S.torchEnabled=wanted;})
-      .catch(error=>{toast("ライトを変更できません: "+error.message);$("flashState").textContent="ライトエラー: "+error.message;})
-      .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
+  $("torch").addEventListener("click", async () => {
+    if (!S.flashAvailable || !S.pc || S.control?.readyState !== "open") return;
+    const wanted = !S.torchEnabled;
+    $("torch").disabled = true;
+    try {
+      await command("torch", { enabled: wanted });
+      S.torchEnabled = wanted;
+      updateTorchUi();
+      toast(wanted ? "ライトをONにしました。" : "ライトをOFFにしました。");
+    } catch (error) {
+      updateTorchUi(error.message);
+      toast("ライトを変更できません: " + error.message);
+    } finally {
+      updateTorchUi();
+    }
   });
+  $("cameraStreamToggle").addEventListener("click", () => setAndroidCameraEnabled(!S.androidCameraEnabled));
+  $("microphoneStreamToggle").addEventListener("click", () => setAndroidMicrophoneEnabled(!S.androidMicrophoneEnabled));
   $("rewind10").addEventListener("click", () => selectRewindOffset(10));
   $("rewind30").addEventListener("click", () => selectRewindOffset(30));
   $("rewind60").addEventListener("click", () => selectRewindOffset(60));
@@ -2817,6 +2938,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("sessionDuration").textContent = "未接続";
   updateFullscreenButton();
   updateMicPermissionUi();
+  updateAndroidMediaButtons();
+  updateTorchUi();
   const storedVolume = storageGet("rc_receive_volume_v1");
   setReceiveVolume(storedVolume === null ? 70 : Number(storedVolume), false);
   $("remoteVideo").style.objectFit = "contain";
