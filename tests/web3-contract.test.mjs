@@ -7,6 +7,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
 const gas = read("../gas/Code.gs");
 const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const scheduleReceiver = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorScheduleReceiver.kt");
 const motionCamera = read("../android/app/src/main/java/jp/a09848281/remotecamera/MotionMonitorCamera.kt");
 const html = read("../index.html");
 const bookmarklet = read("../bookmarklet/bookmarklet.txt");
@@ -150,8 +151,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 512/);
-  assert.match(androidBuild, /versionName = "3\.8\.1"/);
+  assert.match(androidBuild, /versionCode = 513/);
+  assert.match(androidBuild, /versionName = "3\.8\.2"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -164,7 +165,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.3"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.2"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -384,7 +385,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.3/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8.2/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -470,7 +471,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.3/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.2/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -491,15 +492,16 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA visible branding and local asset cache versions match public config", () => {
-  const version = config.appVersion;
-  assert.equal(version, "3.6.3");
-  assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
-  assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
+test("PWA visible release branding and local asset cache versions use package version", () => {
+  const release = JSON.parse(read("../package.json")).version;
+  assert.equal(release, "3.8.2");
+  assert.equal(config.appVersion, "3.6.3"); // GAS API compatibility version, not the UI release.
+  assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
+  assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
-    assert.ok(html.includes(`./${asset}?v=${version}`), `${asset} must use the current app version for cache busting`);
+    assert.ok(html.includes(`./${asset}?v=${release}`), `${asset} must use the current release for cache busting`);
   }
-  assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${version}`));
+  assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${release}`));
 });
 
 
@@ -554,11 +556,13 @@ test("APK QR sharing uses FileProvider and URI read permission", () => {
   assert.match(mainActivity, /Intent\.ACTION_SEND/);
   assert.match(read("../android/app/src/main/AndroidManifest.xml"), /androidx\.core\.content\.FileProvider/);
 });
-test("Scheduled monitoring is service-owned, not tied to the Activity coroutine", () => {
-  assert.match(mainActivity, /ACTION_SCHEDULE/);
-  assert.match(monitor, /ACTION_SCHEDULE/);
-  assert.match(monitor, /armScheduledStart/);
-  assert.match(monitor, /scheduledEnd/);
+test("Scheduled monitoring uses separate wake-up alarms for start and end", () => {
+  assert.match(mainActivity, /MonitorScheduleAlarms\.schedule\(this, startAt, endAt\)/);
+  assert.match(scheduleReceiver, /setAlarmClock/);
+  assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
+  assert.match(scheduleReceiver, /ACTION_SCHEDULE_START/);
+  assert.match(scheduleReceiver, /ACTION_SCHEDULE_END/);
+  assert.doesNotMatch(monitor, /armScheduledStart/);
 });
 
 
@@ -638,11 +642,47 @@ test("Network handover only releases the matching stale session", () => {
 test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
-test("Web client and Pages artifact versions are v3.6.3", () => {
+test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.6.3");
-  assert.match(workflow, /web3-pages-v3-8-1-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(JSON.parse(read("../package.json")).version, "3.8.2");
+  assert.match(workflow, /web3-pages-v3-8-2-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /cp -R preview-v3\.8\.2 dist\/preview-v3\.8\.2/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointermove", moveViewerPan\)/);
+});
+
+
+test("Live video overlay includes touch sliders and direct control buttons", () => {
+  const paneStart = html.indexOf('id="videoPane"');
+  const paneEnd = html.indexOf('</div>', html.indexOf('id="liveOverlay"', paneStart));
+  const pane = html.slice(paneStart, paneEnd);
+  for (const id of ["liveOverlay", "zoom", "fps", "receiveVolume", "livePtt", "liveTorch"]) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+  assert.match(pane, /class="liveOverlay"/);
+  assert.match(html, /id="fps" type="range" min="10" max="60"/);
+  assert.match(app, /\$\("livePtt"\)\.addEventListener\("pointerdown"/);
+  assert.match(app, /\$\("liveTorch"\)\.addEventListener\("click"/);
+  assert.match(read("../app.css"), /\.liveOverlayControls\{[^}]*overflow-x:auto/s);
+});
+
+test("FPS recovery calculates packet loss from the latest stats interval", () => {
+  assert.match(app, /videoPacketsReceived: packets/);
+  assert.match(app, /videoPacketsLost: lost/);
+  assert.match(app, /const receivedDelta = previousStats \? Math\.max\(0, packets - previousStats\.videoPacketsReceived\)/);
+  assert.match(app, /const lostDelta = previousStats \? Math\.max\(0, lost - previousStats\.videoPacketsLost\)/);
+  assert.match(app, /fps: 10, label: "低負荷 360p・10FPS"/);
+});
+
+test("Exact schedules require permission and are restored after restart events", () => {
+  assert.match(scheduleReceiver, /AlarmManager\.RTC_WAKEUP/);
+  assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
+  assert.match(scheduleReceiver, /Intent\.ACTION_BOOT_COMPLETED/);
+  assert.match(scheduleReceiver, /Intent\.ACTION_TIME_CHANGED/);
+  assert.match(mainActivity, /ACTION_REQUEST_SCHEDULE_EXACT_ALARM/);
+  assert.match(mainActivity, /completePendingExactAlarmSchedule/);
+  assert.match(read("../android/app/src/main/AndroidManifest.xml"), /SCHEDULE_EXACT_ALARM/);
+  assert.match(read("../android/app/src/main/AndroidManifest.xml"), /RECEIVE_BOOT_COMPLETED/);
 });

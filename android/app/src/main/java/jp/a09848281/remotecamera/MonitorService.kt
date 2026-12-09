@@ -71,7 +71,6 @@ class MonitorService : Service() {
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
     private var pollJob: Job? = null
     private var runLimitJob: Job? = null
-    private var scheduledStartJob: Job? = null
     private var latestStartId: Int = 0
     private var locationJob: Job? = null
     private var afterSeq = 0
@@ -158,23 +157,22 @@ class MonitorService : Service() {
         pollIntervalSeconds = requestedPoll.coerceIn(AppConfig.MIN_POLL_SECONDS,AppConfig.MAX_POLL_SECONDS).toLong()
         prefs.edit().putInt("pollIntervalSeconds",pollIntervalSeconds.toInt()).apply()
         if (intent == null) {
-            val savedStartAt = prefs.getLong("scheduledStartAtMs", 0L)
-            if (savedStartAt > 0L) {
+            val savedEndAt = prefs.getLong("scheduledEndAtMs", 0L)
+            if (savedEndAt > 0L) {
                 try {
                     startMonitoringForeground("監視予約を復元中")
-                    armScheduledStart(savedStartAt, prefs.getInt("runDurationSeconds", 0))
+                    MonitorScheduleAlarms.restore(this)
                     return START_STICKY
                 } catch (error: Exception) {
-                    Log.e("RemoteCameraService", "Could not restore scheduled monitoring", error)
-                    prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+                    Log.e("RemoteCameraService", "Could not restore scheduled alarms", error)
+                    prefs.edit().putBoolean("monitoringEnabled", false)
+                        .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
             }
         }
         if (action == ACTION_START) {
-            scheduledStartJob?.cancel()
-            scheduledStartJob = null
             prefs.edit().remove("scheduledStartAtMs").apply()
             val runSeconds = intent?.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0) ?: 0
             val editor = prefs.edit()
@@ -246,48 +244,22 @@ class MonitorService : Service() {
             .putInt("pollIntervalSeconds", pollSeconds)
             .putBoolean("monitoringEnabled", true)
             .putLong("scheduledStartAtMs", startAt)
+            .putLong("scheduledEndAtMs", startAt + runSeconds * 1000L)
             .putInt("runDurationSeconds", runSeconds)
             .remove("runDeadlineAtMs")
             .apply()
         try {
+            MonitorScheduleAlarms.schedule(this, startAt, startAt + runSeconds * 1000L)
             startMonitoringForeground("監視予約中：開始時刻まで待機")
-            armScheduledStart(startAt, runSeconds)
-            notifyState("予約を保存しました。アプリ画面を閉じてもサービスが開始時刻を管理します。")
+            notifyState("予約を保存しました。開始・終了はAndroidのアラームで管理します。")
             return START_STICKY
         } catch (error: Exception) {
-            Log.e("RemoteCameraService", "Scheduled foreground startup failed", error)
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            Log.e("RemoteCameraService", "Scheduled alarm registration failed", error)
+            MonitorScheduleAlarms.cancel(this)
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
-        }
-    }
-
-    private fun armScheduledStart(startAt: Long, runSeconds: Int) {
-        scheduledStartJob?.cancel()
-        scheduledStartJob = scope.launch {
-            while (isActive && prefs.getBoolean("monitoringEnabled", false)) {
-                val remaining = startAt - System.currentTimeMillis()
-                if (remaining <= 0L) break
-                delay(minOf(1000L, remaining))
-            }
-            if (!isActive || !prefs.getBoolean("monitoringEnabled", false)) return@launch
-            val scheduledEnd = startAt + runSeconds * 1000L
-            val remainingMs = scheduledEnd - System.currentTimeMillis()
-            if (remainingMs <= 0L) {
-                notifyState("予約時間が過ぎたため監視を開始せず終了しました")
-                stopMonitoringNow(latestStartId)
-                return@launch
-            }
-            val remainingSeconds = ((remainingMs + 999L) / 1000L).coerceAtMost(86400L).toInt()
-            prefs.edit().remove("scheduledStartAtMs").apply()
-            notifyState("予約時刻になりました。監視を開始します。")
-            val startIntent = Intent(this@MonitorService, MonitorService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_GAS_URL, gasUrl)
-                putExtra(EXTRA_POLL_INTERVAL_SECONDS, prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt()))
-                putExtra(EXTRA_RUN_DURATION_SECONDS, remainingSeconds)
-            }
-            onStartCommand(startIntent, 0, latestStartId)
         }
     }
 
@@ -367,9 +339,8 @@ class MonitorService : Service() {
     }
 
     private fun stopMonitoringNow(startId: Int) {
-        scheduledStartJob?.cancel()
-        scheduledStartJob = null
-        prefs.edit().remove("scheduledStartAtMs").apply()
+        MonitorScheduleAlarms.cancel(this)
+        prefs.edit().remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
         runLimitJob?.cancel()
         runLimitJob = null
         pollJob?.cancel()
@@ -1338,7 +1309,6 @@ class MonitorService : Service() {
     override fun onDestroy() {
         networkChangeJob?.cancel()
         networkRecoveryJob?.cancel()
-        scheduledStartJob?.cancel()
         try {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { manager.unregisterNetworkCallback(it) }

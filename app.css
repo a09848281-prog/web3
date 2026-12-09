@@ -366,3 +366,17 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 /* v3.6.3: drag-to-pan viewer zoom */
 .videoPane.zoomActive{touch-action:none;cursor:grab}
 .videoPane.zoomDragging #remoteVideo{cursor:grabbing;transition:none!important;user-select:none}
+
+/* v3.8.2: direct touch controls inside the live video frame. */
+.liveOverlay{position:absolute;z-index:6;left:10px;right:10px;bottom:42px;pointer-events:none;max-width:100%;overflow:hidden}
+.liveOverlayControls{display:flex;align-items:flex-end;gap:9px;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:8px 9px;border:1px solid #ffffff30;border-radius:12px;background:rgba(7,17,31,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);pointer-events:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.liveRange{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px;flex:0 0 125px;min-width:115px;margin:0;color:#fff;font-size:11px;font-weight:750}
+.liveRange output{color:#fff;font-variant-numeric:tabular-nums}
+.liveRange input{grid-column:1 / -1;width:100%;min-height:28px;height:28px;margin:0;padding:0;border:0;background:transparent;accent-color:#8eb5ff;touch-action:pan-x}
+.liveAction{flex:0 0 auto;min-height:36px;padding:7px 10px;border:1px solid #ffffff38;border-radius:9px;background:#f3f6fa;color:#24334c;font-size:11px;white-space:nowrap}
+.livePtt{background:#d94353;color:#fff;border-color:#f7a8b3}
+.livePtt.active{background:#8e2935;color:#fff}
+#liveTorch.active{background:#ffc34d;color:#472b06;border-color:#ffd98a}
+.liveOverlayControls input:focus-visible{outline:2px solid #b7d2ff;outline-offset:2px}
+@media(max-width:560px){.liveOverlay{left:5px;right:5px;bottom:39px}.liveOverlayControls{gap:7px;padding:7px}.liveRange{flex-basis:112px;min-width:105px}.liveAction{padding:6px 8px}}
+.videoPane.zoomActive .liveOverlay{cursor:default}

@@ -181,6 +181,18 @@ function stopPttSafetyTimer() {
   S.pttTimeout = null;
 }
 
+function updateLiveActionLabels() {
+  const livePtt = $("livePtt");
+  if (livePtt) {
+    livePtt.classList.toggle("active", S.pttActive);
+    livePtt.textContent = S.pttActive ? "🎙 送話中…" : "🎙 押して話す";
+  }
+  const liveTorch = $("liveTorch");
+  if (liveTorch) {
+    liveTorch.classList.toggle("active", S.torchEnabled);
+    liveTorch.textContent = S.torchEnabled ? "🔦 ライト OFF" : "🔦 ライト ON";
+  }
+}
 function ptt(enabled) {
   const track = S.mic && S.mic.getAudioTracks()[0];
   if (!track) return false;
@@ -211,6 +223,7 @@ function ptt(enabled) {
   }
   $("ptt").classList.toggle("active", next);
   $("ptt").textContent = next ? "🎙 送話中…" : "🎙 押している間だけ話す";
+  updateLiveActionLabels();
   return true;
 }
 
@@ -622,7 +635,7 @@ function applyViewerZoom() {
 function beginViewerPan(event) {
   if (Number($("zoom").value) <= 100 || event.isPrimary === false) return;
   if (event.button !== undefined && event.button !== 0) return;
-  if (event.target && event.target.closest && event.target.closest("button")) return;
+  if (event.target && event.target.closest && event.target.closest("button, input, label")) return;
   S.zoomDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
     panX: S.zoomPanX, panY: S.zoomPanY };
   $("videoPane").classList.add("zoomDragging");
@@ -1195,8 +1208,11 @@ function setControlsEnabled(enabled) {
   $("connect").disabled = !enabled || !!S.pc || S.connecting;
   $("disconnect").disabled = !S.pc;
   $("torch").disabled = !S.pc || !S.control || S.control.readyState !== "open" || !S.flashAvailable;
+  $("liveTorch").disabled = $("torch").disabled;
+  $("livePtt").disabled = !S.pc || !S.mic;
   $("camera").disabled = !enabled || !S.pc;
   $("ptt").disabled = !S.pc || !S.mic;
+  updateLiveActionLabels();
   $("remoteMute").disabled = !enabled || !S.pc || !S.control || S.control.readyState !== "open";
   $("pttLock").disabled = !enabled || !S.pc || !S.mic;
   $("keepAwake").disabled = !enabled || !S.pc;
@@ -1820,7 +1836,11 @@ function renderDeviceInfo() {
   $("deviceInfoOutput").textContent = JSON.stringify(safe, null, 2);
 }
 
-function updateSliderLabels(){$("androidSpeakerVolumeValue").value=$("androidSpeakerVolume").value+"%";$("receiveVolumeValue").value=S.receiveVolume+"%";}
+function updateSliderLabels(){
+  $("androidSpeakerVolumeValue").value=$("androidSpeakerVolume").value+"%";
+  $("receiveVolumeValue").value=S.receiveVolume+"%";
+  $("fpsValue").value=String(Number($("fps").value)||24)+" FPS";
+}
 function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;}
  if(d.type==="ack"){
     $("networkSummary").textContent=d.message||(d.ok?"Android受信済み":"適用失敗");
@@ -1897,12 +1917,10 @@ function maybeAdaptQuality(rttMs, lossPercent) {
   if (S.adaptive.bad >= 2) nextTier = Math.max(0, S.adaptive.tier - 1);
   else if (S.adaptive.good >= 5) nextTier = Math.min(2, S.adaptive.tier + 1);
   if (nextTier === S.adaptive.tier || now - S.adaptive.lastChange < 10000) return;
-  S.adaptive.tier = nextTier;
-  S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = now;
   const tiers = [
-    { quality: "360", dataMode: "ultra", fps: 15, label: "低負荷 360p" },
-    { quality: "480", dataMode: "save", fps: 15, label: "節約 480p" },
-    { quality: "720", dataMode: "standard", fps: 24, label: "標準 720p" }
+    { quality: "360", dataMode: "ultra", fps: 10, label: "低負荷 360p・10FPS" },
+    { quality: "480", dataMode: "save", fps: 15, label: "節約 480p・15FPS" },
+    { quality: "720", dataMode: "standard", fps: 24, label: "標準 720p・24FPS" }
   ];
   const tier = tiers[nextTier];
   const userFps = Math.max(10, Math.min(60, Number($("fps").value) || 24));
@@ -1913,6 +1931,8 @@ function maybeAdaptQuality(rttMs, lossPercent) {
     adaptive: true
   };
   if (sendControl("adaptive_quality", payload)) {
+    S.adaptive.tier = nextTier;
+    S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = now;
     $("networkSummary").textContent = "自動画質：" + tier.label;
     toast("通信状態に合わせて画質を調整しました（" + tier.label + "）。");
   }
@@ -1942,13 +1962,22 @@ function startRtcStats() {
       });
       const now = performance.now();
       let bitrateKbps = null;
-      if (S.statsLast && now > S.statsLast.at) {
-        const seconds = (now - S.statsLast.at) / 1000;
-        const delta = Math.max(0, sent + received - S.statsLast.totalBytes);
+      const previousStats = S.statsLast;
+      if (previousStats && now > previousStats.at) {
+        const seconds = (now - previousStats.at) / 1000;
+        const delta = Math.max(0, sent + received - previousStats.totalBytes);
         bitrateKbps = Math.round(delta * 8 / seconds / 1000);
       }
-      S.statsLast = { at: now, totalBytes: sent + received };
-      const lossPercent = packets + lost ? lost / (packets + lost) * 100 : null;
+      const receivedDelta = previousStats ? Math.max(0, packets - previousStats.videoPacketsReceived) : 0;
+      const lostDelta = previousStats ? Math.max(0, lost - previousStats.videoPacketsLost) : 0;
+      const intervalPackets = receivedDelta + lostDelta;
+      const lossPercent = intervalPackets > 0 ? lostDelta / intervalPackets * 100 : null;
+      S.statsLast = {
+        at: now,
+        totalBytes: sent + received,
+        videoPacketsReceived: packets,
+        videoPacketsLost: lost
+      };
       $("rtcStats").textContent = "RTP " + bytesText(sent + received) +
         " / RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms") +
         " / 損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%");
@@ -2287,6 +2316,24 @@ document.addEventListener("DOMContentLoaded", async () => {
   ["pointerup", "pointerleave", "pointercancel", "lostpointercapture"].forEach(name => {
     $("ptt").addEventListener(name, () => { if (!S.pttLocked) ptt(false); });
   });
+  $("livePtt").addEventListener("pointerdown", event => {
+    if (!S.pc || !S.mic) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try { $("livePtt").setPointerCapture(event.pointerId); } catch (_) {}
+    if (S.pttLocked) {
+      S.pttLocked = false;
+      $("pttLock").textContent = "送話ロック OFF";
+      $("pttLock").classList.remove("active");
+      ptt(false);
+      return;
+    }
+    ptt(true);
+  });
+  ["pointerup", "pointerleave", "pointercancel", "lostpointercapture"].forEach(name => {
+    $("livePtt").addEventListener(name, () => { if (!S.pttLocked) ptt(false); });
+  });
+  $("liveTorch").addEventListener("click", () => $("torch").click());
   $("pttLock").addEventListener("click", togglePttLock);
   $("remoteMute").addEventListener("click", () => setRemoteAudioMuted(!S.remoteAudioMuted));
   $("keepAwake").addEventListener("click", toggleScreenWakeLock);
@@ -2426,7 +2473,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (S.pc) startVideoWatchdog(S.pc);
     }
   });
-  $("fps").addEventListener("change", () => { resetAdaptiveQuality(); saveSettings().catch(error => toast(error.message)); });
+  $("fps").addEventListener("input", updateSliderLabels);
+  $("fps").addEventListener("change", () => {
+    resetAdaptiveQuality();
+    saveSettings().catch(error => toast(error.message));
+  });
   let speakerVolumeSendTimer = null;
   $("androidSpeakerVolume").addEventListener("input", event => {
     updateSliderLabels();
@@ -2454,10 +2505,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }).catch(e=>toast(e.message)));
   $("torch").addEventListener("click",()=>{
-    const wanted=!S.torchEnabled;$("torch").disabled=true;
-    command("torch",{enabled:wanted}).then(()=>{S.torchEnabled=wanted;})
+    const wanted=!S.torchEnabled;$("torch").disabled=true;$("liveTorch").disabled=true;
+    command("torch",{enabled:wanted}).then(()=>{S.torchEnabled=wanted;updateLiveActionLabels();})
       .catch(error=>toast("ライトを変更できません: "+error.message))
-      .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
+      .finally(()=>{
+        $("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";
+        $("liveTorch").disabled=$("torch").disabled;
+      });
   });
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);

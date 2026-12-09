@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
+import android.app.AlarmManager
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -125,7 +128,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "P2P MONITORING  ·  WEB3 3.6.3"
+                text = "P2P MONITORING  ·  WEB3 3.8.2"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
@@ -458,6 +461,7 @@ class MainActivity : Activity() {
             gasUrl = loaded.first
             prefs.edit().putString(AppConfig.GAS_URL_PREF, gasUrl).apply()
             status.text = loaded.second
+            completePendingExactAlarmSchedule()
             refreshMonitoringButtons()
             refreshCodeButton.isEnabled = true
             manageControllersButton.isEnabled = true
@@ -569,7 +573,8 @@ class MainActivity : Activity() {
         scheduleJob?.cancel()
         scheduleJob = null
         if (immediately) {
-            prefs.edit().remove("scheduledStartAtMs").remove("runDeadlineAtMs")
+            MonitorScheduleAlarms.cancel(this)
+            prefs.edit().remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs")
                 .putInt("runDurationSeconds", 0)
                 .putInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
                 .apply()
@@ -602,34 +607,86 @@ class MainActivity : Activity() {
         scheduleMonitoringAt(startCalendar.timeInMillis, runSeconds)
     }
 
+    private fun hasExactAlarmPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
     private fun scheduleMonitoringAt(startAt: Long, runSeconds: Int) {
         if (!isValidGasUrl(gasUrl)) {
             Toast.makeText(this, "GAS接続設定を確認してください。", Toast.LENGTH_LONG).show()
             return
         }
-        val intent = Intent(this, MonitorService::class.java).apply {
-            action = MonitorService.ACTION_SCHEDULE
-            putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
-            putExtra(MonitorService.EXTRA_POLL_INTERVAL_SECONDS, AppConfig.POLL_SECONDS.toInt())
-            putExtra(MonitorService.EXTRA_SCHEDULED_START_AT_MS, startAt)
-            putExtra(MonitorService.EXTRA_RUN_DURATION_SECONDS, runSeconds)
+        if (runSeconds !in 1..86400) {
+            Toast.makeText(this, "予約時間は1秒～24時間以内にしてください。", Toast.LENGTH_LONG).show()
+            return
         }
+        if (!hasExactAlarmPermission()) {
+            val endAt = startAt + runSeconds * 1000L
+            prefs.edit()
+                .putLong("pendingExactScheduleStartAtMs", startAt)
+                .putLong("pendingExactScheduleEndAtMs", endAt)
+                .apply()
+            status.text = "正確な予約には「アラームとリマインダー」の許可が必要です。設定画面で許可してください。"
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                        .setData(Uri.parse("package:$packageName"))
+                )
+            } catch (error: Exception) {
+                status.text = "Android設定 → アプリ → 特別なアプリアクセス → アラームとリマインダーを許可し、戻ってください。"
+            }
+            return
+        }
+        val endAt = startAt + runSeconds * 1000L
         try {
-            ContextCompat.startForegroundService(this, intent)
-            prefs.edit().putBoolean("monitoringEnabled", true)
+            val saved = prefs.edit()
+                .putBoolean("monitoringEnabled", true)
                 .putLong("scheduledStartAtMs", startAt)
-                .putInt("runDurationSeconds", runSeconds).apply()
-            status.text = "予約を保存しました。アプリを閉じても監視サービスが開始時刻を管理します。"
+                .putLong("scheduledEndAtMs", endAt)
+                .putInt("runDurationSeconds", runSeconds)
+                .remove("runDeadlineAtMs")
+                .remove("pendingExactScheduleStartAtMs")
+                .remove("pendingExactScheduleEndAtMs")
+                .commit()
+            if (!saved) throw IllegalStateException("予約情報を保存できませんでした。")
+            MonitorScheduleAlarms.schedule(this, startAt, endAt)
+            status.text = "開始・終了の正確な予約を登録しました。画面を閉じてもAndroidのアラームで時刻を管理します。"
             refreshMonitoringButtons()
         } catch (error: Exception) {
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
-            status.text = "予約を開始できません：" + (error.message ?: "エラー")
+            MonitorScheduleAlarms.cancel(this)
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
+            status.text = "予約を登録できません：" + (error.message ?: "エラー")
             refreshMonitoringButtons()
         }
     }
 
+    private fun completePendingExactAlarmSchedule() {
+        if (!hasExactAlarmPermission() || !isValidGasUrl(gasUrl)) return
+        val startAt = prefs.getLong("pendingExactScheduleStartAtMs", 0L)
+        val endAt = prefs.getLong("pendingExactScheduleEndAtMs", 0L)
+        if (startAt <= 0L || endAt <= startAt) return
+        val now = System.currentTimeMillis()
+        if (endAt <= now) {
+            prefs.edit().remove("pendingExactScheduleStartAtMs")
+                .remove("pendingExactScheduleEndAtMs").apply()
+            status.text = "予約時刻を過ぎたため登録しませんでした。時刻を設定し直してください。"
+            return
+        }
+        val effectiveStart = maxOf(startAt, now + 500L)
+        val remainingSeconds = ((endAt - effectiveStart + 999L) / 1000L).coerceIn(1L, 86400L).toInt()
+        prefs.edit().remove("pendingExactScheduleStartAtMs")
+            .remove("pendingExactScheduleEndAtMs").apply()
+        scheduleMonitoringAt(effectiveStart, remainingSeconds)
+    }
+
 
     private fun startMonitoringNow(runSeconds: Int) {
+        MonitorScheduleAlarms.cancel(this)
+        prefs.edit()
+            .remove("scheduledStartAtMs").remove("scheduledEndAtMs")
+            .remove("pendingExactScheduleStartAtMs").remove("pendingExactScheduleEndAtMs")
+            .apply()
         val requestedSeconds = prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
         val intent = Intent(this, MonitorService::class.java).apply {
             action = MonitorService.ACTION_START
@@ -699,7 +756,9 @@ class MainActivity : Activity() {
 
     private fun stopMonitoring() {
         scheduleJob?.cancel(); scheduleJob = null
-        prefs.edit().remove("scheduledStartAtMs").apply()
+        MonitorScheduleAlarms.cancel(this)
+        prefs.edit().remove("scheduledStartAtMs").remove("scheduledEndAtMs")
+            .remove("pendingExactScheduleStartAtMs").remove("pendingExactScheduleEndAtMs").apply()
         if (!prefs.getBoolean("monitoringEnabled", false)) { status.text = "開始予約をキャンセルしました。"; refreshMonitoringButtons(); return }
         val stopIntent = Intent(this, MonitorService::class.java).setAction(MonitorService.ACTION_STOP)
         try {
@@ -797,6 +856,7 @@ class MainActivity : Activity() {
         showSavedCode()
         refreshMonitoringButtons()
         resumeScheduledStart()
+        completePendingExactAlarmSchedule()
         refreshControllerList(showDialog = false)
     }
 
