@@ -7,6 +7,7 @@ const app = read("../preview-v3.8.1/app.js");
 const html = read("../preview-v3.8.1/index.html");
 const css = read("../preview-v3.8.1/app.css");
 const bookmarklet = read("../preview-v3.8.1/bookmarklet/bookmarklet.txt");
+const sw = read("../preview-v3.8.1/sw.js");
 const connectStart = app.indexOf("async function connect(");
 const connect = app.slice(connectStart, app.indexOf("\nfunction ", connectStart + 1));
 
@@ -144,7 +145,7 @@ test("32 Bookmarklet files and PWA script/style versions consistently use 3.8.1"
   assert.match(html, /app\.js\?v=3\.8\.1/);
   assert.match(html, /app\.css\?v=3\.8\.1/);
   assert.match(sw, /remote-camera-web3-shell-v3\.8\.1/);
-  assert.match(sw, /bookmarklet\/bookmarklet\.txt/);
+  assert.match(sw, /isShell = request\.mode === "navigate".*bookmarklet/);
 });
 
 test("33 Pending microphone permission is invalidated by manual disconnect", () => {
