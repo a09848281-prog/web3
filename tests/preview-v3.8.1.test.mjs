@@ -146,3 +146,19 @@ test("32 Bookmarklet files and PWA script/style versions consistently use 3.8.1"
   assert.match(sw, /remote-camera-web3-shell-v3\.8\.1/);
   assert.match(sw, /bookmarklet\/bookmarklet\.txt/);
 });
+
+test("33 Pending microphone permission is invalidated by manual disconnect", () => {
+  assert.match(app, /const generation = \+\+S\.micRequestGeneration/);
+  assert.match(app, /if \(generation !== S\.micRequestGeneration\)[\s\S]*?stream\.getTracks\(\)\.forEach/);
+  assert.match(app, /async function disconnect\([\s\S]*?S\.micRequestGeneration \+= 1/);
+});
+test("34 Service worker precaches the bookmarklet and treats bookmarklet updates as network-first", () => {
+  const sw = read("../preview-v3.8.1/sw.js");
+  assert.match(sw, /\.\/bookmarklet\/bookmarklet\.txt/);
+  assert.match(sw, /bookmarklet\\\/bookmarklet\\\/bookmarklet\.txt/);
+});
+test("35 Media state is reset when the Android RTC engine releases its media resources", () => {
+  const stopMedia = rtc.slice(rtc.indexOf("private fun stopMedia()"));
+  assert.match(stopMedia, /cameraEnabled = true/);
+  assert.match(stopMedia, /microphoneEnabled = true/);
+});
