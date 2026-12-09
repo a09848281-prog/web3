@@ -15,6 +15,7 @@ const S = {
   connecting: false,
   mic: null,
   micError: "",
+  micRequestGeneration: 0,
   audioSender: null,
   remoteAudioTracks: [],
   pttActive: false,
@@ -480,6 +481,8 @@ function applyAndroidMediaState(cameraEnabled, microphoneEnabled) {
       $("videoState").textContent = "Androidカメラ OFF";
       $("rewindStatus").textContent = "AndroidカメラがOFFのため一時記録を停止しています。";
     } else if (S.pc && S.pc.connectionState === "connected") {
+      S.connectedAt = Date.now();
+      S.hasReceivedVideoFrame = false;
       $("videoState").textContent = "映像再開中";
       startVideoWatchdog(S.pc);
       const track = S.remoteVideoStream?.getVideoTracks().find(item => item.readyState === "live");
@@ -565,14 +568,24 @@ async function requestViewerMicrophone({ quiet = false } = {}) {
     S.micError = "このブラウザーではマイクを使用できません。HTTPSの通常タブで開いてください。";
     updateMicPermissionUi(); if (!quiet) toast(S.micError); return null;
   }
+  const generation = ++S.micRequestGeneration;
   let stream = null;
   try {
     const request = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
     stream = await request;
     const track = stream.getAudioTracks().find(item => item.readyState === "live");
     if (!track) throw new Error("マイク音声トラックを作成できませんでした。");
+    if (generation !== S.micRequestGeneration) {
+      stream.getTracks().forEach(item => item.stop());
+      return null;
+    }
     track.enabled = false; S.mic = stream;
     if (S.audioSender && S.pc && S.pc.signalingState !== "closed") await S.audioSender.replaceTrack(track);
+    if (generation !== S.micRequestGeneration) {
+      stream.getTracks().forEach(item => item.stop());
+      if (S.mic === stream) S.mic = null;
+      return null;
+    }
     S.micError = ""; updateMicPermissionUi(); return track;
   } catch (error) {
     if (stream) stream.getTracks().forEach(track => track.stop());
@@ -2008,6 +2021,7 @@ function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = nul
   }, requestedWait);
 }
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
+  S.micRequestGeneration += 1;
   if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
   S.reconnectTimer = null;
   S.reconnectDueAt = 0;
