@@ -154,7 +154,8 @@ test("Web3 APK uses a separate application ID and increments its version", () =>
   assert.match(androidBuild, /versionName = "3\.8\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
-  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
+  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/preview-v3.8.0/"));
+  assert.ok(androidConfig.includes("WEB_APP_URL + \"config.json\""));
   assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
   assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
   assert.ok(mainActivity.includes("Triple(cached"));
@@ -243,10 +244,12 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 test("Web app release version is separate from backward-compatible GAS API version", () => {
   assert.match(gas, /const version = "3\.6\.2"/);
   assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
 });
 
 test("Public client config is v3.8.0 STUN-only and contains no credentials", () => {
   assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
