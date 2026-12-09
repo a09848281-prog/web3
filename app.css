@@ -409,3 +409,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .liveStage.fullscreen-fallback .videoPane{flex:1 1 auto!important;width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;aspect-ratio:auto!important;border:0!important;border-radius:0!important}
 .liveStage.fullscreen-fallback .liveControlDock{flex:0 0 auto!important;max-height:24dvh;overflow:hidden}
 body.fullscreen-open #liveControlDock{visibility:visible}
+
+.liveStage:fullscreen,.liveStage:-webkit-full-screen{width:100vw;height:100dvh;max-height:none;min-height:0;padding:8px;box-sizing:border-box;background:#000}
+.liveStage:fullscreen .videoPane,.liveStage:-webkit-full-screen .videoPane{flex:1 1 auto!important;width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;aspect-ratio:auto!important}
+.liveStage:fullscreen .liveControlDock,.liveStage:-webkit-full-screen .liveControlDock{flex:0 0 auto;max-height:24dvh;overflow:hidden}
