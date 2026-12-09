@@ -150,7 +150,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 510/);
+  assert.match(androidBuild, /versionCode = 511/);
   assert.match(androidBuild, /versionName = "3\.7\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -164,7 +164,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.7.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -242,11 +242,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 
 test("Web app release version is separate from backward-compatible GAS API version", () => {
   assert.match(gas, /const version = "3\.6\.2"/);
-  assert.equal(config.appVersion, "3.7.0");
+  assert.equal(config.appVersion, "3.8.0");
 });
 
-test("Public client config is v3.7.0 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.7.0");
+test("Public client config is v3.8.0 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.8.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -494,7 +494,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.7.0");
+  assert.equal(version, "3.8.0");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
@@ -642,9 +642,9 @@ test("Network handover only releases the matching stale session", () => {
 test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
-test("Web client and Pages artifact versions are v3.7.0", () => {
-  assert.equal(config.appVersion, "3.7.0");
-  assert.match(workflow, /web3-pages-v3-7-0/);
+test("Web client and Pages artifact versions are v3.8.0", () => {
+  assert.equal(config.appVersion, "3.8.0");
+  assert.match(workflow, /web3-pages-v3-8-0/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
@@ -652,31 +652,50 @@ test("Zoom pointer handling is attached to the video viewport", () => {
 });
 
 
-test("YouTube link controls validate and send only official YouTube URLs", () => {
-  assert.match(app, /function normalizeYouTubeUrl/);
-  assert.match(app, /youtube_play/);
-  assert.match(html, /id="youtubeUrl"/);
+test("PWA uses the official YouTube IFrame player and validates share URLs", () => {
+  assert.match(app, /function parseYouTubeSelection/);
+  assert.match(app, /https:\\/\\/www\\.youtube\\.com\\/iframe_api/);
+  assert.match(app, /new YT\\.Player/);
+  assert.match(app, /cueVideoById/);
+  assert.match(app, /cuePlaylist/);
+  assert.match(html, /id="youtubePlayer"/);
+  assert.match(html, /id="youtubeLoad"/);
   assert.match(html, /id="youtubePlay"/);
-  assert.match(monitor, /"youtube_play" -> launchYoutube/);
-  assert.match(monitor, /Intent\(Intent\.ACTION_VIEW, safeUri\)/);
-  assert.match(monitor, /youtubeLaunchPendingIntent/);
+  assert.match(html, /id="youtubeStop"/);
+  assert.doesNotMatch(app, /youtube_play/);
 });
-test("Three-minute rewind uses bounded local still-image storage and revokes image URLs", () => {
-  assert.match(app, /REWIND_MAX_AGE_MS=180000/);
-  assert.match(app, /REWIND_MAX_FRAMES=181/);
-  assert.match(app, /REWIND_MAX_BYTES=32\*1024\*1024/);
-  assert.match(app, /canvas\.toBlob/);
-  assert.match(app, /document\.visibilityState==="hidden"/);
-  assert.match(app, /URL\.revokeObjectURL/);
+test("Optional YouTube audio feed is explicitly a controlled PWA microphone route", () => {
+  assert.match(app, /function setYouTubeAudioSend/);
+  assert.match(app, /track\\.applyConstraints\\(\\{ echoCancellation: false/);
+  assert.match(app, /audio\\.sending = true/);
+  assert.match(app, /function stopYouTubeAudioSend/);
+  assert.match(app, /先にPWA内のYouTube動画を再生/);
+  assert.match(app, /YouTube音声送信中はPTTを同時使用できません/);
+  assert.match(html, /iPad本体スピーカーの音をマイクで集音/);
+  assert.match(html, /id="youtubeSendAudio"/);
+});
+test("Three-minute rewind uses real MediaRecorder video segments with bounded memory", () => {
+  assert.match(app, /REWIND_MAX_AGE_MS = 180000/);
+  assert.match(app, /REWIND_MAX_BYTES = 36 \\* 1024 \\* 1024/);
+  assert.match(app, /REWIND_SEGMENT_MS = 10000/);
+  assert.match(app, /new MediaRecorder\\(stream, options\\)/);
+  assert.match(app, /state\\.segments\\.push\\(segment\\)/);
+  assert.match(app, /function pruneRewindSegments/);
+  assert.match(app, /URL\\.revokeObjectURL/);
+  assert.doesNotMatch(app, /canvas\\.toBlob/);
+  assert.match(html, /id="rewindVideo"[^>]*controls[^>]*playsinline/);
+  assert.doesNotMatch(html, /rewindImage/);
+});
+test("Video rewind provides time-slider seeking and quick offsets", () => {
   assert.match(html, /id="rewindSeek"/);
-  assert.match(html, /id="rewindImage"/);
-});
-test("Rewind has 10, 30, 60 second and latest-frame navigation", () => {
   assert.match(html, /id="rewind10"/);
   assert.match(html, /id="rewind30"/);
   assert.match(html, /id="rewind60"/);
-  assert.match(app, /selectRewindOffset\(30\)/);
-  assert.match(app, /selectRewindOffset\(60\)/);
+  assert.match(html, /id="rewindLatest"/);
+  assert.match(app, /function showRewindAt/);
+  assert.match(app, /selectRewindOffset\\(30\\)/);
+  assert.match(app, /selectRewindOffset\\(60\\)/);
+  assert.match(app, /video\\.onloadedmetadata = applyPosition/);
 });
 test("Torch failures are mapped to actionable messages and telemetry", () => {
   assert.match(monitor, /private fun torchFailureMessage/);
