@@ -43,8 +43,9 @@
       <button id="torch" type="button" class="wide" disabled>ライトをON</button>
       <div class="actionGrid mediaStreamToggles">
         <button id="cameraStreamToggle" type="button" disabled>📷 Androidカメラ OFF</button>
-        <button id="microphoneStreamToggle" type="button" disabled>🎙 Androidマイク OFF</button>
+        <button id="microphoneStreamToggle" type="button" disabled>🎙 Androidマイク送信 OFF</button>
       </div>
+      <p class="hint mediaStreamHint">カメラOFFはAndroidの撮影を停止します。マイクOFFはAndroidからの音声送信を停止します。Web側のPTT送話とは別設定です。</p>
       <label>画質
         <select id="quality"><option value="auto">自動（720p基準）</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
       </label>
