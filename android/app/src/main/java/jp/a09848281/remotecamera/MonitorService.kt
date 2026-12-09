@@ -1068,7 +1068,8 @@ class MonitorService : Service() {
         if (powerSaveActive) return
         val requestedQuality = prefs.getString("requestedQuality", "720") ?: "720"
         val requestedDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
-        if (requestedQuality != "auto" && requestedDataMode != "auto") return
+        val autoQuality = requestedQuality == "auto"
+        val autoDataMode = requestedDataMode == "auto"
 
         val quality = payload.optString("quality", currentQuality)
         val dataMode = payload.optString("dataMode", currentDataMode)
@@ -1077,10 +1078,13 @@ class MonitorService : Service() {
         if (quality !in allowedQuality || dataMode !in allowedMode) {
             throw IllegalArgumentException("自動画質の指定が不正です。")
         }
+        // FPS stabilization is independent from the resolution/data-mode auto
+        // switches. A manually selected 720p/standard profile can still lower
+        // FPS under load and restore the user's requested FPS after recovery.
         val requestedFps = prefs.getInt("fps", 24).coerceIn(10, 60)
         val fps = minOf(payload.optInt("fps", currentFps).coerceIn(10, 60), requestedFps)
-        currentQuality = if (requestedQuality == "auto") quality else requestedQuality
-        currentDataMode = if (requestedDataMode == "auto") dataMode else requestedDataMode
+        currentQuality = if (autoQuality) quality else requestedQuality
+        currentDataMode = if (autoDataMode) dataMode else requestedDataMode
         currentFps = fps
         prefs.edit()
             .putString("adaptiveQuality", quality)
