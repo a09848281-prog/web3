@@ -1682,6 +1682,7 @@ async function connect(automatic = false) {
       S.pttLocked = false;
       $("pttLock").textContent = "送話ロック OFF";
       $("pttLock").classList.remove("active");
+      updateMicPermissionUi();
       rejectPendingDataChannelCommands("RTC DataChannelが切断されました。");
       stopRtcStats();
       status("制御チャネル切断");
