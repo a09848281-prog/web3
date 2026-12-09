@@ -137,7 +137,9 @@ class MonitorScheduleReceiver : BroadcastReceiver() {
         when (intent?.action) {
             MonitorScheduleAlarms.ACTION_SCHEDULE_START -> {
                 val prefs = context.getSharedPreferences(AppConfig.PREFS, Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("monitoringEnabled", false)) return
                 val endAt = prefs.getLong("scheduledEndAtMs", 0L)
+                if (endAt <= 0L) return
                 if (endAt <= System.currentTimeMillis()) {
                     MonitorScheduleAlarms.stopNow(context)
                 } else {
@@ -145,8 +147,12 @@ class MonitorScheduleReceiver : BroadcastReceiver() {
                     MonitorScheduleAlarms.startNow(context, endAt)
                 }
             }
-            MonitorScheduleAlarms.ACTION_SCHEDULE_END ->
-                MonitorScheduleAlarms.stopNow(context)
+            MonitorScheduleAlarms.ACTION_SCHEDULE_END -> {
+                val prefs = context.getSharedPreferences(AppConfig.PREFS, Context.MODE_PRIVATE)
+                if (prefs.getLong("scheduledEndAtMs", 0L) > 0L) {
+                    MonitorScheduleAlarms.stopNow(context)
+                }
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
