@@ -1352,7 +1352,7 @@ async function connect(automatic = false) {
       rejectPendingDataChannelCommands("RTC DataChannelが切断されました。");
       stopRtcStats();
       status("制御チャネル切断");
-      if (S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(pc, false, 700);
+      if (S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(pc, true, 700);
     };
     control.onmessage = event => { if (S.pc === pc) handleControlMessage(event.data); };
     control.onerror = () => { if (S.pc === pc) toast("DataChannel通信エラー"); };
@@ -1544,6 +1544,13 @@ function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = nul
   }, requestedWait);
 }
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
+  if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
+  S.reconnectTimer = null;
+  S.reconnectDueAt = 0;
+  if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+  S.handshakeTimer = null;
+  if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
+  S.reconnectResetTimer = null;
   if (sendCommand) {
     S.manualDisconnect = true;
     S.autoReconnectEnabled = false;
@@ -1555,8 +1562,6 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
     if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
     S.reconnectResetTimer = null;
   }
-  if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
-  S.handshakeTimer = null;
   const device = S.device;
   const sessionId = S.session;
   const old = S.pc;
