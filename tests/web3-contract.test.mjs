@@ -478,6 +478,8 @@ test("Bookmarklet source parses and has cleanup, mobile controls, and top-level 
   assert.match(bookmarklet, /Web3を再読み込み/);
   assert.match(bookmarklet, /最大化/);
   assert.match(bookmarklet, /pointerdown/);
+  assert.match(bookmarklet, /const link=document\.createElement\("a"\)/);
+  assert.doesNotMatch(bookmarklet, /window\.open\(appUrl/);
   assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
 test("Pairing QR supports a normal HTTPS query URL and legacy URL fragments", () => {
