@@ -3041,8 +3041,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const health = await api("health");
       S.apiVersion = String(health.version || "unknown");
-      if (S.cfg.appVersion && S.apiVersion !== String(S.cfg.appVersion)) {
-        toast("バージョン不一致：Web v" + S.cfg.appVersion + " / GAS API v" + S.apiVersion + "。公開Webの更新と、同じGAS URLへの新バージョン再デプロイを確認してください。");
+      if (S.cfg.apiVersion && S.apiVersion !== String(S.cfg.apiVersion)) {
+        toast("GAS APIバージョン不一致：設定上のAPI v" + S.cfg.apiVersion + " / 実際のAPI v" + S.apiVersion + "。GASの対応版を確認してください。");
       }
       if (!health.databaseReady) {
         $("pair").disabled = true;
