@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
@@ -46,6 +47,17 @@ test("QR and numeric pairing support one-use configurable expiry including unlim
   assert.match(gas, /function pairClaimQr_/);
 });
 
+test("Unlimited paired Web controllers persist until explicitly blocked or unpaired", () => {
+  const countBody = gas.match(/function activeControllerCount_\(deviceId\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  const authBody = gas.match(/function authController_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(countBody.length > 0 && authBody.length > 0);
+  assert.doesNotMatch(countBody, /30\s*\*\s*60\s*\*\s*1000|revoked/);
+  assert.doesNotMatch(authBody, /30\s*\*\s*60\s*\*\s*1000|setValue\("revoked"\)/);
+  assert.match(authBody, /lastSeen is telemetry only/);
+  assert.match(gas, /function setDeviceControllerStatus_/);
+  assert.match(gas, /function unpairDevice_/);
+  assert.match(html, /ブロックまたは解除するまで保持/);
+});
 test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /function ablyToken_/);
   const tokenFunction = gas.match(/function ablyToken_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
@@ -55,7 +67,7 @@ test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /x-ably-capability/);
   assert.match(gas, /to-controller:/);
   assert.match(gas, /function authController_/);
-  assert.match(gas, /30 \* 60 \* 1000/);
+  assert.match(gas, /lastSeen is telemetry only/);
 });
 
 test("Android receives only Ably signalling messages, not remote control commands", () => {
@@ -137,8 +149,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 506/);
-  assert.match(androidBuild, /versionName = "3\.6\.0"/);
+  assert.match(androidBuild, /versionCode = 507/);
+  assert.match(androidBuild, /versionName = "3\.6\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -151,7 +163,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.1"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -227,8 +239,8 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Public client config is v3.5 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.0");
+test("Public client config is v3.6.1 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.6.1");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -366,7 +378,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.1/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -419,7 +431,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.6.0");
+  assert.equal(version, "3.6.1");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
@@ -429,15 +441,46 @@ test("PWA visible branding and local asset cache versions match public config", 
 });
 
 
-test("Android paired controller management includes block/unblock and three-slot status", () => {
+test("Android paired controller management supports unlimited registrations while retaining the live RTC cap", () => {
   assert.match(gas, /function listDeviceControllers_/);
   assert.match(gas, /function setDeviceControllerStatus_/);
   assert.match(gas, /function controllerCapacity_/);
-  assert.match(mainActivity, /device_list_controllers/);
-  assert.match(mainActivity, /device_set_controller_status/);
+  assert.match(gas, /maxPairedControllers:\s*0/);
+  assert.doesNotMatch(gas, /activeControllerCount_\(deviceId\)\s*>=\s*3/);
+  assert.doesNotMatch(gas, /activeControllerCount_\(device\.deviceId\)\s*>=\s*3/);
+  assert.match(rtc, /check\(peers\.size < 3\)/);
+  assert.match(mainActivity, /登録上限なし/);
+  assert.match(mainActivity, /同時接続最大3台/);
+  assert.match(app, /登録上限なし/);
+  assert.match(app, /同時接続は最大3台/);
   assert.match(monitor, /ACTION_BLOCK_CONTROLLER/);
   assert.match(app, /messageType === "blocked"/);
   assert.match(html, /id="viewerCapacity"/);
+});
+
+test("Pairing checks the Ably bootstrap dependency before consuming the one-use code", () => {
+  assert.match(gas, /function ablyApiKeyParts_\(\)/);
+  const codeClaim = gas.match(/function pairClaimCode_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  const qrClaim = gas.match(/function pairClaimQr_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(codeClaim.indexOf("ablyApiKeyParts_()") >= 0);
+  assert.ok(codeClaim.indexOf("ablyApiKeyParts_()") < codeClaim.indexOf("claimDevice_("));
+  assert.ok(qrClaim.indexOf("ablyApiKeyParts_()") >= 0);
+  assert.ok(qrClaim.indexOf("ablyApiKeyParts_()") < qrClaim.indexOf("claimDevice_("));
+  assert.match(gas, /one-time code is consumed/);
+});
+
+test("Bookmarklet source parses and has cleanup, mobile controls, and top-level fallback", () => {
+  const source = bookmarklet.replace(/^javascript:/, "");
+  assert.doesNotThrow(() => new vm.Script(source, { filename: "bookmarklet.txt" }));
+  assert.match(bookmarklet, /__rcCleanup/);
+  assert.match(bookmarklet, /quick=1&embedded=1/);
+  assert.match(bookmarklet, /別タブで開く/);
+  assert.match(bookmarklet, /Web3を再読み込み/);
+  assert.match(bookmarklet, /最大化/);
+  assert.match(bookmarklet, /pointerdown/);
+  assert.match(bookmarklet, /const link=document\.createElement\("a"\)/);
+  assert.doesNotMatch(bookmarklet, /window\.open\(appUrl/);
+  assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
 test("Pairing QR supports a normal HTTPS query URL and legacy URL fragments", () => {
   assert.match(mainActivity, /web3\/\?pair=/);

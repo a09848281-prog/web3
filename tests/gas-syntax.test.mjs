@@ -61,3 +61,13 @@ test("GAS bridge reaches an embedded GitHub Pages ancestor without messaging the
   assert.equal(app.received[0].channel, "remote-camera-gas");
   assert.equal(app.received[0].requestId, "request-123");
 });
+
+test("Pairing preflights Ably configuration before consuming a code", () => {
+  assert.match(source, /function ablyApiKeyParts_\(\)/);
+  const codeStart = source.indexOf("function pairClaimCode_(r) {");
+  const codeEnd = source.indexOf("\nfunction ablyToken_", codeStart);
+  const codeBody = source.slice(codeStart, codeEnd);
+  assert.ok(codeBody.indexOf("ablyApiKeyParts_()") < codeBody.indexOf("claimDevice_("));
+  assert.match(source, /maxPairedControllers: 0/);
+  assert.doesNotMatch(source, /activeControllerCount_\(deviceId\) >= 3/);
+});

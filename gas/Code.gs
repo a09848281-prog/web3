@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.6.0
+ * Remote Camera GAS API v3.6.1
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
@@ -31,7 +31,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.6.0";
+  const version = "3.6.1";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -319,20 +319,11 @@ function authDevice_(deviceId, secret) {
 }
 function activeControllerCount_(deviceId) {
   let active = 0;
-  const cutoff = Date.now() - 30 * 60 * 1000;
   try {
     const data = rows_("Controllers");
-    const sheet = sheet_("Controllers");
     for (let i = 0; i < data.length; i++) {
       const row = data[i];
-      if (String(row[1]) !== String(deviceId) || String(row[5]) !== "active") continue;
-      const lastSeen = row[4] ? new Date(row[4]).getTime() : 0;
-      if (!lastSeen || lastSeen < cutoff) {
-        // Release controller slots after 30 minutes without a token refresh/API call.
-        sheet.getRange(i + 2, 6).setValue("revoked");
-        continue;
-      }
-      active++;
+      if (String(row[1]) === String(deviceId) && String(row[5]) === "active") active++;
     }
   } catch (err) {
     active = 0;
@@ -354,11 +345,8 @@ function authController_(r) {
     for (let i = 0; i < data.length; i++) {
       const row = data[i];
       if (String(row[1]) === id && String(row[2]) === tokenHash && String(row[5]) === "active") {
-        const lastSeen = row[4] ? new Date(row[4]).getTime() : 0;
-        if (!lastSeen || Date.now() - lastSeen > 30 * 60 * 1000) {
-          sheet_("Controllers").getRange(i + 2, 6).setValue("revoked");
-          continue;
-        }
+        // A paired browser remains registered until the owner explicitly blocks or unpairs it.
+        // lastSeen is telemetry only; inactivity no longer silently revokes unlimited registrations.
         controllerHit = { row: i + 2, controllerId: String(row[0] || "") };
         break;
       }
@@ -456,7 +444,7 @@ function claimDevice_(r) {
       if (!alreadyMigrated) append_("Controllers", [Utilities.getUuid(), deviceId, legacyHash, hit.v[7] || now_(), now_(), "active", "以前のWeb端末"]);
       sheet_("Devices").getRange(hit.row, 11).clearContent();
     }
-    if (activeControllerCount_(deviceId) >= 3) throw Error("このAndroid端末はWeb操作端末を最大3台まで登録できます。使っていないブラウザーのペアリングを解除してください。");
+    // Pairing registrations are unlimited. RtcEngine separately limits concurrent live streams to three.
     const controllerToken = randomToken_();
     const controllerId = Utilities.getUuid();
     const sh = sheet_("Devices");
@@ -466,7 +454,7 @@ function claimDevice_(r) {
     append_("Controllers", [controllerId, deviceId, hash_(controllerToken), now_(), now_(), "active", controllerName]);
     clearPairRate_();
     log_(deviceId, "pair_claim", true, "viewer paired; active viewers=" + activeControllerCount_(deviceId));
-    return { ok: true, deviceId: deviceId, deviceName: deviceName, controllerName: controllerName, controllerId: controllerId, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId), maxViewers: 3 };
+    return { ok: true, deviceId: deviceId, deviceName: deviceName, controllerName: controllerName, controllerId: controllerId, controllerToken: controllerToken, activeControllers: activeControllerCount_(deviceId), maxPairedControllers: 0, maxViewers: 3 };
   } finally {
     lock.releaseLock();
   }
@@ -581,6 +569,7 @@ function listDeviceControllers_(r) {
     ok: true,
     controllers: controllerRowsForDevice_(device.deviceId),
     activeControllers: active,
+    maxPairedControllers: 0,
     maxViewers: 3
   };
 }
@@ -606,9 +595,6 @@ function setDeviceControllerStatus_(r) {
       throw Error("解除済みのWeb端末は再有効化できません。もう一度ペアリングしてください。");
     }
     if (wanted === "active" && current !== "active") {
-      if (activeControllerCount_(device.deviceId) >= 3) {
-        throw Error("3台の上限に達しています。先に別のWeb端末をブロックしてください。");
-      }
       sheet_("Controllers").getRange(index + 2, 5).setValue(now_());
     }
     sheet_("Controllers").getRange(index + 2, 6).setValue(wanted);
@@ -622,6 +608,7 @@ function setDeviceControllerStatus_(r) {
     controllerId: controllerId,
     status: wanted,
     activeControllers: active,
+    maxPairedControllers: 0,
     maxViewers: 3
   };
 }
@@ -632,6 +619,7 @@ function controllerCapacity_(r) {
   return {
     ok: true,
     activeControllers: active,
+    maxPairedControllers: 0,
     maxViewers: 3,
     currentControllerActive: true
   };
@@ -884,6 +872,15 @@ function getIceConfig_(r) {
   return { ok:true, iceServers:iceServers_(), turnConfigured:false, relayAllowed:false };
 }
 
+function ablyApiKeyParts_() {
+  const apiKey = String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY") || "");
+  const splitAt = apiKey.indexOf(":");
+  if (splitAt < 1 || splitAt === apiKey.length - 1) {
+    throw Error("GAS Script Properties にABLY_API_KEY（keyName:keySecret）が設定されていません。");
+  }
+  return { keyName: apiKey.slice(0, splitAt), keySecret: apiKey.slice(splitAt + 1) };
+}
+
 function pairClaimQr_(r) {
   const deviceId = String(r.deviceId || "");
   const pairId = String(r.pairId || "");
@@ -903,6 +900,8 @@ function pairClaimQr_(r) {
     log_(deviceId, "qr_claim", false, "invalid or expired QR token");
     throw Error("QRコードは無効または使用済みです。Android側で再発行してください。");
   }
+  // Check the bootstrap dependency before claimDevice_ consumes this one-use code.
+  ablyApiKeyParts_();
   const result = claimDevice_({ code: token, controllerName: String(r.controllerName || "Web閲覧端末") });
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
@@ -920,6 +919,8 @@ function pairClaimQr_(r) {
 }
 
 function pairClaimCode_(r) {
+  // Check the bootstrap dependency before claimDevice_ consumes this one-use code.
+  ablyApiKeyParts_();
   const result = claimDevice_({ code: String(r.code || ""), controllerName: String(r.controllerName || "Web閲覧端末") });
   result.sendChannel = "camera:" + result.deviceId + ":from-controller";
   result.receiveChannel = "camera:" + result.deviceId + ":to-controller:" + result.controllerId;
@@ -953,13 +954,9 @@ function ablyToken_(r) {
     capability[namespace + ":from-controller"] = ["publish"];
     capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe"];
   }
-  const apiKey = String(PropertiesService.getScriptProperties().getProperty("ABLY_API_KEY") || "");
-  const splitAt = apiKey.indexOf(":");
-  if (splitAt < 1 || splitAt === apiKey.length - 1) {
-    throw Error("GAS Script Properties にABLY_API_KEY（keyName:keySecret）が設定されていません。");
-  }
-  const keyName = apiKey.slice(0, splitAt);
-  const keySecret = apiKey.slice(splitAt + 1);
+  const keyParts = ablyApiKeyParts_();
+  const keyName = keyParts.keyName;
+  const keySecret = keyParts.keySecret;
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = issuedAt + 300;
   const header = { typ: "JWT", alg: "HS256", kid: keyName };

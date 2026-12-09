@@ -354,7 +354,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         controllerStatusView = TextView(this).apply {
-            text = "Web端末：読み込み待ち（最大3台）"
+            text = "Web端末：読み込み待ち（登録上限なし・同時接続最大3台）"
             textSize = 12f
             setTextColor(0xFF516782.toInt())
             setPadding(0, dp(6), 0, dp(8))
@@ -828,7 +828,7 @@ class MainActivity : Activity() {
         val deviceId = prefs.getString("deviceId", "") ?: ""
         val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
         if (deviceId.isBlank() || deviceSecret.isBlank() || !isValidGasUrl(gasUrl)) {
-            controllerStatusView.text = "Web端末：Androidの初回登録後に表示されます（最大3台）"
+            controllerStatusView.text = "Web端末：Androidの初回登録後に表示されます（登録上限なし）"
             manageControllersButton.isEnabled = false
             return
         }
@@ -843,12 +843,12 @@ class MainActivity : Activity() {
                 }
                 val active = result.optInt("activeControllers", 0)
                 val rows = result.optJSONArray("controllers") ?: org.json.JSONArray()
-                controllerStatusView.text = "Web端末：$active / 3 台を使用中（ブロック中は枠に含みません）"
+                controllerStatusView.text = "Web端末：$active 台を登録中（登録上限なし・同時接続最大3台）"
                 manageControllersButton.isEnabled = true
                 if (!showDialog) return@launch
                 if (rows.length() == 0) {
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Web端末一覧（$active / 3 台）")
+                        .setTitle("Web端末一覧（$active 台・登録上限なし）")
                         .setMessage("ペアリング中のWeb端末はありません。QRを共有して新しい端末を登録できます。")
                         .setPositiveButton("閉じる", null)
                         .show()
@@ -857,11 +857,11 @@ class MainActivity : Activity() {
                 val labels = Array(rows.length()) { index ->
                     val row = rows.getJSONObject(index)
                     val state = row.optString("status")
-                    val stateLabel = if (state == "blocked") "ブロック中・枠外" else "利用可能・枠使用中"
+                    val stateLabel = if (state == "blocked") "ブロック中" else "利用可能"
                     row.optString("controllerName", "Web端末") + "  —  " + stateLabel
                 }
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Web端末一覧（$active / 3 台）")
+                    .setTitle("Web端末一覧（$active 台・登録上限なし）")
                     .setItems(labels) { _, index ->
                         val row = rows.getJSONObject(index)
                         val controllerId = row.optString("controllerId")
