@@ -702,6 +702,15 @@ test("Optional YouTube audio feed is a controlled PWA microphone route", () => {
   assert.ok(html.includes("iPad本体スピーカーの音をマイクで集音"));
   assert.ok(html.includes('id="youtubeSendAudio"'));
 });
+test("PTT lock cannot be visually latched when YouTube audio route is active", () => {
+  const start = app.indexOf("function togglePttLock()");
+  const end = app.indexOf("async function enableScreenWakeLock", start);
+  const body = app.slice(start, end);
+  assert.match(body, /if \(S\.youtubeAudio\.sending\)/);
+  assert.match(body, /const nextLocked = !S\.pttLocked/);
+  assert.match(body, /if \(!ptt\(nextLocked\)\) return/);
+  assert.match(body, /S\.pttLocked = nextLocked/);
+});
 test("Three-minute rewind uses real MediaRecorder video segments with bounded memory", () => {
   assert.ok(app.includes("REWIND_MAX_AGE_MS = 180000"));
   assert.ok(app.includes("REWIND_MAX_BYTES = 36 * 1024 * 1024"));
