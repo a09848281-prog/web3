@@ -72,9 +72,15 @@ object MonitorScheduleAlarms {
         val alarm = alarmManager(context)
         val pending = pendingIntent(context, action, requestCode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
-            // Used only if access is later revoked; the Activity requests exact access
-            // before accepting a new user schedule.
+            // Used only if exact-alarm access is revoked after a schedule was saved.
             alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pending)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val show = PendingIntent.getActivity(
+                context, requestCode + 10,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarm.setAlarmClock(AlarmManager.AlarmClockInfo(atMs, show), pending)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pending)
         } else {
