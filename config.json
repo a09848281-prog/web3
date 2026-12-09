@@ -1,5 +1,5 @@
 {
-  "appVersion": "3.6.0",
+  "appVersion": "3.6.1",
   "gasUrl": "https://script.google.com/macros/s/AKfycbzwUJQI5pDACEaJVYjoqtXnlqKwShkpElpcDvLrX08dr5NKF4JWZqx0cVTkeFyzQcbP_A/exec",
   "pairingTokenTtlSeconds": 0,
   "pairingCodeTtlOptionsMinutes": [
@@ -16,5 +16,6 @@
     "stun:stun1.l.google.com:19302"
   ],
   "networkMode": "stun-only",
-  "turnEnabled": false
+  "turnEnabled": false,
+  "maxPairedControllers": 0
 }
