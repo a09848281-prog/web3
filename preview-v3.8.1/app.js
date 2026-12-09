@@ -465,7 +465,7 @@ function updateAndroidMediaButtons() {
   $("cameraStreamToggle").disabled = !ready || S.mediaToggleBusy.camera;
   $("microphoneStreamToggle").disabled = !ready || S.mediaToggleBusy.microphone;
   $("cameraStreamToggle").textContent = S.androidCameraEnabled ? "📷 Androidカメラ OFF" : "📷 Androidカメラ ON";
-  $("microphoneStreamToggle").textContent = S.androidMicrophoneEnabled ? "🎙 Androidマイク OFF" : "🎙 Androidマイク ON";
+  $("microphoneStreamToggle").textContent = S.androidMicrophoneEnabled ? "🎙 Androidマイク送信 OFF" : "🎙 Androidマイク送信 ON";
   $("cameraStreamToggle").classList.toggle("active", !S.androidCameraEnabled);
   $("microphoneStreamToggle").classList.toggle("active", !S.androidMicrophoneEnabled);
   $("camera").disabled = !ready || !S.androidCameraEnabled;
