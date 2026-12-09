@@ -215,6 +215,12 @@ async function ensureYouTubePlayer() {
             S.youtube.playerState = event.data;
             if ([0, 2, 5].includes(event.data) && S.youtubeAudio.sending) {
               stopYouTubeAudioSend().catch(error => console.warn("Audio send stop after YouTube playback paused", error));
+            } else if (event.data === 3 && S.youtubeAudio.sending && S.youtubeAudio.originalTrack) {
+              S.youtubeAudio.originalTrack.enabled = false;
+              updateYouTubeUi("YouTube読み込み中のためAndroidへの音声送信を一時停止しています。");
+            } else if (event.data === 1 && S.youtubeAudio.sending && S.youtubeAudio.originalTrack) {
+              S.youtubeAudio.originalTrack.enabled = true;
+              updateYouTubeUi("YouTube音声をAndroidへ送信中です。");
             }
             if (event.data === 1) updateYouTubeUi("YouTubeをPWA内で再生中です。");
             else if (event.data === 2) updateYouTubeUi("YouTubeを一時停止しました。");
@@ -249,8 +255,8 @@ async function loadYouTubeSelection() {
   const selection = parseYouTubeSelection($("youtubeUrl").value);
   const player = await ensureYouTubePlayer();
   S.youtube.selection = selection;
-  if (selection.playlistId) player.cuePlaylist({ listType: "playlist", list: selection.playlistId, index: 0 });
-  else player.cueVideoById({ videoId: selection.videoId });
+  if (selection.videoId) player.cueVideoById({ videoId: selection.videoId });
+  else player.cuePlaylist({ listType: "playlist", list: selection.playlistId, index: 0 });
   updateYouTubeUi("動画を読み込みました。PWA内の再生ボタンを押してください。");
 }
 
