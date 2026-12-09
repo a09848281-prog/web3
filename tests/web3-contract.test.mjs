@@ -18,6 +18,7 @@ const workflow = read("../.github/workflows/ci.yml");
 const androidConfig = read("../android/app/src/main/java/jp/a09848281/remotecamera/Config.kt");
 const mainActivity = read("../android/app/src/main/java/jp/a09848281/remotecamera/MainActivity.kt");
 const serviceWorker = read("../sw.js");
+const audioUtilsSource = read("../audio-utils.js");
 
 test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC controls", () => {
   assert.match(app, /@ably\/pubsub-device@3\.3\.0/);
@@ -149,8 +150,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 508/);
-  assert.match(androidBuild, /versionName = "3\.6\.2"/);
+  assert.match(androidBuild, /versionCode = 509/);
+  assert.match(androidBuild, /versionName = "3\.6\.3"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -163,7 +164,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.2"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.3"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -239,13 +240,13 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("GAS health version matches the published PWA version", () => {
+test("Web app release version is separate from backward-compatible GAS API version", () => {
   assert.match(gas, /const version = "3\.6\.2"/);
-  assert.equal(config.appVersion, "3.6.2");
+  assert.equal(config.appVersion, "3.6.3");
 });
 
-test("Public client config is v3.6.2 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.2");
+test("Public client config is v3.6.3 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.6.3");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -558,4 +559,90 @@ test("Scheduled monitoring is service-owned, not tied to the Activity coroutine"
   assert.match(monitor, /ACTION_SCHEDULE/);
   assert.match(monitor, /armScheduledStart/);
   assert.match(monitor, /scheduledEnd/);
+});
+
+
+test("P2P connected state is not overwritten by initial waiting state", () => {
+  assert.match(app, /if\s*\(pc\.connectionState === "connected" \|\| control\.readyState === "open"\)/);
+  assert.match(app, /status\("監視中・P2P直接接続", true\)/);
+});
+test("Viewer zoom supports bounded drag panning and reset", () => {
+  assert.match(app, /function viewerPanLimits\(scale\)/);
+  assert.match(app, /translate3d\(/);
+  assert.match(app, /function beginViewerPan\(/);
+  assert.match(app, /function moveViewerPan\(/);
+});
+test("Rear torch selection follows Web2 first rear flash camera", () => {
+  assert.match(monitor, /Match Web2: choose the first rear-facing camera/);
+  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
+  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+});
+test("Adaptive quality does not treat missing RTC stats as good network", () => {
+  assert.match(app, /const hasRtt = Number\.isFinite\(rttMs\)/);
+  assert.match(app, /const good = \(hasRtt \|\| hasLoss\)/);
+});
+test("Automatic FPS cannot exceed user selected FPS", () => {
+  assert.match(app, /fps: Math\.min\(userFps, tier\.fps\)/);
+  assert.match(monitor, /minOf\(payload\.optInt\("fps", currentFps\).*requestedFps\)/);
+  assert.match(monitor, /minOf\(prefs\.getInt\("adaptiveFps", requestedFps\).*requestedFps\)/);
+});
+test("Changing FPS resets adaptive cache", () => {
+  assert.match(monitor, /requestedDataMode != previousDataMode \|\| requestedFps != previousFps/);
+});
+test("Low tier resolution fallback selects smallest supported camera mode", () => {
+  assert.match(rtc, /available\.minByOrNull \{ it\.first\.toLong\(\) \* it\.second\.toLong\(\) \}/);
+});
+test("Selected camera FPS respects Camera2 advertised range", () => {
+  assert.match(rtc, /CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES/);
+  assert.match(rtc, /minOf\(requestedFps\.coerceIn\(10, 60\), cameraMax/);
+});
+test("Camera capture format errors attempt capturer recovery", () => {
+  assert.match(rtc, /Camera format update failed; recreating capturer/);
+  assert.match(rtc, /Previous camera format could not be restored/);
+});
+test("Android telemetry separates requested FPS and active capture FPS", () => {
+  assert.match(monitor, /videoTargetFps/);
+  assert.match(monitor, /videoCaptureFps/);
+  assert.match(rtc, /currentTargetFps\(\)/);
+  assert.match(rtc, /currentCaptureFps\(\)/);
+  assert.match(app, /Android目標 /);
+  assert.match(app, /カメラ設定 /);
+});
+test("Zero Android speaker volume uses explicit mute and positive volume unmutes", () => {
+  assert.match(monitor, /AudioManager\.ADJUST_MUTE/);
+  assert.match(monitor, /AudioManager\.ADJUST_UNMUTE/);
+  assert.match(monitor, /if \(percent == 0\)/);
+});
+test("Browser receive volume correctly clamps zero to zero gain", () => {
+  const sandbox = { module: { exports: {} }, globalThis: {} };
+  vm.runInNewContext(audioUtilsSource, sandbox);
+  assert.equal(sandbox.module.exports.clampReceivePercent(0), 0);
+  assert.equal(sandbox.module.exports.receiveGain(0), 0);
+});
+test("Final speaker slider change flushes pending debounce", () => {
+  assert.match(app, /if \(speakerVolumeSendTimer\) clearTimeout\(speakerVolumeSendTimer\)/);
+  assert.match(app, /speakerVolumeSendTimer = null;\s*saveSettings\(\)/);
+});
+test("Android route changes wait for stability and queue later changes", () => {
+  assert.match(monitor, /stableSamples >= 2/);
+  assert.match(monitor, /networkRecoveryPending = true/);
+  assert.match(monitor, /while \(networkRecoveryPending && scope\.isActive\)/);
+});
+test("PWA attempts recovery after network restoration and tab resume", () => {
+  assert.match(app, /window\.addEventListener\("online"/);
+  assert.match(app, /requestNetworkRecovery\("visibility"\)/);
+});
+test("Network handover only releases the matching stale session", () => {
+  assert.match(monitor, /sessionReplyChannels\[sessionId\] == replyChannel/);
+});
+test("Rejected video sender parameters produce visible state", () => {
+  assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
+});
+test("Web client and Pages artifact versions are v3.6.3", () => {
+  assert.equal(config.appVersion, "3.6.3");
+  assert.match(workflow, /web3-pages-v3-6-3/);
+});
+test("Zoom pointer handling is attached to the video viewport", () => {
+  assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
+  assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointermove", moveViewerPan\)/);
 });

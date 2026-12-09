@@ -100,6 +100,7 @@ class MonitorService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkChangeJob: Job? = null
     private var networkRecoveryJob: Job? = null
+    @Volatile private var networkRecoveryPending = false
     @Volatile private var lastNetworkSignature = ""
     private var torchCameraId: String? = null
     @Volatile private var pairingAwaiting = true
@@ -729,30 +730,29 @@ class MonitorService : Service() {
             .put("localIpAddresses",JSONArray(ips))
             .put("networkInterface",links?.interfaceName?:"")
     }
+    private fun applyStreamVolume(audio: AudioManager, stream: Int, percent: Int) {
+        val minimum = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(stream) else 0
+        val maximum = audio.getStreamMaxVolume(stream)
+        if (percent == 0) {
+            audio.setStreamVolume(stream, minimum, 0)
+            audio.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+        } else {
+            audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            val level = minimum + ((maximum - minimum) * percent / 100.0).toInt()
+            audio.setStreamVolume(stream, level.coerceIn(minimum, maximum), 0)
+        }
+    }
     private fun applySpeakerVolume(percent: Int) {
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         val value = percent.coerceIn(0, 100)
         try {
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             audio.isSpeakerphoneOn = true
-            var applied = false
-            try {
-                val max = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (max * value / 100.0).toInt(), 0)
-                applied = true
-            } catch (error: Exception) {
-                // Some devices route WebRTC communication audio through the media stream.
-                // Do not alter normal media volume unless the communication stream cannot be used.
-                Log.w("RemoteCameraService", "Voice-call output volume is not adjustable; falling back to media stream", error)
-                try {
-                    val mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, (mediaMax * value / 100.0).toInt(), 0)
-                    applied = true
-                } catch (mediaError: Exception) {
-                    Log.w("RemoteCameraService", "Media output volume fallback is not adjustable", mediaError)
-                }
+            try { applyStreamVolume(audio, AudioManager.STREAM_VOICE_CALL, value) }
+            catch (voiceError: Exception) {
+                Log.w("RemoteCameraService", "Voice-call volume is not adjustable; trying media stream", voiceError)
+                applyStreamVolume(audio, AudioManager.STREAM_MUSIC, value)
             }
-            if (!applied) throw IllegalStateException("Androidが音量変更を許可しませんでした。")
             prefs.edit().putInt("speakerVolume", value).apply()
         } catch (error: Exception) {
             Log.w("RemoteCameraService", "Could not apply Web-to-Android speaker volume", error)
@@ -801,40 +801,49 @@ class MonitorService : Service() {
     private fun scheduleNetworkChangeCheck() {
         networkChangeJob?.cancel()
         networkChangeJob = scope.launch {
-            delay(550L)
-            val signature = currentNetworkSignature()
-            if (signature == lastNetworkSignature) return@launch
-            lastNetworkSignature = signature
+            var candidate = currentNetworkSignature()
+            var stableSamples = 0
+            var stable = false
+            for (attempt in 0 until 8) {
+                delay(250L)
+                val observed = currentNetworkSignature()
+                if (observed == candidate) {
+                    stableSamples++
+                    if (stableSamples >= 2) { stable = true; break }
+                } else { candidate = observed; stableSamples = 0 }
+            }
+            if (!stable) {
+                Log.w("RemoteCameraService", "Network route did not stabilize during the first check")
+                return@launch
+            }
+            if (candidate == lastNetworkSignature) return@launch
+            lastNetworkSignature = candidate
             if (rtc?.hasPeers() != true) return@launch
-
-            val sessions = sessionReplyChannels.toMap()
-            if (sessions.isEmpty()) return@launch
-            // Let the new network settle and the browser prepare its replacement
-            // PeerConnection, then release stale peers so they cannot occupy
-            // the three-live-session limit after Wi-Fi/cellular handover.
-            if (networkRecoveryJob?.isActive == true) return@launch
+            if (networkRecoveryJob?.isActive == true) { networkRecoveryPending = true; return@launch }
             networkRecoveryJob = scope.launch {
-                lastNetworkError = "Android network path changed"
-                val info = networkInfo()
-                sessions.forEach { (sessionId, replyChannel) ->
-                    // Notify viewers in independent IO jobs; a broken Ably socket
-                    // must not hold stale PeerConnections and viewer slots open.
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            ablySignal?.publish(
-                                replyChannel, sessionId, "network_changed",
-                                JSONObject().put("transport", info.optString("transport"))
-                            )
-                        } catch (error: Exception) {
-                            Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
+                do {
+                    networkRecoveryPending = false
+                    val sessions = sessionReplyChannels.toMap()
+                    if (sessions.isEmpty() || rtc?.hasPeers() != true) break
+                    lastNetworkError = "Android network path changed"
+                    val info = networkInfo()
+                    sessions.forEach { (sessionId, replyChannel) ->
+                        scope.launch(Dispatchers.IO) {
+                            try { ablySignal?.publish(replyChannel, sessionId, "network_changed",
+                                JSONObject().put("transport", info.optString("transport"))) }
+                            catch (error: Exception) { Log.w("RemoteCameraService", "Network handover signal failed", error) }
                         }
                     }
-                }
-                delay(650L)
-                sessions.keys.forEach { sessionId ->
-                    if (sessionReplyChannels.containsKey(sessionId)) closeRtcViewerSession(sessionId)
-                }
-                notifyState("回線変更を検出しました。古いRTCセッションを解放して再接続します。")
+                    delay(900L)
+                    sessions.forEach { (sessionId, replyChannel) ->
+                        if (sessionReplyChannels[sessionId] == replyChannel) closeRtcViewerSession(sessionId)
+                    }
+                    delay(600L)
+                    val latest = currentNetworkSignature()
+                    if (latest != lastNetworkSignature) { lastNetworkSignature = latest; networkRecoveryPending = true }
+                } while (networkRecoveryPending && scope.isActive)
+                updateStreamWakeLock(rtc?.hasPeers() == true)
+                notifyState("回線変更を検出しました。新しい経路で再接続します。")
             }
         }
     }
@@ -857,45 +866,24 @@ class MonitorService : Service() {
         }
     }
 
+    @Synchronized
     private fun setTorch(enabled:Boolean) {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-        val activeCameraId = rtc?.currentCameraId()
-        val compatibleIds = manager.cameraIdList.filter { id ->
-            try {
-                val chars = manager.getCameraCharacteristics(id)
-                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
-                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } catch (error: Exception) {
-                Log.w("RemoteCameraService", "Could not inspect torch camera $id", error)
-                false
-            }
-        }
-        val rememberedId = torchCameraId
-        val orderedIds = (listOfNotNull(rememberedId) + compatibleIds.filter { it != activeCameraId && it != rememberedId } +
-            compatibleIds.filter { it == activeCameraId && it != rememberedId }).distinct()
-        if (orderedIds.isEmpty()) {
-            torchEnabled = false
-            if (enabled) error("この端末にライト対応の背面カメラがありません。")
-            return
-        }
-        var lastError: Exception? = null
-        for (torchId in orderedIds) {
-            try {
-                manager.setTorchMode(torchId, enabled)
-                torchEnabled = enabled
-                torchCameraId = if (enabled) torchId else null
-                return
-            } catch (error: Exception) {
-                lastError = error
-                Log.w("RemoteCameraService", "Torch request failed for camera $torchId; trying next rear flash", error)
-            }
-        }
-        torchEnabled = false
-        throw IllegalStateException(
-            if (enabled) "ライトを点灯できません。別の背面フラッシュも試しました。端末のカメラ制御または発熱制限を確認してください。"
-            else "ライトを消灯できません。Androidのライト状態を確認してください。",
-            lastError
-        )
+        // Match Web2: choose the first rear-facing camera that advertises a flash.
+        if (!enabled && !torchEnabled && torchCameraId == null) return
+        val targetId = if (!enabled) torchCameraId ?: return else
+            manager.cameraIdList.firstOrNull { id ->
+                try {
+                    val chars = manager.getCameraCharacteristics(id)
+                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                        chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } catch (error: Exception) {
+                    Log.w("RemoteCameraService", "Could not inspect rear flash camera $id", error); false
+                }
+            } ?: error("ライト対応の背面カメラが見つかりません。")
+        manager.setTorchMode(targetId, enabled)
+        torchEnabled = enabled
+        torchCameraId = if (enabled) targetId else null
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
@@ -987,6 +975,10 @@ class MonitorService : Service() {
             .put("cameraFacing",rtc?.currentCameraFacing() ?: "未接続")
             .put("cameraId",rtc?.currentCameraId() ?: "")
             .put("flashAvailable",flashAvailable).put("flashEnabled",torchEnabled)
+            .put("videoTargetFps",rtc?.currentTargetFps() ?: -1)
+            .put("videoCaptureFps",rtc?.currentCaptureFps() ?: -1)
+            .put("videoCaptureSize",rtc?.currentCaptureSize() ?: "")
+            .put("videoTargetBitrateBps",rtc?.currentTargetBitrateBps() ?: -1)
             .put("microphoneMode",prefs.getString("micMode","ambient") ?: "ambient")
             .put("network",networkInfo())
         rtc?.sendControlToOpenDataChannels(data)
@@ -1060,8 +1052,9 @@ class MonitorService : Service() {
         )
         val previousQuality = prefs.getString("requestedQuality", "720") ?: "720"
         val previousDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
-        val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode
-        val requestedFps = settings.optInt("fps", prefs.getInt("fps", 24)).coerceIn(10, 60)
+        val previousFps = prefs.getInt("fps", 24).coerceIn(10, 60)
+        val requestedFps = settings.optInt("fps", previousFps).coerceIn(10, 60)
+        val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode || requestedFps != previousFps
         val editor = prefs.edit()
             .putString("requestedQuality", requestedQuality)
             .putString("requestedDataMode", requestedDataMode)
@@ -1080,9 +1073,8 @@ class MonitorService : Service() {
             prefs.getString("adaptiveDataMode", "standard") ?: "standard"
         } else requestedDataMode
         val automatic = requestedQuality == "auto" || requestedDataMode == "auto"
-        currentFps = if (automatic) {
-            prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60)
-        } else requestedFps
+        currentFps = if (automatic) minOf(prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60), requestedFps)
+        else requestedFps
         if (powerSaveActive) {
             currentQuality = "360"
             currentDataMode = "ultra"
@@ -1104,7 +1096,8 @@ class MonitorService : Service() {
         if (quality !in allowedQuality || dataMode !in allowedMode) {
             throw IllegalArgumentException("自動画質の指定が不正です。")
         }
-        val fps = payload.optInt("fps", currentFps).coerceIn(10, 60)
+        val requestedFps = prefs.getInt("fps", 24).coerceIn(10, 60)
+        val fps = minOf(payload.optInt("fps", currentFps).coerceIn(10, 60), requestedFps)
         currentQuality = if (requestedQuality == "auto") quality else requestedQuality
         currentDataMode = if (requestedDataMode == "auto") dataMode else requestedDataMode
         currentFps = fps

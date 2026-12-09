@@ -187,12 +187,25 @@ class RtcEngine(
                 ?.filter { it.first > 0 && it.second > 0 }
                 .orEmpty()
             val withinTier = available.filter { maxOf(it.first, it.second) <= maxEdge }
-            (if (withinTier.isNotEmpty()) withinTier else available)
-                .distinct()
-                .sortedByDescending { it.first.toLong() * it.second.toLong() }
+            val candidates = if (withinTier.isNotEmpty()) withinTier else
+                available.minByOrNull { it.first.toLong() * it.second.toLong() }?.let { listOf(it) }.orEmpty()
+            candidates.distinct().sortedByDescending { it.first.toLong() * it.second.toLong() }
         } catch (error: Exception) {
             Log.w("RemoteCameraRTC", "Could not inspect supported camera output sizes for $cameraId", error)
             emptyList()
+        }
+    }
+
+    private fun cameraMaxFps(cameraId: String, requestedFps: Int): Int {
+        if (cameraId.isBlank()) return requestedFps.coerceIn(10, 60)
+        return try {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val ranges = manager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            val cameraMax = ranges?.map { it.upper }?.maxOrNull() ?: requestedFps
+            minOf(requestedFps.coerceIn(10, 60), cameraMax.coerceAtLeast(10))
+        } catch (error: Exception) {
+            Log.w("RemoteCameraRTC", "Could not inspect supported FPS for $cameraId", error)
+            requestedFps.coerceIn(10, 60)
         }
     }
 
@@ -218,7 +231,8 @@ class RtcEngine(
             1080 -> 3200000
             else -> 1700000
         }
-        val base = VideoProfile(size.first, size.second, requestedFps.coerceIn(10, 60), baseBitrate)
+        val safeFps = cameraMaxFps(cameraId, requestedFps)
+        val base = VideoProfile(size.first, size.second, safeFps, baseBitrate)
         return when (dataMode) {
             "ultra" -> base.copy(fps = minOf(base.fps, 10), bitrate = 350000)
             "save" -> base.copy(fps = minOf(base.fps, 15), bitrate = 650000)
@@ -630,6 +644,10 @@ class RtcEngine(
     fun peerCount():Int=peers.size
     fun currentCameraFacing(): String = if (frontCamera) "前面" else "背面"
     fun currentCameraId(): String = selectedCameraId
+    @Synchronized fun currentTargetFps(): Int = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId).fps
+    @Synchronized fun currentTargetBitrateBps(): Int = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId).bitrate
+    @Synchronized fun currentCaptureFps(): Int = if (capturer != null) captureFps else -1
+    @Synchronized fun currentCaptureSize(): String = if (capturer != null) "${captureWidth}x${captureHeight}" else ""
     fun hasOpenControlChannel():Boolean=controlChannels.values.any{it.state()==DataChannel.State.OPEN}
     fun sendControl(sessionId:String,message:JSONObject):Boolean {
         val channel=controlChannels[sessionId]?:return false
@@ -696,37 +714,50 @@ class RtcEngine(
         }
     }
 
+    @Synchronized
     fun setQuality(quality: String, dataMode: String, fps: Int = currentFps) {
-        currentQuality = quality
-        currentDataMode = dataMode
+        currentQuality = quality.takeIf { it in setOf("360", "480", "720", "1080", "auto") } ?: "720"
+        currentDataMode = dataMode.takeIf { it in setOf("ultra", "save", "standard", "high", "auto") } ?: "standard"
         currentFps = fps.coerceIn(10, 60)
         val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
         val camera = capturer
-        if (camera != null &&
-            (profile.width != captureWidth || profile.height != captureHeight || profile.fps != captureFps)
-        ) {
+        if (camera != null && (profile.width != captureWidth || profile.height != captureHeight || profile.fps != captureFps)) {
+            val oldWidth = captureWidth; val oldHeight = captureHeight; val oldFps = captureFps
             try {
                 camera.changeCaptureFormat(profile.width, profile.height, profile.fps)
-                captureWidth = profile.width
-                captureHeight = profile.height
-                captureFps = profile.fps
-            } catch (e: Exception) {
-                Log.w("RemoteCameraRTC", "Could not change camera capture format", e)
-                onState("画質変更に失敗しました。端末が対応する画質を確認してください。")
+                captureWidth = profile.width; captureHeight = profile.height; captureFps = profile.fps
+            } catch (changeError: Exception) {
+                Log.w("RemoteCameraRTC", "Camera format update failed; recreating capturer", changeError)
+                try {
+                    val currentHelper = helper ?: throw IllegalStateException("カメラ補助情報がありません。")
+                    val currentSource = videoSource ?: throw IllegalStateException("映像ソースがありません。")
+                    camera.stopCapture()
+                    val restarted = startCaptureWithFallback(Camera2Enumerator(context), selectedCameraId, currentHelper, currentSource, profile)
+                    capturer = restarted.capturer
+                    captureWidth = restarted.width; captureHeight = restarted.height; captureFps = restarted.fps
+                    try { camera.dispose() } catch (disposeError: Exception) { Log.w("RemoteCameraRTC", "Old capturer disposal failed", disposeError) }
+                    onState("カメラを再初期化して画質・FPS設定を反映しました")
+                } catch (restartError: Exception) {
+                    Log.e("RemoteCameraRTC", "Camera format recovery failed", restartError)
+                    try { camera.startCapture(oldWidth, oldHeight, oldFps) }
+                    catch (restoreError: Exception) { Log.e("RemoteCameraRTC", "Previous camera format could not be restored", restoreError) }
+                    captureWidth = oldWidth; captureHeight = oldHeight; captureFps = oldFps
+                    onState("画質・FPSの変更に失敗しました。以前の撮影設定を維持します。")
+                }
             }
         }
+        val appliedFps = if (capturer != null) minOf(profile.fps, captureFps) else profile.fps
         videoSenders.values.forEach { sender ->
             try {
                 val params = sender.parameters
-                params.encodings.forEach {
-                    it.maxBitrateBps = profile.bitrate
-                    it.maxFramerate = profile.fps
-                }
+                params.encodings.forEach { it.maxBitrateBps = profile.bitrate; it.maxFramerate = appliedFps }
                 if (!sender.setParameters(params)) {
                     Log.w("RemoteCameraRTC", "Video sender rejected quality parameters")
+                    onState("映像エンコード設定を受け付けませんでした。実際のFPS・通信量を確認してください。")
                 }
             } catch (e: Exception) {
                 Log.w("RemoteCameraRTC", "Could not change video bitrate", e)
+                onState("映像ビットレート設定を反映できませんでした。")
             }
         }
     }

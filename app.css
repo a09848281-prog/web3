@@ -362,3 +362,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 @supports not (height:100dvh){
   .videoPane{max-height:72vh}
 }
+
+/* v3.6.3: drag-to-pan viewer zoom */
+.videoPane.zoomActive{touch-action:none;cursor:grab}
+.videoPane.zoomDragging #remoteVideo{cursor:grabbing;transition:none!important;user-select:none}

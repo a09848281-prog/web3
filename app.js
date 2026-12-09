@@ -36,6 +36,7 @@ const S = {
   pttLocked: false, pttStartedAt: 0, pttTimeout: null, pttKeyActive: false,
   wakeLock: null, keepAwakeWanted: false,
   videoWatchdogTimer: null, videoFrameCallbackId: null, videoUsesFrameCallback: false,
+  zoomPanX: 0, zoomPanY: 0, zoomDrag: null,
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
   manualDisconnect: false, reconnectResetTimer: null,
   settingsSaveQueue: Promise.resolve()
@@ -594,10 +595,50 @@ async function clearMotionHistory() {
   $("motionRows").textContent="検知履歴を "+(result.deleted||0)+" 件削除しました。";
   toast("動体検知履歴を削除しました。");
 }
+function viewerPanLimits(scale) {
+  const pane = $("videoPane"), video = $("remoteVideo");
+  const paneWidth = Math.max(1, pane.clientWidth), paneHeight = Math.max(1, pane.clientHeight);
+  const sourceWidth = Math.max(1, video.videoWidth || video.clientWidth || paneWidth);
+  const sourceHeight = Math.max(1, video.videoHeight || video.clientHeight || paneHeight);
+  const fitScale = Math.min(paneWidth / sourceWidth, paneHeight / sourceHeight);
+  return { maxX: Math.max(0, (sourceWidth * fitScale * scale - paneWidth) / 2),
+    maxY: Math.max(0, (sourceHeight * fitScale * scale - paneHeight) / 2) };
+}
 function applyViewerZoom() {
-  const zoom=Math.max(100,Math.min(300,Number($("zoom").value)||100));
-  $("zoomValue").value=zoom+"%";
-  $("remoteVideo").style.transform="scale("+(zoom/100)+")";
+  const zoom = Math.max(100, Math.min(300, Number($("zoom").value) || 100)), scale = zoom / 100;
+  const limits = viewerPanLimits(scale);
+  if (zoom <= 100) {
+    S.zoomPanX = 0; S.zoomPanY = 0; S.zoomDrag = null;
+    $("videoPane").classList.remove("zoomDragging");
+  } else {
+    S.zoomPanX = Math.max(-limits.maxX, Math.min(limits.maxX, Number(S.zoomPanX) || 0));
+    S.zoomPanY = Math.max(-limits.maxY, Math.min(limits.maxY, Number(S.zoomPanY) || 0));
+  }
+  $("zoomValue").value = zoom + "%";
+  $("videoPane").classList.toggle("zoomActive", zoom > 100);
+  $("remoteVideo").style.transform = "translate3d(" + S.zoomPanX + "px," + S.zoomPanY + "px,0) scale(" + scale + ")";
+  $("remoteVideo").style.cursor = zoom > 100 ? "grab" : "default";
+}
+function beginViewerPan(event) {
+  if (Number($("zoom").value) <= 100 || event.isPrimary === false) return;
+  if (event.button !== undefined && event.button !== 0) return;
+  if (event.target && event.target.closest && event.target.closest("button")) return;
+  S.zoomDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+    panX: S.zoomPanX, panY: S.zoomPanY };
+  $("videoPane").classList.add("zoomDragging");
+  try { $("videoPane").setPointerCapture(event.pointerId); } catch (_) {}
+  event.preventDefault();
+}
+function moveViewerPan(event) {
+  const drag = S.zoomDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  S.zoomPanX = drag.panX + event.clientX - drag.startX;
+  S.zoomPanY = drag.panY + event.clientY - drag.startY;
+  applyViewerZoom(); event.preventDefault();
+}
+function endViewerPan(event) {
+  if (!S.zoomDrag || (event.pointerId !== undefined && S.zoomDrag.pointerId !== event.pointerId)) return;
+  S.zoomDrag = null; $("videoPane").classList.remove("zoomDragging");
 }
 function toggleFitMode() {
   // Always preserve the complete received frame. Never crop with object-fit: cover.
@@ -898,7 +939,7 @@ async function handleAblySignal(data) {
   const peer = S.pc, payload = message.payload || {};
   if (message.messageType === "network_changed" && S.pc && message.sessionId === S.session) {
     status("Androidの回線変更を検出・再接続中");
-    scheduleReconnect(S.pc, true, 900);
+    scheduleReconnect(S.pc, true, 1200);
     return;
   }
   if (message.sessionId !== S.session) return;
@@ -1468,8 +1509,13 @@ async function connect(automatic = false) {
     $("connect").disabled = true;
     $("disconnect").disabled = false;
     $("ptt").disabled = false;
-    $("streamState").textContent = "Android応答待ち";
-    status("接続要求中");
+    if (pc.connectionState === "connected" || control.readyState === "open") {
+      $("streamState").textContent = "P2P直接接続済み";
+      status("監視中・P2P直接接続", true);
+    } else {
+      $("streamState").textContent = "Android応答待ち";
+      status("接続要求中");
+    }
 
     // Clear a connection attempt which never gets a valid Android answer.
     if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
@@ -1641,6 +1687,9 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   else status("未ペアリング");
   $("pttLock").disabled = !S.device;
   $("keepAwake").disabled = !S.device;
+}
+function resetAdaptiveQuality() {
+  S.adaptive.tier = 2; S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = 0;
 }
 function updateDataModeHelp() {
   const hints = {
@@ -1838,8 +1887,9 @@ function maybeAdaptQuality(rttMs, lossPercent) {
   const selectedMode = $("dataMode").value;
   if (selectedQuality !== "auto" && selectedMode !== "auto") return;
   const now = Date.now();
-  const bad = (Number.isFinite(rttMs) && rttMs > 550) || (Number.isFinite(lossPercent) && lossPercent > 8);
-  const good = (rttMs === null || rttMs < 260) && (lossPercent === null || lossPercent < 1.8);
+  const hasRtt = Number.isFinite(rttMs), hasLoss = Number.isFinite(lossPercent);
+  const bad = (hasRtt && rttMs > 550) || (hasLoss && lossPercent > 8);
+  const good = (hasRtt || hasLoss) && (!hasRtt || rttMs < 260) && (!hasLoss || lossPercent < 1.8);
   if (bad) { S.adaptive.bad += 1; S.adaptive.good = 0; }
   else if (good) { S.adaptive.good += 1; S.adaptive.bad = 0; }
   else { S.adaptive.bad = 0; S.adaptive.good = 0; }
@@ -1855,10 +1905,11 @@ function maybeAdaptQuality(rttMs, lossPercent) {
     { quality: "720", dataMode: "standard", fps: 24, label: "標準 720p" }
   ];
   const tier = tiers[nextTier];
+  const userFps = Math.max(10, Math.min(60, Number($("fps").value) || 24));
   const payload = {
     quality: selectedQuality === "auto" ? tier.quality : selectedQuality,
     dataMode: selectedMode === "auto" ? tier.dataMode : selectedMode,
-    fps: tier.fps,
+    fps: Math.min(userFps, tier.fps),
     adaptive: true
   };
   if (sendControl("adaptive_quality", payload)) {
@@ -1902,7 +1953,12 @@ function startRtcStats() {
         " / RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms") +
         " / 損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%");
       const metricParts = [];
-      metricParts.push("FPS " + (fps === null ? "--" : fps.toFixed(0)));
+      metricParts.push("受信FPS " + (fps === null ? "--" : fps.toFixed(0)));
+      const targetFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoTargetFps);
+      const captureFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoCaptureFps);
+      const captureSize = String(S.deviceTelemetry && S.deviceTelemetry.videoCaptureSize || "");
+      if (Number.isFinite(targetFps) && targetFps > 0) metricParts.push("Android目標 " + targetFps + "FPS");
+      if (Number.isFinite(captureFps) && captureFps > 0) metricParts.push("カメラ設定 " + captureFps + "FPS" + (captureSize ? " " + captureSize : ""));
       metricParts.push("速度 " + (bitrateKbps === null ? "--" : bitrateKbps + "kbps"));
       metricParts.push("RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms"));
       metricParts.push("損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%"));
@@ -2283,9 +2339,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     networkRecoveryTimer = setTimeout(() => {
       networkRecoveryTimer = null;
       if (!S.device || !S.autoReconnectEnabled || S.manualDisconnect) return;
-      status("ネットワーク変更を検出・再接続中");
-      scheduleReconnect(S.pc || null, true, 700);
-    }, 550);
+      if (navigator.onLine === false) { status("ネットワーク復帰を待機中"); return; }
+      status("ネットワーク変更を確認・再接続中");
+      scheduleReconnect(S.pc || null, true, 1200);
+    }, 1200);
   };
   window.addEventListener("online",()=>{
     if(S.device){
@@ -2308,7 +2365,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("motionExport").addEventListener("click", () => exportMotionCsv().catch(error => toast(error.message)));
   $("motionClear").addEventListener("click", () => clearMotionHistory().catch(error => toast(error.message)));
   $("zoom").addEventListener("input", applyViewerZoom);
-  $("zoomReset").addEventListener("click", () => { $("zoom").value = "100"; applyViewerZoom(); });
+  $("zoomReset").addEventListener("click", () => { $("zoom").value = "100"; S.zoomPanX = 0; S.zoomPanY = 0; applyViewerZoom(); });
+  $("videoPane").addEventListener("pointerdown", beginViewerPan);
+  $("videoPane").addEventListener("pointermove", moveViewerPan);
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => $("videoPane").addEventListener(type, endViewerPan));
+  window.addEventListener("resize", applyViewerZoom);
   $("remoteVideo").addEventListener("playing", startMotionDetection);
   $("remoteVideo").addEventListener("pause", () => {
     if (S.pc && S.remoteVideoStream && $("remoteVideo").readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
@@ -2328,7 +2389,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         $("pttLock").classList.remove("active");
         ptt(false);
       }
-    } else if (S.motion.enabled) startMotionDetection();
+    } else {
+      if (S.motion.enabled) startMotionDetection();
+      if (S.pc && S.pc.connectionState !== "connected") requestNetworkRecovery("visibility");
+    }
   });
   $("bookmarkletOpen").addEventListener("click", openBookmarkletDialog);
   $("copyBookmarklet").addEventListener("click", copyBookmarkletCode);
@@ -2362,7 +2426,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (S.pc) startVideoWatchdog(S.pc);
     }
   });
-  $("fps").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
+  $("fps").addEventListener("change", () => { resetAdaptiveQuality(); saveSettings().catch(error => toast(error.message)); });
   let speakerVolumeSendTimer = null;
   $("androidSpeakerVolume").addEventListener("input", event => {
     updateSliderLabels();
@@ -2375,7 +2439,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       }, 90);
     }
   });
-  $("androidSpeakerVolume").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
+  $("androidSpeakerVolume").addEventListener("change", () => {
+    if (speakerVolumeSendTimer) clearTimeout(speakerVolumeSendTimer);
+    speakerVolumeSendTimer = null;
+    saveSettings().catch(error => toast(error.message));
+  });
   $("receiveVolume").addEventListener("input", event => setReceiveVolume(event.target.value, true));
   // Microphone mode is stored locally and sent by DataChannel when connected.
   $("diagnostics").addEventListener("click",()=>command("diagnostics").then(data=>{
@@ -2412,10 +2480,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const option=event.target.selectedOptions && event.target.selectedOptions[0];
     command("camera", { cameraId: event.target.value, facing: option?.dataset.facing || event.target.value }).catch(error => toast(error.message));
   });
-  $("quality").addEventListener("change", () => saveSettings().catch(error => toast(error.message)));
+  $("quality").addEventListener("change", () => { resetAdaptiveQuality(); saveSettings().catch(error => toast(error.message)); });
   $("dataMode").addEventListener("change", () => {
-    updateDataModeHelp();
-    saveSettings().catch(error => toast(error.message));
+    resetAdaptiveQuality(); updateDataModeHelp(); saveSettings().catch(error => toast(error.message));
   });
   try {
     await loadConfig();
