@@ -32,7 +32,9 @@ const S = {
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
   audioContext: null, remoteGain: null, remoteAudioSource: null, remoteAnalyser: null,
   flashAvailable: false,
-  rewind: { frames: [], timer: null, canvas: null, busy: false, bytes: 0, selectedIndex: -1, followLatest: true, objectUrl: "", sessionId: "", lastVideoTime: null },
+  rewind: { segments: [], recorder: null, track: null, active: false, timer: null, bytes: 0, selectedAt: 0, followLatest: true, objectUrl: "", sessionId: "", currentSegmentId: "", nextId: 1, segmentStarting: false },
+  youtube: { player: null, playerPromise: null, apiPromise: null, ready: false, playerState: -1, selection: null, status: "YouTubeの共有URLを読み込んでください。" },
+  youtubeAudio: { sending: false, stream: null, sender: null, originalTrack: null },
   audioMeterFrame: null, receiveVolume: 70, remoteAudioMuted: false,
   pttLocked: false, pttStartedAt: 0, pttTimeout: null, pttKeyActive: false,
   wakeLock: null, keepAwakeWanted: false,
@@ -113,82 +115,439 @@ function attachRemoteAudio() {
   }
 }
 
-const REWIND_MAX_AGE_MS=180000, REWIND_MAX_FRAMES=181, REWIND_MAX_BYTES=32*1024*1024;
-function releaseRewindImageUrl(){if(S.rewind.objectUrl){URL.revokeObjectURL(S.rewind.objectUrl);S.rewind.objectUrl="";}}
-function pruneRewindFrames(now=Date.now()){
- const frames=S.rewind.frames;
- while(frames.length&&(now-frames[0].at>REWIND_MAX_AGE_MS||frames.length>REWIND_MAX_FRAMES||S.rewind.bytes>REWIND_MAX_BYTES)){
-  const removed=frames.shift();S.rewind.bytes=Math.max(0,S.rewind.bytes-removed.blob.size);
-  if(S.rewind.selectedIndex>=0)S.rewind.selectedIndex--;
- }
- S.rewind.selectedIndex=frames.length?Math.max(0,Math.min(frames.length-1,S.rewind.selectedIndex)):-1;
+function parseYouTubeSelection(raw) {
+  const input = String(raw || "").trim();
+  if (!input) throw Error("YouTubeの動画URLを入力してください。");
+  const url = new URL(/^https:\/\//i.test(input) ? input : "https://" + input);
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (url.protocol !== "https:" || !["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) {
+    throw Error("HTTPS形式のYouTube公式URLだけを指定してください。");
+  }
+  const segments = url.pathname.split("/").filter(Boolean);
+  const videoId = host === "youtu.be" ? (segments[0] || "") :
+    (url.searchParams.get("v") || (["shorts", "live", "embed"].includes(segments[0]) ? (segments[1] || "") : ""));
+  const playlistId = url.searchParams.get("list") || "";
+  if (videoId && !/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw Error("動画IDの形式が正しくありません。");
+  if (playlistId && !/^[A-Za-z0-9_-]{10,128}$/.test(playlistId)) throw Error("再生リストIDの形式が正しくありません。");
+  if (!videoId && !playlistId) throw Error("動画または再生リストの共有URLを指定してください。");
+  return { videoId, playlistId };
 }
-function showRewindFrame(index){
- const frame=S.rewind.frames[index],img=$("rewindImage");
- if(!frame){releaseRewindImageUrl();img.removeAttribute("src");img.classList.add("hidden");$("rewindImageTime").textContent="画像履歴はまだありません。接続中に自動で一時記録します。";return;}
- releaseRewindImageUrl();S.rewind.objectUrl=URL.createObjectURL(frame.blob);img.src=S.rewind.objectUrl;img.classList.remove("hidden");
- const ago=Math.max(0,Math.round((Date.now()-frame.at)/1000));
- $("rewindImageTime").textContent=new Date(frame.at).toLocaleTimeString()+" / 約"+ago+"秒前";
+
+function updateYouTubeUi(message) {
+  if (message) S.youtube.status = message;
+  $("youtubeStatus").textContent = S.youtube.status;
+  $("youtubePlay").disabled = !S.youtube.ready;
+  $("youtubeStop").disabled = !S.youtube.ready;
+  $("youtubePlay").textContent = S.youtube.playerState === 1 ? "⏸ 一時停止" : "▶ PWAで再生";
+  $("youtubeSendAudio").disabled = !S.pc || S.pc.connectionState !== "connected";
+  $("youtubeSendAudio").textContent = S.youtubeAudio.sending ? "🔇 Androidへの音声送信 OFF" : "🎙 Androidへ音声送信 ON";
+  $("youtubeSendAudio").classList.toggle("active", S.youtubeAudio.sending);
 }
-function updateRewindUi(){
- const frames=S.rewind.frames;pruneRewindFrames();const available=frames.length>0,seek=$("rewindSeek");
- seek.min="0";seek.max=String(Math.max(0,frames.length-1));seek.disabled=!available;
- ["rewind30","rewind10","rewind60","rewindLatest"].forEach(id=>{$(id).disabled=!available;});
- if(!available){$("rewindStatus").textContent=S.pc?"映像を受信すると最大3分の画像履歴を開始します。":"直近3分の画像履歴はありません。";showRewindFrame(-1);return;}
- const oldestAge=Math.max(0,Math.round((Date.now()-frames[0].at)/1000));
- $("rewindStatus").textContent=frames.length+"枚 / 約"+oldestAge+"秒分を端末内メモリに一時保持";
- const idx=S.rewind.followLatest?frames.length-1:S.rewind.selectedIndex;
- S.rewind.selectedIndex=Math.max(0,Math.min(frames.length-1,idx));seek.value=String(S.rewind.selectedIndex);showRewindFrame(S.rewind.selectedIndex);
+
+function loadYouTubeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (S.youtube.apiPromise) return S.youtube.apiPromise;
+  S.youtube.apiPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      S.youtube.apiPromise = null;
+      reject(Error("YouTubeプレイヤーAPIの読み込みがタイムアウトしました。通信状態を確認してください。"));
+    }, 20000);
+    window.onYouTubeIframeAPIReady = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(window.YT);
+    };
+    let script = document.querySelector('script[data-rc-youtube-api="1"]');
+    if (!script) {
+      script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      script.dataset.rcYoutubeApi = "1";
+      script.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        S.youtube.apiPromise = null;
+        reject(Error("YouTubeプレイヤーAPIを読み込めませんでした。"));
+      };
+      document.head.appendChild(script);
+    }
+  });
+  return S.youtube.apiPromise;
 }
-function captureRewindFrame(){
- const video=$("remoteVideo");
- if(!S.pc||S.pc.connectionState!=="connected"||document.visibilityState==="hidden"||
-    video.readyState<HTMLMediaElement.HAVE_CURRENT_DATA||!video.videoWidth||!video.videoHeight||S.rewind.busy)return;
- const currentTime=Number(video.currentTime)||0;
- if(S.rewind.lastVideoTime!==null&&Math.abs(currentTime-S.rewind.lastVideoTime)<0.01)return;
- S.rewind.lastVideoTime=currentTime;
- const canvas=S.rewind.canvas||(S.rewind.canvas=document.createElement("canvas"));
- const scale=Math.min(1,480/video.videoWidth,270/video.videoHeight);
- canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
- const ctx=canvas.getContext("2d",{alpha:false});if(!ctx)return;
- try{
-  ctx.drawImage(video,0,0,canvas.width,canvas.height);S.rewind.busy=true;
-  const captureSessionId=S.rewind.sessionId;
-  canvas.toBlob(blob=>{
-   S.rewind.busy=false;if(!blob||S.rewind.sessionId!==captureSessionId)return;
-   S.rewind.frames.push({at:Date.now(),blob});S.rewind.bytes+=blob.size;pruneRewindFrames();
-   if(S.rewind.followLatest)S.rewind.selectedIndex=S.rewind.frames.length-1;
-   updateRewindUi();
-  },"image/jpeg",0.48);
- }catch(error){S.rewind.busy=false;console.debug("Rewind snapshot skipped",error);}
+
+async function ensureYouTubePlayer() {
+  await loadYouTubeApi();
+  if (S.youtube.ready && S.youtube.player) return S.youtube.player;
+  if (S.youtube.playerPromise) return S.youtube.playerPromise;
+  S.youtube.playerPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      S.youtube.player = null;
+      S.youtube.playerPromise = null;
+      reject(Error("YouTubeプレイヤーの準備がタイムアウトしました。"));
+    }, 20000);
+    try {
+      S.youtube.player = new YT.Player("youtubePlayer", {
+        width: "100%",
+        height: "270",
+        playerVars: { playsinline: 1, controls: 1, enablejsapi: 1, origin: location.origin, rel: 0 },
+        events: {
+          onReady: event => {
+            if (settled) {
+              try { event.target.destroy(); } catch (_) {}
+              return;
+            }
+            settled = true;
+            clearTimeout(timeout);
+            S.youtube.player = event.target;
+            S.youtube.ready = true;
+            updateYouTubeUi("YouTubeプレイヤー準備完了。動画を選択してPWA内で再生してください。");
+            resolve(event.target);
+          },
+          onStateChange: event => {
+            S.youtube.playerState = event.data;
+            if (event.data === 1) updateYouTubeUi("YouTubeをPWA内で再生中です。");
+            else if (event.data === 2) updateYouTubeUi("YouTubeを一時停止しました。");
+            else if (event.data === 0) updateYouTubeUi("動画が終了しました。");
+            else if (event.data === 5) updateYouTubeUi("動画を読み込みました。再生ボタンで再生できます。");
+          },
+          onAutoplayBlocked: () => updateYouTubeUi("自動再生が制限されました。PWA内の再生ボタンを押してください。"),
+          onError: event => {
+            const messages = {
+              2: "動画IDまたはパラメーターが不正です。",
+              5: "この動画はHTML5プレイヤーで再生できません。",
+              100: "動画が削除済み、非公開、または見つかりません。",
+              101: "この動画は埋め込み再生を許可していません。",
+              150: "この動画は埋め込み再生を許可していません。",
+              153: "YouTubeがページの識別情報を受け取れませんでした。Safariのサイト設定を確認してください。"
+            };
+            updateYouTubeUi(messages[event.data] || ("YouTube再生エラー（" + event.data + "）"));
+          }
+        }
+      });
+    } catch (error) {
+      clearTimeout(timeout);
+      S.youtube.player = null;
+      S.youtube.playerPromise = null;
+      reject(error);
+    }
+  });
+  return S.youtube.playerPromise;
 }
-function startRewindCapture(){
- const sessionId=S.session||String(S.connectedAt||Date.now());
- if(S.rewind.sessionId!==sessionId){S.rewind.frames=[];S.rewind.bytes=0;S.rewind.selectedIndex=-1;S.rewind.followLatest=true;S.rewind.lastVideoTime=null;releaseRewindImageUrl();}
- S.rewind.sessionId=sessionId;
- if(!S.rewind.timer){captureRewindFrame();S.rewind.timer=setInterval(()=>{
-  captureRewindFrame();pruneRewindFrames();updateRewindUi();
-  if(!S.pc&&!S.rewind.frames.length){clearInterval(S.rewind.timer);S.rewind.timer=null;}
- },1000);}
- updateRewindUi();
+
+async function loadYouTubeSelection() {
+  const selection = parseYouTubeSelection($("youtubeUrl").value);
+  const player = await ensureYouTubePlayer();
+  S.youtube.selection = selection;
+  if (selection.playlistId) player.cuePlaylist({ listType: "playlist", list: selection.playlistId, index: 0 });
+  else player.cueVideoById({ videoId: selection.videoId });
+  updateYouTubeUi("動画を読み込みました。PWA内の再生ボタンを押してください。");
 }
-function selectRewindOffset(seconds){
- pruneRewindFrames();const frames=S.rewind.frames;if(!frames.length)return;
- const target=Date.now()-Math.max(0,seconds)*1000;let best=0,bestDistance=Infinity;
- frames.forEach((frame,index)=>{const distance=Math.abs(frame.at-target);if(distance<bestDistance){best=index;bestDistance=distance;}});
- S.rewind.followLatest=false;S.rewind.selectedIndex=best;updateRewindUi();
+
+async function setYouTubeAudioSend(enabled) {
+  const audio = S.youtubeAudio;
+  if (!enabled) return stopYouTubeAudioSend(true);
+  if (audio.sending) return true;
+  if (!S.pc || S.pc.connectionState !== "connected") throw Error("先にAndroidとP2P接続してください。");
+  if (S.pttActive) ptt(false);
+  const sender = audio.sender || S.pc.getSenders().find(item => item.track && item.track.kind === "audio");
+  const originalTrack = audio.originalTrack || S.mic?.getAudioTracks().find(track => track.readyState === "live");
+  if (!sender || !originalTrack) throw Error("iPadの送信用マイクトラックが見つかりません。再接続してください。");
+  let stream;
+  let processingWarning = false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false
+    });
+  } catch (error) {
+    if (["NotAllowedError", "PermissionDeniedError", "SecurityError"].includes(error.name)) {
+      throw Error("マイク権限がありません。Safariのマイク設定を許可してください。");
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    processingWarning = true;
+  }
+  const track = stream.getAudioTracks()[0];
+  if (!track) {
+    stream.getTracks().forEach(item => item.stop());
+    throw Error("iPadのマイク音声を取得できませんでした。");
+  }
+  try {
+    await sender.replaceTrack(track);
+  } catch (error) {
+    stream.getTracks().forEach(item => item.stop());
+    throw Error("Androidへの音声経路を切り替えられませんでした: " + (error.message || "RTC replaceTrack failed"));
+  }
+  track.enabled = true;
+  audio.stream = stream;
+  audio.sender = sender;
+  audio.originalTrack = originalTrack;
+  audio.sending = true;
+  S.remoteAudioTracks.forEach(remoteTrack => { remoteTrack.enabled = false; });
+  track.addEventListener("ended", () => {
+    if (audio.sending && audio.stream === stream) {
+      stopYouTubeAudioSend(true).catch(error => console.warn("YouTube audio route cleanup failed", error));
+    }
+  }, { once: true });
+  updateYouTubeUi(processingWarning
+    ? "Androidへ音声送信中（マイク集音）。端末側の音声処理が残る可能性があります。"
+    : "Androidへ音声送信中。iPad本体スピーカーの音をマイクで集音する方式です。");
+  return true;
 }
-function normalizeYouTubeUrl(raw){
- const input=String(raw||"").trim();if(!input)throw Error("YouTubeの動画URLを入力してください。");
- const url=new URL(/^https?:\/\//i.test(input)?input:"https://"+input);
- const host=url.hostname.toLowerCase().replace(/^www\./,"");
- if(!["youtube.com","m.youtube.com","music.youtube.com","youtu.be"].includes(host))throw Error("YouTubeのURLだけを指定してください。");
- const segments=url.pathname.split("/").filter(Boolean);
- const videoId=host==="youtu.be"?segments[0]:(url.searchParams.get("v")||(["shorts","live","embed"].includes(segments[0])?segments[1]:""));
- if(videoId&&/^[A-Za-z0-9_-]{11}$/.test(videoId))return "https://www.youtube.com/watch?v="+encodeURIComponent(videoId);
- const playlistId=url.searchParams.get("list")||"";
- if(playlistId&&/^[A-Za-z0-9_-]{10,128}$/.test(playlistId))return "https://www.youtube.com/playlist?list="+encodeURIComponent(playlistId);
- throw Error("動画IDまたは再生リストIDを読み取れません。YouTubeの共有リンクを貼り付けてください。");
+
+async function stopYouTubeAudioSend(restoreTrack = true) {
+  const audio = S.youtubeAudio;
+  if (!audio.sending && !audio.stream) {
+    updateYouTubeUi();
+    return true;
+  }
+  if (restoreTrack && S.pc && audio.sender && audio.originalTrack) {
+    try {
+      await audio.sender.replaceTrack(audio.originalTrack);
+    } catch (error) {
+      updateYouTubeUi("音声経路の復旧に失敗しました。再接続してください: " + (error.message || "replaceTrack failed"));
+      throw error;
+    }
+  }
+  audio.stream?.getTracks().forEach(track => { try { track.stop(); } catch (_) {} });
+  audio.stream = null;
+  audio.sending = false;
+  audio.sender = null;
+  audio.originalTrack = null;
+  S.remoteAudioTracks.forEach(track => { track.enabled = !S.pttActive && !S.remoteAudioMuted; });
+  updateYouTubeUi("Androidへの音声送信を停止しました。");
+  return true;
+}
+
+const REWIND_MAX_AGE_MS = 180000;
+const REWIND_MAX_BYTES = 36 * 1024 * 1024;
+const REWIND_SEGMENT_MS = 10000;
+const REWIND_VIDEO_BITRATE = 700000;
+
+function releaseRewindObjectUrl() {
+  if (!S.rewind.objectUrl) return;
+  URL.revokeObjectURL(S.rewind.objectUrl);
+  S.rewind.objectUrl = "";
+}
+
+function pruneRewindSegments(now = Date.now()) {
+  const segments = S.rewind.segments;
+  while (segments.length && (now - segments[0].endedAt > REWIND_MAX_AGE_MS || S.rewind.bytes > REWIND_MAX_BYTES)) {
+    const removed = segments.shift();
+    S.rewind.bytes = Math.max(0, S.rewind.bytes - removed.blob.size);
+    if (removed.id === S.rewind.currentSegmentId) {
+      releaseRewindObjectUrl();
+      S.rewind.currentSegmentId = "";
+      const video = $("rewindVideo");
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+  if (segments.length) {
+    const oldest = segments[0].startedAt;
+    const latest = segments[segments.length - 1].endedAt;
+    S.rewind.selectedAt = Math.max(oldest, Math.min(latest, S.rewind.selectedAt || latest));
+  } else {
+    S.rewind.selectedAt = 0;
+    S.rewind.followLatest = true;
+  }
+}
+
+function rewindTimelineBounds() {
+  const segments = S.rewind.segments;
+  return segments.length ? { oldest: segments[0].startedAt, latest: segments[segments.length - 1].endedAt } : null;
+}
+
+function updateRewindUi() {
+  pruneRewindSegments();
+  const bounds = rewindTimelineBounds();
+  const video = $("rewindVideo");
+  const seek = $("rewindSeek");
+  const buttons = ["rewind10", "rewind30", "rewind60", "rewindLatest"];
+  if (!bounds) {
+    seek.min = "0"; seek.max = "0"; seek.value = "0"; seek.disabled = true;
+    buttons.forEach(id => { $(id).disabled = true; });
+    $("rewindStatus").textContent = S.pc ? "動画履歴を記録中です。最初の10秒区間が完成すると再生できます。" : "動画履歴はありません。";
+    $("rewindTime").textContent = "録画待機中";
+    video.classList.add("hidden");
+    return;
+  }
+  const spanSeconds = Math.max(1, Math.floor((bounds.latest - bounds.oldest) / 1000));
+  const selected = S.rewind.followLatest ? bounds.latest : Math.max(bounds.oldest, Math.min(bounds.latest, S.rewind.selectedAt));
+  S.rewind.selectedAt = selected;
+  seek.min = "0"; seek.max = String(spanSeconds); seek.step = "1";
+  seek.value = String(Math.max(0, Math.min(spanSeconds, Math.round((selected - bounds.oldest) / 1000))));
+  seek.disabled = false;
+  buttons.forEach(id => { $(id).disabled = false; });
+  const held = Math.max(0, Math.round((bounds.latest - bounds.oldest) / 1000));
+  const ago = Math.max(0, Math.round((Date.now() - bounds.latest) / 1000));
+  $("rewindStatus").textContent = "実動画 " + held + "秒保持 / " + (S.rewind.bytes / 1048576).toFixed(1) + "MiB / 最新区間から約" + ago + "秒";
+  $("rewindTime").textContent = new Date(selected).toLocaleTimeString() + " / ライブから約" + Math.max(0, Math.round((Date.now() - selected) / 1000)) + "秒前";
+  video.classList.remove("hidden");
+}
+
+function findRewindSegment(targetAt) {
+  const segments = S.rewind.segments;
+  const containing = segments.find(segment => targetAt >= segment.startedAt && targetAt <= segment.endedAt);
+  if (containing) return containing;
+  return segments.reduce((best, segment) => {
+    const distance = Math.min(Math.abs(targetAt - segment.startedAt), Math.abs(targetAt - segment.endedAt));
+    return !best || distance < best.distance ? { segment, distance } : best;
+  }, null)?.segment || null;
+}
+
+function showRewindAt(targetAt, autoplay = false) {
+  pruneRewindSegments();
+  const segment = findRewindSegment(targetAt);
+  if (!segment) return false;
+  const video = $("rewindVideo");
+  const applyPosition = () => {
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (segment.endedAt - segment.startedAt) / 1000;
+    const offset = Math.max(0, Math.min(Math.max(0, duration - 0.08), (targetAt - segment.startedAt) / 1000));
+    try { video.currentTime = offset; } catch (error) { console.debug("Could not seek rewind clip", error); }
+    if (autoplay) video.play().catch(error => toast("巻き戻し動画を再生できません: " + error.message));
+  };
+  S.rewind.selectedAt = targetAt;
+  S.rewind.followLatest = false;
+  if (S.rewind.currentSegmentId === segment.id && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    applyPosition();
+  } else {
+    releaseRewindObjectUrl();
+    S.rewind.objectUrl = URL.createObjectURL(segment.blob);
+    S.rewind.currentSegmentId = segment.id;
+    video.pause();
+    video.src = S.rewind.objectUrl;
+    video.onloadedmetadata = applyPosition;
+    video.load();
+  }
+  updateRewindUi();
+  return true;
+}
+
+function selectRewindOffset(seconds) {
+  const bounds = rewindTimelineBounds();
+  if (!bounds) return;
+  showRewindAt(Math.max(bounds.oldest, bounds.latest - Math.max(0, seconds) * 1000), false);
+}
+
+function startRewindSegment() {
+  const state = S.rewind;
+  if (!state.active || !state.track || state.track.readyState !== "live" || !S.pc || state.segmentStarting) return;
+  if (state.recorder && state.recorder.state === "recording") return;
+  if (typeof MediaRecorder === "undefined") {
+    state.active = false;
+    $("rewindStatus").textContent = "このブラウザーは動画録画に対応していません。";
+    return;
+  }
+  state.segmentStarting = true;
+  const sessionId = state.sessionId;
+  const segment = { id: String(state.nextId++), startedAt: Date.now(), endedAt: 0, blob: null };
+  const chunks = [];
+  const stream = new MediaStream([state.track]);
+  let recorder;
+  try {
+    const candidates = ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp8", "video/webm"];
+    const mimeType = candidates.find(type => MediaRecorder.isTypeSupported?.(type));
+    const options = { videoBitsPerSecond: REWIND_VIDEO_BITRATE };
+    if (mimeType) options.mimeType = mimeType;
+    recorder = new MediaRecorder(stream, options);
+    state.recorder = recorder;
+    recorder.ondataavailable = event => { if (event.data?.size > 0) chunks.push(event.data); };
+    recorder.onerror = event => {
+      console.warn("Rewind MediaRecorder error", event.error || event);
+      state.active = false;
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
+      $("rewindStatus").textContent = "動画履歴の記録エラー。再接続後に再試行してください。";
+    };
+    recorder.onstop = () => {
+      if (state.recorder === recorder) state.recorder = null;
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
+      if (sessionId === state.sessionId && chunks.length) {
+        const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0].type || "video/mp4" });
+        if (blob.size > 0 && blob.size <= REWIND_MAX_BYTES) {
+          segment.endedAt = Math.max(segment.startedAt + 1, Date.now());
+          segment.blob = blob;
+          state.segments.push(segment);
+          state.bytes += blob.size;
+          pruneRewindSegments();
+          if (state.followLatest) {
+            showRewindAt(segment.endedAt, false);
+            state.followLatest = true;
+          }
+          updateRewindUi();
+        } else if (blob.size > REWIND_MAX_BYTES) {
+          $("rewindStatus").textContent = "動画区間が容量上限を超えたため破棄しました。画質を下げてください。";
+        }
+      }
+      if (state.active && sessionId === state.sessionId && state.track?.readyState === "live" && S.pc) startRewindSegment();
+    };
+    recorder.start();
+    state.segmentStarting = false;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (state.recorder === recorder && recorder.state === "recording") {
+        try { recorder.stop(); } catch (error) { console.debug("Rewind segment rotation failed", error); }
+      }
+    }, REWIND_SEGMENT_MS);
+  } catch (error) {
+    state.segmentStarting = false;
+    state.active = false;
+    state.recorder = null;
+    $("rewindStatus").textContent = "動画履歴を開始できません: " + (error.message || "MediaRecorder error");
+    console.warn("Could not start rewind recorder", error);
+  }
+}
+
+function startRewindCapture(track) {
+  const state = S.rewind;
+  const sessionId = S.session || String(S.connectedAt || Date.now());
+  if (!track || track.kind !== "video" || track.readyState !== "live") return;
+  if (state.sessionId && state.sessionId !== sessionId) {
+    stopRewindCapture(false);
+    state.segments = [];
+    state.bytes = 0;
+    state.selectedAt = 0;
+    state.currentSegmentId = "";
+    releaseRewindObjectUrl();
+  }
+  state.sessionId = sessionId;
+  state.track = track;
+  state.active = true;
+  startRewindSegment();
+  updateRewindUi();
+}
+
+function stopRewindCapture() {
+  const state = S.rewind;
+  state.active = false;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  const recorder = state.recorder;
+  if (recorder && recorder.state === "recording") {
+    try { recorder.stop(); } catch (error) { console.debug("Rewind recorder stop failed", error); }
+  }
+  updateRewindUi();
+}
+
+function updateRewindPlaybackPosition() {
+  const video = $("rewindVideo");
+  const segment = S.rewind.segments.find(item => item.id === S.rewind.currentSegmentId);
+  if (!segment || !Number.isFinite(video.currentTime)) return;
+  S.rewind.selectedAt = segment.startedAt + video.currentTime * 1000;
+  const bounds = rewindTimelineBounds();
+  if (!bounds) return;
+  const span = Math.max(1, Math.floor((bounds.latest - bounds.oldest) / 1000));
+  $("rewindSeek").value = String(Math.max(0, Math.min(span, Math.round((S.rewind.selectedAt - bounds.oldest) / 1000))));
+  $("rewindTime").textContent = new Date(S.rewind.selectedAt).toLocaleTimeString() + " / 再生位置";
 }
 
 function startAudioMeter() {
@@ -264,6 +623,10 @@ function ptt(enabled) {
   const track = S.mic && S.mic.getAudioTracks()[0];
   if (!track) return false;
   const next = enabled === true;
+  if (next && S.youtubeAudio.sending) {
+    toast("YouTube音声送信中はPTTを同時使用できません。先にAndroidへの音声送信をOFFにしてください。");
+    return false;
+  }
   if (next) {
     S.pttStartedAt = Date.now();
     stopPttSafetyTimer();
@@ -1456,6 +1819,8 @@ async function connect(automatic = false) {
       sendDataChannelCommand("settings_update", readLiveSettings())
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
+      $("youtubeSendAudio").disabled = false;
+      updateYouTubeUi();
       $("pttLock").disabled = false;
       $("keepAwake").disabled = false;
       if (S.keepAwakeWanted && !S.wakeLock) enableScreenWakeLock().catch(() => {});
@@ -1465,6 +1830,8 @@ async function connect(automatic = false) {
       $("diagnostics").disabled = true;
       $("torch").disabled = true;
       $("remoteMute").disabled = true;
+      $("youtubeSendAudio").disabled = true;
+      stopYouTubeAudioSend(false).catch(error => console.warn("YouTube audio stop after DataChannel close failed", error));
       $("pttLock").disabled = true;
       if (S.pttActive) ptt(false);
       S.pttLocked = false;
@@ -1485,7 +1852,8 @@ async function connect(automatic = false) {
     $("remoteVideo").muted = true;
     prepareAudioOutput();
     pc.addTransceiver("video", { direction: "recvonly" });
-    pc.addTrack(localAudioTrack, stream);
+    S.youtubeAudio.originalTrack = localAudioTrack;
+    S.youtubeAudio.sender = pc.addTrack(localAudioTrack, stream);
 
     pc.ontrack = event => {
       if (S.pc !== pc) return;
@@ -1514,7 +1882,7 @@ async function connect(automatic = false) {
         restoreRemotePlayback();
         startVideoWatchdog(pc);
         startMotionDetection();
-        startRewindCapture();
+        startRewindCapture(remote.getVideoTracks()[0]);
       }).catch(() => toast("映像・音声を再生するには画面をタップしてください。"));
     };
 
@@ -1698,6 +2066,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   }
 
   rejectPendingDataChannelCommands();
+  await stopYouTubeAudioSend(false).catch(error => console.warn("YouTube audio cleanup during disconnect failed", error));
+  stopRewindCapture();
   stopRtcStats();
   stopVideoWatchdog();
   stopSessionClock();
@@ -2464,6 +2834,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopMotionDetection("画面がバックグラウンドです。復帰後に再開します。");
+      stopRewindCapture();
+      if (S.youtube.player && S.youtube.playerState === 1) {
+        try { S.youtube.player.pauseVideo(); } catch (_) {}
+      }
+      if (S.youtubeAudio.sending) stopYouTubeAudioSend(true).catch(error => console.warn("Background audio route cleanup failed", error));
       // Never leave the local microphone sending while the controller is hidden.
       if (S.pttActive) {
         S.pttLocked = false;
@@ -2482,6 +2857,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     setTimeout(() => {
       window.dispatchEvent(new Event("resize"));
       restoreRemotePlayback();
+      const rewindTrack = S.remoteVideoStream?.getVideoTracks().find(track => track.readyState === "live");
+      if (S.pc && rewindTrack) startRewindCapture(rewindTrack);
     }, 180);
   };
   document.addEventListener("fullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
@@ -2541,23 +2918,61 @@ document.addEventListener("DOMContentLoaded", async () => {
       .catch(error=>{toast("ライトを変更できません: "+error.message);$("flashState").textContent="ライトエラー: "+error.message;})
       .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
   });
-  $("youtubeSearch").addEventListener("click",()=>window.open("https://www.youtube.com/","_blank","noopener,noreferrer"));
-  $("youtubePlay").addEventListener("click",async()=>{
-    const button=$("youtubePlay");button.disabled=true;
-    try{
-      const url=normalizeYouTubeUrl($("youtubeUrl").value);
-      const message=await command("youtube_play",{url});
-      $("youtubeStatus").textContent=message||"AndroidへYouTube再生要求を送りました。";
-      toast("AndroidへYouTube再生要求を送りました。");
-    }catch(error){
-      $("youtubeStatus").textContent=error.message||"YouTube再生要求に失敗しました。";toast($("youtubeStatus").textContent);
-    }finally{button.disabled=!S.pc||S.control?.readyState!=="open";}
+  $("youtubeSearch").addEventListener("click", () => {
+    window.open("https://www.youtube.com/", "_blank", "noopener,noreferrer");
+    $("youtubeStatus").textContent = "YouTubeで動画を選び、共有リンクをコピーしてこのPWAへ戻ってください。";
   });
-  $("rewind30").addEventListener("click",()=>selectRewindOffset(30));
-  $("rewind10").addEventListener("click",()=>selectRewindOffset(10));
-  $("rewind60").addEventListener("click",()=>selectRewindOffset(60));
-  $("rewindLatest").addEventListener("click",()=>{S.rewind.followLatest=true;S.rewind.selectedIndex=S.rewind.frames.length-1;updateRewindUi();});
-  $("rewindSeek").addEventListener("input",event=>{S.rewind.followLatest=false;S.rewind.selectedIndex=Number(event.target.value)||0;updateRewindUi();});
+  $("youtubeLoad").addEventListener("click", async () => {
+    $("youtubeLoad").disabled = true;
+    try { await loadYouTubeSelection(); }
+    catch (error) { updateYouTubeUi(error.message || "YouTube動画を読み込めませんでした。"); toast($("youtubeStatus").textContent); }
+    finally { $("youtubeLoad").disabled = false; }
+  });
+  $("youtubePlay").addEventListener("click", () => {
+    if (!S.youtube.ready || !S.youtube.player) return;
+    try {
+      if (S.youtube.playerState === 1) S.youtube.player.pauseVideo();
+      else S.youtube.player.playVideo();
+    } catch (error) { updateYouTubeUi("YouTube再生を操作できません: " + error.message); }
+  });
+  $("youtubeStop").addEventListener("click", () => {
+    if (!S.youtube.ready || !S.youtube.player) return;
+    try { S.youtube.player.pauseVideo(); S.youtube.player.seekTo(0, true); }
+    catch (error) { updateYouTubeUi("YouTube停止に失敗しました: " + error.message); }
+  });
+  $("youtubeSendAudio").addEventListener("click", async () => {
+    const button = $("youtubeSendAudio");
+    button.disabled = true;
+    try { await setYouTubeAudioSend(!S.youtubeAudio.sending); }
+    catch (error) { updateYouTubeUi(error.message || "Androidへの音声送信に失敗しました。"); toast($("youtubeStatus").textContent); }
+    finally { updateYouTubeUi(); }
+  });
+  $("rewind10").addEventListener("click", () => selectRewindOffset(10));
+  $("rewind30").addEventListener("click", () => selectRewindOffset(30));
+  $("rewind60").addEventListener("click", () => selectRewindOffset(60));
+  $("rewindLatest").addEventListener("click", () => {
+    const bounds = rewindTimelineBounds();
+    if (!bounds) return;
+    showRewindAt(bounds.latest, false);
+    S.rewind.followLatest = true;
+    updateRewindUi();
+  });
+  $("rewindSeek").addEventListener("input", event => {
+    const bounds = rewindTimelineBounds();
+    if (!bounds) return;
+    S.rewind.followLatest = false;
+    S.rewind.selectedAt = bounds.oldest + Number(event.target.value || 0) * 1000;
+    $("rewindTime").textContent = new Date(S.rewind.selectedAt).toLocaleTimeString() + " / 選択中";
+  });
+  $("rewindSeek").addEventListener("change", () => {
+    if (S.rewind.selectedAt) showRewindAt(S.rewind.selectedAt, false);
+  });
+  $("rewindVideo").addEventListener("timeupdate", updateRewindPlaybackPosition);
+  $("rewindVideo").addEventListener("ended", () => {
+    const index = S.rewind.segments.findIndex(item => item.id === S.rewind.currentSegmentId);
+    const next = S.rewind.segments[index + 1];
+    if (next) showRewindAt(next.startedAt, true);
+  });
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);
   $("micMode").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
