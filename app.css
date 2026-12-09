@@ -366,3 +366,18 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 /* v3.6.3: drag-to-pan viewer zoom */
 .videoPane.zoomActive{touch-action:none;cursor:grab}
 .videoPane.zoomDragging #remoteVideo{cursor:grabbing;transition:none!important;user-select:none}
+
+
+/* v3.7.0 local rewind image buffer */
+.rewindPanel{margin-top:12px;padding:13px 14px;border:1px solid #e1e8f0;border-radius:12px;background:#fbfcfe}
+.rewindHeading{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.rewindHeading b,.rewindHeading small{display:block}
+.rewindHeading b{font-size:13px;color:#30445f}
+.rewindHeading small{font-size:11px;color:#78879b;margin-top:4px}
+.rewindButtons{display:flex;gap:5px;flex-wrap:wrap}
+.rewindButtons button{min-height:32px;padding:6px 9px;font-size:11px;border:1px solid #dce5ef;background:#fff}
+#rewindSeek{width:100%;margin:11px 0 4px;accent-color:#2865d6}
+.rewindPreview{display:flex;align-items:center;gap:12px;min-height:34px}
+.rewindPreview img{display:block;width:min(100%,360px);max-height:190px;object-fit:contain;border-radius:8px;background:#081321}
+.rewindPreview p{margin:0;font-size:11px;color:#728198}
+@media(max-width:560px){.rewindHeading{align-items:flex-start}.rewindButtons{width:100%}.rewindButtons button{flex:1}.rewindPreview{align-items:flex-start;flex-direction:column}.rewindPreview img{width:100%;max-height:170px}}

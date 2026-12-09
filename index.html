@@ -8,18 +8,18 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.6.3</title>
-<link rel="stylesheet" href="./app.css?v=3.6.3">
+<title>Remote Camera Web3 · 3.7.0</title>
+<link rel="stylesheet" href="./app.css?v=3.7.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
-<script defer src="./motion-core.js?v=3.6.3"></script>
-<script defer src="./audio-utils.js?v=3.6.3"></script>
+<script defer src="./motion-core.js?v=3.7.0"></script>
+<script defer src="./audio-utils.js?v=3.7.0"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.6.3"></script>
+<script defer src="./app.js?v=3.7.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.6.3</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.7.0</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -95,6 +95,17 @@
     </details>
 
     <details class="controlGroup">
+      <summary>YouTube音声をAndroidで再生</summary>
+      <button id="youtubeSearch" type="button" class="wide">YouTubeで動画を探す</button>
+      <label>動画または再生リストの共有URL
+        <input id="youtubeUrl" type="url" inputmode="url" placeholder="https://youtu.be/xxxxxxxxxxx" autocomplete="url">
+      </label>
+      <button id="youtubePlay" type="button" class="primary wide" disabled>▶ Androidで再生</button>
+      <p id="youtubeStatus" class="hint">YouTubeの共有リンクを貼り付けてください。AndroidのYouTube公式アプリまたはブラウザーで開き、Android本体から音を出します。iPadの音声を録音・抽出して送信する方式ではありません。</p>
+      <p class="hint">再生音量はAndroid側のメディア音量で調整します。画面OFFやバックグラウンド再生はYouTubeアプリ・アカウントの仕様に従います。</p>
+    </details>
+
+    <details class="controlGroup">
       <summary>スマート監視・動体検知</summary>
       <label class="check"><input id="motionEnabled" type="checkbox"> 動体検知を有効にする</label>
       <label>検知感度
@@ -152,6 +163,19 @@
       <div id="placeholder"><b>映像はまだありません</b><small>Androidで監視待機を開始してから接続してください。</small></div>
       <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
     </div>
+    <section class="rewindPanel" aria-label="映像の巻き戻し画像">
+      <div class="rewindHeading">
+        <div><b>直近3分の画像巻き戻し</b><small id="rewindStatus">映像接続後に自動で一時記録します。</small></div>
+        <div class="rewindButtons">
+          <button id="rewind60" type="button" disabled>−60秒</button>
+          <button id="rewind30" type="button" disabled>−30秒</button>
+          <button id="rewind10" type="button" disabled>−10秒</button>
+          <button id="rewindLatest" type="button" disabled>最新</button>
+        </div>
+      </div>
+      <input id="rewindSeek" type="range" min="0" max="0" value="0" step="1" disabled aria-label="巻き戻し位置">
+      <div class="rewindPreview"><img id="rewindImage" class="hidden" alt="選択した時刻の映像静止画"><p id="rewindImageTime">画像履歴はまだありません。接続中に自動で一時記録します。</p></div>
+    </section>
     <section class="telemetry">
 <div><b>Android通信量（接続開始から）</b><span id="deviceTx">送信 --</span><span id="deviceRx">受信 --</span><span id="deviceTxSpeed">送信速度 --</span><span id="deviceRxSpeed">受信速度 --</span><strong id="deviceTotal">合計 --</strong><span id="monthDataUsage">今月 --</span></div>
 <div><b>WebRTC通信</b><span id="rtcStats">RTT -- / 損失 --</span><span id="networkSummary">ネットワーク情報待ち</span></div>
@@ -166,7 +190,7 @@
   <div id="map"></div>
   <p id="locationInfo">位置情報はありません。</p>
 </div>
-    <p class="footer">録画・録音機能はありません。カメラ・マイクはAndroid側で待機を開始した後、接続時に使用します。</p>
+    <p class="footer">録画・録音データはサーバーへ送信しません。巻き戻し画像はこのブラウザーのメモリ内に最大3分だけ一時保持し、ページを閉じると消えます。</p>
   </section>
 </main>
 <dialog id="pairDialog">
