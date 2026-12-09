@@ -390,3 +390,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 
 .micPermissionState{padding:9px 10px;border:1px solid #e1e8f1;border-radius:9px;background:#f7f9fc;color:#596b83;margin:6px 0 10px}
 #requestMic{border:1px solid #b8cce8;background:#f4f8ff;color:#28538f}
+
+.mediaStreamToggles{margin-top:8px}
+.mediaStreamToggles button{min-height:40px}
