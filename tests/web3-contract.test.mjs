@@ -139,7 +139,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 507/);
-  assert.match(androidBuild, /versionName = "3\.6\.0"/);
+  assert.match(androidBuild, /versionName = "3\.6\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -367,7 +367,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.1/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
