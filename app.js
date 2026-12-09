@@ -1903,11 +1903,12 @@ async function connect(automatic = false) {
         }
       });
       $("placeholder").classList.add("hidden");
+      // Recording uses the received RTC track and must not depend on HTMLVideoElement autoplay.
+      startRewindCapture(remote.getVideoTracks()[0]);
       $("remoteVideo").play().then(() => {
         restoreRemotePlayback();
         startVideoWatchdog(pc);
         startMotionDetection();
-        startRewindCapture(remote.getVideoTracks()[0]);
       }).catch(() => toast("映像・音声を再生するには画面をタップしてください。"));
     };
 
@@ -2167,6 +2168,7 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   else status("未ペアリング");
   $("pttLock").disabled = !S.device;
   $("keepAwake").disabled = !S.device;
+  updateYouTubeUi();
 }
 function resetAdaptiveQuality() {
   S.adaptive.tier = 2; S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = 0;
