@@ -178,7 +178,7 @@ test("37 Android torch/camera/microphone commands return operation-specific ACK 
   const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
   const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
   const body = monitor.slice(start, end);
-  assert.match(body, /return if \(enabled\) "ライトをONにしました。" else "ライトをOFFにしました\."/);
+  assert.match(body, /return if \(enabled\) "ライトをONにしました。" else "ライトをOFFにしました。/);
 });
 
 test("38 Successful media control commands immediately broadcast authoritative telemetry", () => {
@@ -195,7 +195,7 @@ test("39 Torch OFF is idempotent and always targets the same rear flash camera t
   const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
   const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
   const body = monitor.slice(start, end);
-  assert.match(body, /if \(!enabled\) torchCameraId \?: return "ライトはOFFです\."/);
+  assert.match(body, /if \(!enabled\) torchCameraId \?: return "ライトはOFFです。/);
   assert.match(body, /manager\.setTorchMode\(targetId, enabled\)/);
   assert.match(body, /torchCameraId = if \(enabled\) targetId else null/);
 });
