@@ -653,6 +653,9 @@ class MonitorService : Service() {
                 val payload=req.optJSONObject("payload")?:JSONObject()
                 val result=executeDataChannelCommand(sessionId,name,payload)
                 rtc?.sendControl(sessionId,JSONObject().put("type","ack").put("requestId",requestId).put("ok",true).put("message",result))
+                if (name == "torch" || name == "camera_stream" || name == "microphone_stream") {
+                    sendTelemetry()
+                }
                 if(name=="disconnect"){
                     delay(150L)
                     closeRtcViewerSession(sessionId)
@@ -676,9 +679,9 @@ class MonitorService : Service() {
                     engine.switchCamera(payload.optString("facing", cameraId.ifBlank { "back" }))
                 }
             }
-            "torch" -> setTorch(payload.optBoolean("enabled",false))
-            "camera_stream" -> (rtc ?: error("WebRTCが終了しています。")).setCameraEnabled(payload.optBoolean("enabled", true))
-            "microphone_stream" -> (rtc ?: error("WebRTCが終了しています。")).setMicrophoneEnabled(payload.optBoolean("enabled", true))
+            "torch" -> return setTorch(payload.optBoolean("enabled",false))
+            "camera_stream" -> return (rtc ?: error("WebRTCが終了しています。")).setCameraEnabled(payload.optBoolean("enabled", true))
+            "microphone_stream" -> return (rtc ?: error("WebRTCが終了しています。")).setMicrophoneEnabled(payload.optBoolean("enabled", true))
             "volume","speaker_volume" -> applySpeakerVolume(payload.optInt("percent", 70))
             "adaptive_quality" -> {
                 if (!powerSaveActive) applyAdaptiveQuality(payload)
@@ -869,10 +872,10 @@ class MonitorService : Service() {
     }
 
     @Synchronized
-    private fun setTorch(enabled:Boolean) {
+    private fun setTorch(enabled:Boolean): String {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
         // Match Web2: choose the first rear-facing camera that advertises a flash.
-        if (!enabled && !torchEnabled && torchCameraId == null) return
+        if (!enabled && !torchEnabled && torchCameraId == null) return "ライトはOFFです。"
         val targetId = if (!enabled) torchCameraId ?: return else
             manager.cameraIdList.firstOrNull { id ->
                 try {
@@ -886,6 +889,7 @@ class MonitorService : Service() {
         manager.setTorchMode(targetId, enabled)
         torchEnabled = enabled
         torchCameraId = if (enabled) targetId else null
+        return if (enabled) "ライトをONにしました。" else "ライトをOFFにしました。"
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
