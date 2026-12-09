@@ -128,7 +128,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "P2P MONITORING  ·  WEB3 3.8.2"
+                text = "P2P MONITORING  ·  WEB3 3.8.3"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
