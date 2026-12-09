@@ -77,6 +77,7 @@ jobs:
           cp index.html app.js app.css audio-utils.js motion-core.js config.json manifest.webmanifest sw.js icon.svg dist/
           cp -R bookmarklet dist/bookmarklet
           cp -R preview-v3.8.0 dist/preview-v3.8.0
+          cp -R preview-v3.8.1 dist/preview-v3.8.1
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
