@@ -1,4 +1,4 @@
-const CACHE = "remote-camera-web3-shell-v3.6.1";
+const CACHE = "remote-camera-web3-shell-v3.6.2";
 const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./config.json", "./manifest.webmanifest", "./audio-utils.js", "./motion-core.js", "./icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil((async () => {

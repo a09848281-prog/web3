@@ -35,7 +35,7 @@ test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC contro
 });
 
 test("QR and numeric pairing support one-use configurable expiry including unlimited", () => {
-  assert.match(bookmarklet, /frame\.allow="camera; microphone/);
+  assert.match(bookmarklet, /frame\.allow\s*=\s*"camera; microphone/);
   assert.match(app, /claimPairQr/);
   assert.match(app, /window\.jsQR\(pixels\.data/);
   assert.match(html, /jsQR\.min\.js/);
@@ -149,8 +149,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 507/);
-  assert.match(androidBuild, /versionName = "3\.6\.1"/);
+  assert.match(androidBuild, /versionCode = 508/);
+  assert.match(androidBuild, /versionName = "3\.6\.2"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -163,7 +163,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.1"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.2"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -177,7 +177,7 @@ test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () =>
   assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
   assert.doesNotMatch(rtc, /startsWith\("turns?:/);
   assert.match(app, /stun:/i);
-  assert.match(app, /iceCandidatePoolSize:4/);
+  assert.match(app, /iceCandidatePoolSize:\s*4/);
 });
 
 test("Ably client initialization is serialized to avoid duplicate clients", () => {
@@ -239,8 +239,13 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Public client config is v3.6.1 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.1");
+test("GAS health version matches the published PWA version", () => {
+  assert.match(gas, /const version = "3\.6\.2"/);
+  assert.equal(config.appVersion, "3.6.2");
+});
+
+test("Public client config is v3.6.2 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.6.2");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -255,7 +260,7 @@ test("Public client config is v3.6.1 STUN-only and contains no credentials", () 
 test("Every PWA RTC connect uses local STUN config instead of a GAS ICE fetch", () => {
   assert.match(app, /S\.cfg\.stunUrls/);
   assert.doesNotMatch(app, /api\(["']get_ice_config["']/);
-  assert.match(app, /iceCandidatePoolSize:4/);
+  assert.match(app, /iceCandidatePoolSize:\s*4/);
   assert.equal(config.networkMode, "stun-only");
 });
 
@@ -359,7 +364,7 @@ test("Android network changes notify the browser over Ably and use shorter recov
   assert.match(monitor, /registerDefaultNetworkCallback/);
   assert.match(monitor, /"network_changed"/);
   assert.match(app, /message\.messageType === "network_changed"/);
-  assert.match(app, /const waits=\[600,1200,2500/);
+  assert.match(app, /const waits = \[600, 1200, 2500/);
 });
 
 test("Android manifest declares audio-routing permission for the Web speaker volume control", () => {
@@ -378,13 +383,13 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.1/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.2/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
   assert.match(app, /fetch\("\.\/bookmarklet\/bookmarklet\.txt"/);
   assert.match(bookmarklet, /別タブで開く/);
-  assert.match(bookmarklet, /frame\.allow="camera; microphone; autoplay; fullscreen; clipboard-write"/);
+  assert.match(bookmarklet, /frame\.allow\s*=\s*"camera; microphone; autoplay; fullscreen; clipboard-write"/);
 });
 
 
@@ -415,9 +420,65 @@ test("Android does not rotate a still-valid pairing code before its configured T
 });
 
 
-test("Forced network-change recovery replaces an older long retry timer", () => {
-  assert.match(app, /network-change notification must supersede an older, slower backoff timer/);
-  assert.match(app, /if\(S\.reconnectTimer\)\{\s*if\(!forceReconnect\)return;\s*clearTimeout\(S\.reconnectTimer\);\s*S\.reconnectTimer=null;/);
+test("Forced network-change recovery does not postpone an already sooner retry", () => {
+  assert.match(app, /S\.reconnectDueAt/);
+  assert.match(app, /if \(!forceReconnect \|\| \(S\.reconnectDueAt && S\.reconnectDueAt <= dueAt\)\) return/);
+  assert.match(app, /requestedWait = initialWait === null/);
+});
+
+test("First-time WebRTC failures and unanswered offers enter automatic recovery", () => {
+  assert.match(app, /autoReconnectEnabled: false/);
+  assert.match(app, /S\.autoReconnectEnabled = true/);
+  assert.match(app, /S\.handshakeTimer = setTimeout/);
+  assert.match(app, /}, 30000\)/);
+  assert.match(app, /if \(S\.autoReconnectEnabled && !S\.manualDisconnect\) scheduleReconnect\(null, false\)/);
+  assert.match(app, /\["failed", "disconnected", "closed"\]\.includes\(state\)/);
+});
+
+test("Manual disconnect and blocked controllers stop automatic reconnect", () => {
+  assert.match(app, /S\.autoReconnectEnabled = false/);
+  assert.match(app, /message\.messageType === "blocked"[\s\S]{0,220}S\.manualDisconnect = true/);
+  assert.match(app, /if \(automatic && \(!S\.autoReconnectEnabled \|\| S\.manualDisconnect\)\) return false/);
+});
+
+test("Automatic recovery avoids waiting for a best-effort hangup on a broken network", () => {
+  assert.match(app, /if \(S\.pc\) await disconnect\(false, automatic, !automatic\)/);
+});
+
+test("PWA viewer frame is aspect-ratio based and keeps the entire video visible", () => {
+  const css = read("../app.css");
+  assert.match(css, /aspect-ratio:16\/9!important/);
+  assert.match(css, /object-fit:contain!important/);
+  assert.match(css, /max-height:min\(72dvh,760px\)/);
+  assert.match(css, /@media\(max-width:760px\)/);
+});
+
+test("Android releases individual failed RTC sessions from viewer bookkeeping", () => {
+  assert.match(rtc, /onConnectionState\(sessionId, "SESSION_FAILED"\)/);
+  assert.match(monitor, /"SESSION_FAILED" -> scope\.launch/);
+  assert.match(monitor, /closeRtcViewerSession\(sessionId\)/);
+});
+
+test("Android network recovery compares the active route and frees old RTC peers", () => {
+  assert.match(monitor, /manager\.activeNetwork/);
+  assert.match(monitor, /links\?\.linkAddresses/);
+  assert.match(monitor, /networkRecoveryJob/);
+  assert.match(monitor, /delay\(650L\)[\s\S]{0,300}closeRtcViewerSession/);
+});
+
+test("Android pairing card adapts its QR layout to narrow screens", () => {
+  assert.match(mainActivity, /screenWidthDp < 390/);
+  assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.2/);
+});
+
+test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
+  assert.match(bookmarklet, /data-remote-camera-web3/);
+  assert.match(bookmarklet, /getElementById\("rc-web3-overlay"\)/);
+  assert.match(bookmarklet, /orientationchange/);
+  assert.match(bookmarklet, /const viewport = \(\) =>/);
+  assert.match(bookmarklet, /maxWidth: Math\.max\(1, initial\.width - 8\)/);
+  assert.match(bookmarklet, /frame\.removeEventListener\("load", onFrameLoad\)/);
 });
 
 
@@ -431,7 +492,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.6.1");
+  assert.equal(version, "3.6.2");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
@@ -478,7 +539,7 @@ test("Bookmarklet source parses and has cleanup, mobile controls, and top-level 
   assert.match(bookmarklet, /Web3を再読み込み/);
   assert.match(bookmarklet, /最大化/);
   assert.match(bookmarklet, /pointerdown/);
-  assert.match(bookmarklet, /const link=document\.createElement\("a"\)/);
+  assert.match(bookmarklet, /const link\s*=\s*document\.createElement\("a"\)/);
   assert.doesNotMatch(bookmarklet, /window\.open\(appUrl/);
   assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
