@@ -239,6 +239,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
+test("GAS health version matches the published PWA version", () => {
+  assert.match(gas, /const version = "3\.6\.2"/);
+  assert.equal(config.appVersion, "3.6.2");
+});
+
 test("Public client config is v3.6.2 STUN-only and contains no credentials", () => {
   assert.equal(config.appVersion, "3.6.2");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
@@ -359,7 +364,7 @@ test("Android network changes notify the browser over Ably and use shorter recov
   assert.match(monitor, /registerDefaultNetworkCallback/);
   assert.match(monitor, /"network_changed"/);
   assert.match(app, /message\.messageType === "network_changed"/);
-  assert.match(app, /const waits=\[600,1200,2500/);
+  assert.match(app, /const waits = \[600, 1200, 2500/);
 });
 
 test("Android manifest declares audio-routing permission for the Web speaker volume control", () => {
