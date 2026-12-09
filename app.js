@@ -512,6 +512,7 @@ function startRewindSegment() {
 }
 
 function startRewindCapture(track) {
+  if (document.hidden) return;
   const state = S.rewind;
   const sessionId = S.session || String(S.connectedAt || Date.now());
   if (!track || track.kind !== "video" || track.readyState !== "live") return;
