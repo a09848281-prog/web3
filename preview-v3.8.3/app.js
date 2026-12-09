@@ -1389,7 +1389,10 @@ async function connect(automatic = false) {
       startVideoWatchdog(pc);
       sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
         .catch(error => console.warn("Viewer name could not be sent to Android", error));
-      sendDataChannelCommand("settings_update", readLiveSettings())
+      // A fresh/manual session resets stale saved low-FPS state. Automatic reconnects
+      // preserve the governor tier already chosen by this still-open browser page.
+      if (!automatic) resetAdaptiveQuality();
+      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: !automatic })
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
@@ -1931,9 +1934,10 @@ function maybeAdaptQuality(rttMs, lossPercent, measuredFps) {
   if (nextTier === S.adaptive.tier || now - S.adaptive.lastChange < 12000) return;
 
   const tiers = [
-    { quality: "360", dataMode: "ultra", fps: 10, label: "低負荷・10FPS" },
-    { quality: "480", dataMode: "save", fps: 15, label: "節約・15FPS" },
-    { quality: "720", dataMode: "auto", fps: userFps, label: "通常・" + userFps + "FPS" }
+    { quality: "360", dataMode: "ultra", fps: 10, label: "FPS優先・10FPS" },
+    { quality: "480", dataMode: "save", fps: 15, label: "回復途中・15FPS" },
+    { quality: "720", dataMode: "auto", fps: autoMode ? Math.min(userFps, 20) : userFps,
+      label: autoMode ? "自動上限・最大20FPS" : "通常・" + userFps + "FPS" }
   ];
   const tier = tiers[nextTier];
   const payload = {
