@@ -682,7 +682,7 @@ test("Three-minute rewind uses real MediaRecorder video segments with bounded me
   assert.ok(app.includes("state.segments.push(segment)"));
   assert.match(app, /function pruneRewindSegments/);
   assert.ok(app.includes("URL.revokeObjectURL"));
-  assert.doesNotMatch(app, /canvas\.toBlob/);
+  assert.doesNotMatch(app, /REWIND_MAX_FRAMES|rewindImage/);
   assert.ok(html.includes('id="rewindVideo"'));
   assert.match(html, /id="rewindVideo"[^>]*controls[^>]*playsinline/);
   assert.doesNotMatch(html, /rewindImage/);
