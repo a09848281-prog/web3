@@ -704,6 +704,21 @@ test("Exact schedules require permission and are restored after restart events",
 });
 
 
+test("Manual reconnect resets stale adaptive FPS state but automatic reconnect preserves it", () => {
+  assert.match(app, /if \(!automatic\) resetAdaptiveQuality\(\)/);
+  assert.match(app, /resetAdaptive: !automatic/);
+  assert.match(monitor, /settings\.optBoolean\("resetAdaptive", false\)/);
+  assert.match(monitor, /val resetAdaptiveState = requestChanged \|\| resetAdaptive/);
+  assert.match(monitor, /if \(resetAdaptiveState\) \{/);
+  assert.match(monitor, /if \(automatic && !resetAdaptiveState\)/);
+});
+
+test("Automatic mode returns to its supported 20 FPS cap without overriding manual mode", () => {
+  assert.match(app, /fps: autoMode \? Math\.min\(userFps, 20\) : userFps/);
+  assert.match(app, /quality: autoQuality \? tier\.quality : selectedQuality/);
+  assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
+});
+
 test("v3.8.3 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
