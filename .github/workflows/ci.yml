@@ -48,6 +48,37 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  publish-preview-apk:
+    if: github.ref == 'refs/heads/feature/v3.8.0-youtube-pwa-video-rewind'
+    needs: [web-check, android-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-camera-web3-debug-apk
+          path: release-apk
+      - name: Publish directly downloadable preview APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v3.8.0-preview"
+          APK="remote-camera-web3-v3.8.0-preview.apk"
+          test -s "release-apk/app-debug.apk"
+          cp "release-apk/app-debug.apk" "$APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing preview release $TAG"
+          else
+            gh release create "$TAG" --title "Remote Camera Web3 v3.8.0 Preview" --notes "Preview build only. Debug-signed APK for device testing; not a production-signed commercial release. Main site remains on the stable version until validation and approval." --prerelease --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" "$APK" --clobber
+
   deploy-pages:
     if: github.ref == 'refs/heads/main'
     # PWA publication is independent of the Android APK build.
@@ -80,10 +111,10 @@ jobs:
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          name: web3-pages-v3-6-3
+          name: web3-pages-v3-8-0
           path: dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
         with:
-          artifact_name: web3-pages-v3-6-3
+          artifact_name: web3-pages-v3-8-0

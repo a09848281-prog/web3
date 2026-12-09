@@ -366,3 +366,30 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 /* v3.6.3: drag-to-pan viewer zoom */
 .videoPane.zoomActive{touch-action:none;cursor:grab}
 .videoPane.zoomDragging #remoteVideo{cursor:grabbing;transition:none!important;user-select:none}
+
+
+/* v3.7.0 local rewind image buffer */
+.rewindPanel{margin-top:12px;padding:13px 14px;border:1px solid #e1e8f0;border-radius:12px;background:#fbfcfe}
+.rewindHeading{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.rewindHeading b,.rewindHeading small{display:block}
+.rewindHeading b{font-size:13px;color:#30445f}
+.rewindHeading small{font-size:11px;color:#78879b;margin-top:4px}
+.rewindButtons{display:flex;gap:5px;flex-wrap:wrap}
+.rewindButtons button{min-height:32px;padding:6px 9px;font-size:11px;border:1px solid #dce5ef;background:#fff}
+#rewindSeek{width:100%;margin:11px 0 4px;accent-color:#2865d6}
+.rewindVideo{display:block;width:100%;max-height:360px;aspect-ratio:16/9;object-fit:contain;background:#081321;border-radius:10px;margin:10px 0}
+.rewindVideo.hidden{display:none}
+.rewindTime{margin:5px 0 0;font-size:12px;color:#64748b;font-variant-numeric:tabular-nums}
+.youtubePlayerShell{width:100%;min-height:200px;aspect-ratio:16/9;margin:10px 0;border-radius:10px;overflow:hidden;background:#101827}
+.youtubePlayerShell iframe{display:block;width:100%!important;height:100%!important;min-height:200px;border:0}
+.youtubeActions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.youtubeActions button{min-height:40px}
+.warningHint{padding:9px 10px;border-left:3px solid #d79b28;background:#fffaf0;border-radius:6px;color:#74531b}
+#youtubeSendAudio.active{border-color:#b9d6c6;background:#f0faf4;color:#17623d}
+@media(max-width:560px){
+ .rewindHeading{align-items:flex-start}
+ .rewindButtons{width:100%}
+ .rewindButtons button{flex:1}
+ .rewindVideo{max-height:230px}
+ .youtubeActions{grid-template-columns:1fr 1fr}
+}

@@ -150,11 +150,12 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 509/);
-  assert.match(androidBuild, /versionName = "3\.6\.3"/);
+  assert.match(androidBuild, /versionCode = 511/);
+  assert.match(androidBuild, /versionName = "3\.8\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
-  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
+  assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/preview-v3.8.0/"));
+  assert.ok(androidConfig.includes("WEB_APP_URL + \"config.json\""));
   assert.ok(!androidConfig.includes("raw.githubusercontent.com"));
   assert.ok(androidConfig.includes("FALLBACK_GAS_URL"));
   assert.ok(mainActivity.includes("Triple(cached"));
@@ -164,7 +165,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.3"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -242,11 +243,13 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 
 test("Web app release version is separate from backward-compatible GAS API version", () => {
   assert.match(gas, /const version = "3\.6\.2"/);
-  assert.equal(config.appVersion, "3.6.3");
+  assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
 });
 
-test("Public client config is v3.6.3 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.3");
+test("Public client config is v3.8.0 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -288,11 +291,12 @@ test("Android defaults to the widest rear camera using measured horizontal field
   assert.match(rtc, /背面・最広角/);
 });
 
-test("Flashlight follows the Web2 rear flash camera selection and tracks its state", () => {
-  assert.match(monitor, /first rear-facing camera/);
-  assert.match(monitor, /manager\.setTorchMode\(targetId, enabled\)/);
-  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
-  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+test("Flashlight targets the selected rear camera and safely tries other flash cameras", () => {
+  assert.match(monitor, /rtc\?\.currentCameraId\(\)/);
+  assert.match(monitor, /manager\.setTorchMode\(candidateId, true\)/);
+  assert.match(monitor, /trying next rear flash camera/);
+  assert.match(monitor, /torchCameraId = candidateId/);
+  assert.match(monitor, /flashError/);
 });
 
 test("Mobile network changes trigger automatic connection recovery", () => {
@@ -384,7 +388,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.3/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -470,7 +474,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.3/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.0/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -493,7 +497,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.6.3");
+  assert.equal(version, "3.8.0");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
@@ -545,7 +549,7 @@ test("Bookmarklet source parses and has cleanup, mobile controls, and top-level 
   assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
 test("Pairing QR supports a normal HTTPS query URL and legacy URL fragments", () => {
-  assert.match(mainActivity, /web3\/\?pair=/);
+  assert.ok(mainActivity.includes('AppConfig.WEB_APP_URL + "?pair="'));
   assert.match(app, /url\.searchParams\.get\("pair"\)/);
   assert.match(app, /url\.hash\.startsWith\("#pair="\)/);
 });
@@ -572,10 +576,13 @@ test("Viewer zoom supports bounded drag panning and reset", () => {
   assert.match(app, /function beginViewerPan\(/);
   assert.match(app, /function moveViewerPan\(/);
 });
-test("Rear torch selection follows Web2 first rear flash camera", () => {
-  assert.match(monitor, /Match Web2: choose the first rear-facing camera/);
-  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
-  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+test("Rear torch prefers the active rear flash camera and falls back across available rear cameras", () => {
+  assert.match(monitor, /rtc\?\.currentCameraId\(\)/);
+  assert.match(monitor, /\.distinct\(\)[\s\S]{0,400}FLASH_INFO_AVAILABLE/);
+  assert.match(monitor, /trying next rear flash camera/);
+  assert.match(monitor, /torchCameraId = candidateId/);
+  assert.match(monitor, /flashError/);
+  assert.match(monitor, /a later telemetry pass will retry/);
 });
 test("Adaptive quality does not treat missing RTC stats as good network", () => {
   assert.match(app, /const hasRtt = Number\.isFinite\(rttMs\)/);
@@ -638,11 +645,98 @@ test("Network handover only releases the matching stale session", () => {
 test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
-test("Web client and Pages artifact versions are v3.6.3", () => {
-  assert.equal(config.appVersion, "3.6.3");
-  assert.match(workflow, /web3-pages-v3-6-3/);
+test("Web client and Pages artifact versions are v3.8.0", () => {
+  assert.equal(config.appVersion, "3.8.0");
+  assert.match(workflow, /web3-pages-v3-8-0/);
+});
+test("v3.8.0 preview APK is published only after web checks and Android build pass", () => {
+  assert.match(workflow, /publish-preview-apk:/);
+  assert.match(workflow, /needs: \[web-check, android-build\]/);
+  assert.match(workflow, /contents: write/);
+  assert.match(workflow, /v3\.8\.0-preview/);
+  assert.match(workflow, /gh release upload/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointermove", moveViewerPan\)/);
+});
+
+
+test("PWA search flow can open YouTube results and paste a shared video URL", () => {
+  assert.ok(html.includes('id="youtubeQuery"'));
+  assert.ok(html.includes('id="youtubeSearch"'));
+  assert.ok(html.includes('id="youtubePaste"'));
+  assert.ok(app.includes("navigator.clipboard?.readText"));
+  assert.ok(app.includes("youtube.com/results?search_query="));
+});
+test("PWA checks the GAS API version separately from the web app version", () => {
+  assert.ok(app.includes("S.cfg.apiVersion"));
+  assert.ok(app.includes("GAS APIバージョン不一致"));
+  assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
+});
+test("Preview APK and pairing QR resolve to the same preview PWA", () => {
+  assert.ok(androidConfig.includes("preview-v3.8.0/"));
+  assert.ok(androidConfig.includes('WEB_APP_URL + "config.json"'));
+  assert.ok(mainActivity.includes('AppConfig.WEB_APP_URL + "?pair="'));
+});
+test("PWA embeds the official YouTube player and validates share URLs", () => {
+  assert.match(app, /function parseYouTubeSelection/);
+  assert.ok(app.includes("https://www.youtube.com/iframe_api"));
+  assert.ok(app.includes("new YT.Player"));
+  assert.ok(app.includes("cueVideoById"));
+  assert.ok(app.includes("cuePlaylist"));
+  assert.ok(html.includes('id="youtubePlayer"'));
+  assert.ok(html.includes('id="youtubeLoad"'));
+  assert.ok(html.includes('id="youtubePlay"'));
+  assert.ok(html.includes('id="youtubeStop"'));
+  assert.doesNotMatch(app, /youtube_play/);
+});
+test("Optional YouTube audio feed is a controlled PWA microphone route", () => {
+  assert.match(app, /function setYouTubeAudioSend/);
+  assert.ok(app.includes("track.applyConstraints({ echoCancellation: false"));
+  assert.ok(app.includes("audio.sending = true"));
+  assert.match(app, /function stopYouTubeAudioSend/);
+  assert.ok(app.includes("先にPWA内のYouTube動画を再生"));
+  assert.ok(app.includes("YouTube音声送信中はPTTを同時使用できません"));
+  assert.ok(html.includes("iPad本体スピーカーの音をマイクで集音"));
+  assert.ok(html.includes('id="youtubeSendAudio"'));
+});
+test("PTT lock cannot be visually latched when YouTube audio route is active", () => {
+  const start = app.indexOf("function togglePttLock()");
+  const end = app.indexOf("async function enableScreenWakeLock", start);
+  const body = app.slice(start, end);
+  assert.match(body, /if \(S\.youtubeAudio\.sending\)/);
+  assert.match(body, /const nextLocked = !S\.pttLocked/);
+  assert.match(body, /if \(!ptt\(nextLocked\)\) return/);
+  assert.match(body, /S\.pttLocked = nextLocked/);
+});
+test("Three-minute rewind uses real MediaRecorder video segments with bounded memory", () => {
+  assert.ok(app.includes("REWIND_MAX_AGE_MS = 180000"));
+  assert.ok(app.includes("REWIND_MAX_BYTES = 36 * 1024 * 1024"));
+  assert.ok(app.includes("REWIND_SEGMENT_MS = 10000"));
+  assert.ok(app.includes("new MediaRecorder(stream, options)"));
+  assert.ok(app.includes("state.segments.push(segment)"));
+  assert.match(app, /function pruneRewindSegments/);
+  assert.ok(app.includes("URL.revokeObjectURL"));
+  assert.doesNotMatch(app, /REWIND_MAX_FRAMES|rewindImage/);
+  assert.ok(html.includes('id="rewindVideo"'));
+  assert.match(html, /id="rewindVideo"[^>]*controls[^>]*playsinline/);
+  assert.doesNotMatch(html, /rewindImage/);
+});
+test("Video rewind provides a time slider and quick offsets", () => {
+  for (const id of ["rewindSeek", "rewind10", "rewind30", "rewind60", "rewindLatest"]) {
+    assert.ok(html.includes('id="' + id + '"'));
+  }
+  assert.match(app, /function showRewindAt/);
+  assert.ok(app.includes("selectRewindOffset(30)"));
+  assert.ok(app.includes("selectRewindOffset(60)"));
+  assert.ok(app.includes("video.onloadedmetadata = applyPosition"));
+});
+test("Torch failures are mapped to actionable messages and telemetry", () => {
+  assert.match(monitor, /private fun torchFailureMessage/);
+  assert.match(monitor, /CameraAccessException\.CAMERA_IN_USE/);
+  assert.match(monitor, /CameraAccessException\.MAX_CAMERAS_IN_USE/);
+  assert.match(monitor, /lastTorchError = torchFailureMessage/);
+  assert.match(app, /d\.flashError/);
 });

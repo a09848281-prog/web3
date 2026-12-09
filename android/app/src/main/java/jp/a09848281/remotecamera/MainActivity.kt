@@ -125,7 +125,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "P2P MONITORING  ·  WEB3 3.6.3"
+                text = "P2P MONITORING  ·  WEB3 3.8.0"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
@@ -767,7 +767,7 @@ class MainActivity : Activity() {
                 payload.toString().toByteArray(Charsets.UTF_8),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
             )
-            val qrUrl = "https://a09848281-prog.github.io/web3/?pair=" + encoded
+            val qrUrl = AppConfig.WEB_APP_URL + "?pair=" + encoded
             val matrix = QRCodeWriter().encode(qrUrl, BarcodeFormat.QR_CODE, 480, 480)
             val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.RGB_565)
             for (y in 0 until 480) {

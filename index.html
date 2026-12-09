@@ -8,18 +8,18 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.6.3</title>
-<link rel="stylesheet" href="./app.css?v=3.6.3">
+<title>Remote Camera Web3 · 3.8.0</title>
+<link rel="stylesheet" href="./app.css?v=3.8.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
-<script defer src="./motion-core.js?v=3.6.3"></script>
-<script defer src="./audio-utils.js?v=3.6.3"></script>
+<script defer src="./motion-core.js?v=3.8.0"></script>
+<script defer src="./audio-utils.js?v=3.8.0"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.6.3"></script>
+<script defer src="./app.js?v=3.8.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.6.3</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.8.0</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -95,6 +95,30 @@
     </details>
 
     <details class="controlGroup">
+      <summary>YouTubeをPWAで再生・Androidへ音声送信</summary>
+      <p class="hint">iPadのPWA内にYouTube公式プレイヤーを表示します。動画を選択したあと、PWAから再生・一時停止できます。</p>
+      <label>YouTube検索
+        <input id="youtubeQuery" type="search" placeholder="動画名・チャンネル名を入力" autocomplete="off">
+      </label>
+      <button id="youtubeSearch" type="button" class="wide">YouTube検索結果を開く</button>
+      <label>YouTubeの動画・再生リストURL
+        <input id="youtubeUrl" type="url" inputmode="url" placeholder="https://youtu.be/xxxxxxxxxxx" autocomplete="url">
+      </label>
+      <div class="youtubeActions">
+        <button id="youtubePaste" type="button">📋 共有URLを貼り付け</button>
+        <button id="youtubeLoad" type="button">動画をPWAに読み込む</button>
+      </div>
+      <div class="youtubePlayerShell"><div id="youtubePlayer" aria-label="YouTube公式プレイヤー"></div></div>
+      <div class="youtubeActions">
+        <button id="youtubePlay" type="button" class="primary" disabled>▶ PWAで再生</button>
+        <button id="youtubeStop" type="button" disabled>■ 停止</button>
+      </div>
+      <button id="youtubeSendAudio" type="button" class="wide" disabled>🎙 Androidへ音声送信 ON</button>
+      <p id="youtubeStatus" class="hint" role="status" aria-live="polite">共有URLを読み込むと、ここにYouTube公式プレイヤーが表示されます。</p>
+      <p class="hint warningHint">音声送信はiPad本体スピーカーの音をマイクで集音してAndroidへ送ります。YouTubeのデジタル音声を直接抽出する機能ではありません。周囲の音も混ざります。イヤホン・ヘッドホン使用時は音声を拾えないため、iPad本体スピーカーを使用してください。</p>
+    </details>
+
+    <details class="controlGroup">
       <summary>スマート監視・動体検知</summary>
       <label class="check"><input id="motionEnabled" type="checkbox"> 動体検知を有効にする</label>
       <label>検知感度
@@ -152,6 +176,21 @@
       <div id="placeholder"><b>映像はまだありません</b><small>Androidで監視待機を開始してから接続してください。</small></div>
       <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
     </div>
+    <section class="rewindPanel" aria-label="直近3分の動画巻き戻し">
+      <div class="rewindHeading">
+        <div><b>直近3分の動画巻き戻し</b><small id="rewindStatus">映像接続後、10秒単位で動画を一時記録します。</small></div>
+        <div class="rewindButtons">
+          <button id="rewind60" type="button" disabled>−60秒</button>
+          <button id="rewind30" type="button" disabled>−30秒</button>
+          <button id="rewind10" type="button" disabled>−10秒</button>
+          <button id="rewindLatest" type="button" disabled>最新</button>
+        </div>
+      </div>
+      <video id="rewindVideo" class="rewindVideo hidden" controls playsinline preload="metadata"></video>
+      <input id="rewindSeek" type="range" min="0" max="0" value="0" step="1" disabled aria-label="巻き戻し動画の再生位置">
+      <p id="rewindTime" class="rewindTime" aria-live="polite">動画履歴はありません。接続すると自動で記録します。</p>
+      <p class="hint">動画はブラウザー内メモリに最大3分・最大36MiBで一時保持します。GASやAblyには送信せず、ページを閉じると消えます。</p>
+    </section>
     <section class="telemetry">
 <div><b>Android通信量（接続開始から）</b><span id="deviceTx">送信 --</span><span id="deviceRx">受信 --</span><span id="deviceTxSpeed">送信速度 --</span><span id="deviceRxSpeed">受信速度 --</span><strong id="deviceTotal">合計 --</strong><span id="monthDataUsage">今月 --</span></div>
 <div><b>WebRTC通信</b><span id="rtcStats">RTT -- / 損失 --</span><span id="networkSummary">ネットワーク情報待ち</span></div>
@@ -166,7 +205,7 @@
   <div id="map"></div>
   <p id="locationInfo">位置情報はありません。</p>
 </div>
-    <p class="footer">録画・録音機能はありません。カメラ・マイクはAndroid側で待機を開始した後、接続時に使用します。</p>
+    <p class="footer">巻き戻し動画はこのブラウザーのメモリ内だけに最大3分一時保持し、サーバーには送信しません。ページを閉じると消えます。</p>
   </section>
 </main>
 <dialog id="pairDialog">
