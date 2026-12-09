@@ -177,7 +177,7 @@ test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () =>
   assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
   assert.doesNotMatch(rtc, /startsWith\("turns?:/);
   assert.match(app, /stun:/i);
-  assert.match(app, /iceCandidatePoolSize:4/);
+  assert.match(app, /iceCandidatePoolSize:\s*4/);
 });
 
 test("Ably client initialization is serialized to avoid duplicate clients", () => {
@@ -260,7 +260,7 @@ test("Public client config is v3.6.2 STUN-only and contains no credentials", () 
 test("Every PWA RTC connect uses local STUN config instead of a GAS ICE fetch", () => {
   assert.match(app, /S\.cfg\.stunUrls/);
   assert.doesNotMatch(app, /api\(["']get_ice_config["']/);
-  assert.match(app, /iceCandidatePoolSize:4/);
+  assert.match(app, /iceCandidatePoolSize:\s*4/);
   assert.equal(config.networkMode, "stun-only");
 });
 
