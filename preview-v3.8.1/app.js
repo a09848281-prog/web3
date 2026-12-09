@@ -1502,9 +1502,10 @@ function setControlsEnabled(enabled) {
   $("disconnect").disabled = !S.pc;
   $("torch").disabled = !S.pc || !S.control || S.control.readyState !== "open" || !S.flashAvailable;
   $("camera").disabled = !enabled || !S.pc;
-  $("ptt").disabled = !S.pc || !S.mic;
+  $("ptt").disabled = !S.pc || !getLocalMicTrack();
   $("remoteMute").disabled = !enabled || !S.pc || !S.control || S.control.readyState !== "open";
-  $("pttLock").disabled = !enabled || !S.pc || !S.mic;
+  $("pttLock").disabled = !enabled || !S.pc || !getLocalMicTrack();
+  updateMicPermissionUi();
   $("keepAwake").disabled = !enabled || !S.pc;
 }
 function selectDevice(device) {
@@ -1631,7 +1632,6 @@ async function connect(automatic = false) {
 
     if (!S.device || S.device.deviceId !== device.deviceId) throw Error("接続先端末が変更されました。");
 
-    localAudioTrack.enabled = false;
     S.pttActive = false;
     S.session = rid();
     S.seq = 0;
@@ -1813,7 +1813,7 @@ async function connect(automatic = false) {
 
     $("connect").disabled = true;
     $("disconnect").disabled = false;
-    $("ptt").disabled = false;
+    updateMicPermissionUi();
     if (pc.connectionState === "connected" || control.readyState === "open") {
       $("streamState").textContent = "P2P直接接続済み";
       status("監視中・P2P直接接続", true);
