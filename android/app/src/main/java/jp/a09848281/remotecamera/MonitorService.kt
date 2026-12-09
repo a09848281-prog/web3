@@ -1024,7 +1024,7 @@ class MonitorService : Service() {
         )
     }
 
-    private fun applyVideoSettings(settings: JSONObject) {
+    private fun applyVideoSettings(settings: JSONObject, resetAdaptive: Boolean = false) {
         val requestedQuality = settings.optString(
             "quality", prefs.getString("requestedQuality", "720") ?: "720"
         )
@@ -1036,11 +1036,12 @@ class MonitorService : Service() {
         val previousFps = prefs.getInt("fps", 24).coerceIn(10, 60)
         val requestedFps = settings.optInt("fps", previousFps).coerceIn(10, 60)
         val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode || requestedFps != previousFps
+        val resetAdaptiveState = requestChanged || resetAdaptive
         val editor = prefs.edit()
             .putString("requestedQuality", requestedQuality)
             .putString("requestedDataMode", requestedDataMode)
             .putInt("fps", requestedFps)
-        if (requestChanged) {
+        if (resetAdaptiveState) {
             editor.remove("adaptiveQuality")
                 .remove("adaptiveDataMode")
                 .remove("adaptiveFps")
@@ -1048,14 +1049,15 @@ class MonitorService : Service() {
         editor.apply()
 
         currentQuality = if (requestedQuality == "auto") {
-            prefs.getString("adaptiveQuality", "720") ?: "720"
+            if (resetAdaptiveState) "720" else prefs.getString("adaptiveQuality", "720") ?: "720"
         } else requestedQuality
         currentDataMode = if (requestedDataMode == "auto") {
-            prefs.getString("adaptiveDataMode", "standard") ?: "standard"
+            if (resetAdaptiveState) "standard" else prefs.getString("adaptiveDataMode", "standard") ?: "standard"
         } else requestedDataMode
         val automatic = requestedQuality == "auto" || requestedDataMode == "auto"
-        currentFps = if (automatic) minOf(prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60), requestedFps)
-        else requestedFps
+        currentFps = if (automatic && !resetAdaptiveState) {
+            minOf(prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60), requestedFps)
+        } else requestedFps
         if (powerSaveActive) {
             currentQuality = "360"
             currentDataMode = "ultra"
@@ -1106,7 +1108,7 @@ class MonitorService : Service() {
             .putLong("connectedInterval",connectedInterval).putLong("idleInterval",idleInterval)
             .putInt("speakerVolume",speakerVolume).putString("micMode",micMode)
             .putBoolean("motionPushEnabled",false).apply()
-        applyVideoSettings(settings)
+        applyVideoSettings(settings, settings.optBoolean("resetAdaptive", false))
         applySpeakerVolume(speakerVolume)
         syncMotionMonitorCamera()
     }
