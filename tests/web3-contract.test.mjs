@@ -652,50 +652,49 @@ test("Zoom pointer handling is attached to the video viewport", () => {
 });
 
 
-test("PWA uses the official YouTube IFrame player and validates share URLs", () => {
+test("PWA embeds the official YouTube player and validates share URLs", () => {
   assert.match(app, /function parseYouTubeSelection/);
-  assert.match(app, /https:\\/\\/www\\.youtube\\.com\\/iframe_api/);
-  assert.match(app, /new YT\\.Player/);
-  assert.match(app, /cueVideoById/);
-  assert.match(app, /cuePlaylist/);
-  assert.match(html, /id="youtubePlayer"/);
-  assert.match(html, /id="youtubeLoad"/);
-  assert.match(html, /id="youtubePlay"/);
-  assert.match(html, /id="youtubeStop"/);
+  assert.ok(app.includes("https://www.youtube.com/iframe_api"));
+  assert.ok(app.includes("new YT.Player"));
+  assert.ok(app.includes("cueVideoById"));
+  assert.ok(app.includes("cuePlaylist"));
+  assert.ok(html.includes('id="youtubePlayer"'));
+  assert.ok(html.includes('id="youtubeLoad"'));
+  assert.ok(html.includes('id="youtubePlay"'));
+  assert.ok(html.includes('id="youtubeStop"'));
   assert.doesNotMatch(app, /youtube_play/);
 });
-test("Optional YouTube audio feed is explicitly a controlled PWA microphone route", () => {
+test("Optional YouTube audio feed is a controlled PWA microphone route", () => {
   assert.match(app, /function setYouTubeAudioSend/);
-  assert.match(app, /track\\.applyConstraints\\(\\{ echoCancellation: false/);
-  assert.match(app, /audio\\.sending = true/);
+  assert.ok(app.includes("track.applyConstraints({ echoCancellation: false"));
+  assert.ok(app.includes("audio.sending = true"));
   assert.match(app, /function stopYouTubeAudioSend/);
-  assert.match(app, /先にPWA内のYouTube動画を再生/);
-  assert.match(app, /YouTube音声送信中はPTTを同時使用できません/);
-  assert.match(html, /iPad本体スピーカーの音をマイクで集音/);
-  assert.match(html, /id="youtubeSendAudio"/);
+  assert.ok(app.includes("先にPWA内のYouTube動画を再生"));
+  assert.ok(app.includes("YouTube音声送信中はPTTを同時使用できません"));
+  assert.ok(html.includes("iPad本体スピーカーの音をマイクで集音"));
+  assert.ok(html.includes('id="youtubeSendAudio"'));
 });
 test("Three-minute rewind uses real MediaRecorder video segments with bounded memory", () => {
-  assert.match(app, /REWIND_MAX_AGE_MS = 180000/);
-  assert.match(app, /REWIND_MAX_BYTES = 36 \\* 1024 \\* 1024/);
-  assert.match(app, /REWIND_SEGMENT_MS = 10000/);
-  assert.match(app, /new MediaRecorder\\(stream, options\\)/);
-  assert.match(app, /state\\.segments\\.push\\(segment\\)/);
+  assert.ok(app.includes("REWIND_MAX_AGE_MS = 180000"));
+  assert.ok(app.includes("REWIND_MAX_BYTES = 36 * 1024 * 1024"));
+  assert.ok(app.includes("REWIND_SEGMENT_MS = 10000"));
+  assert.ok(app.includes("new MediaRecorder(stream, options)"));
+  assert.ok(app.includes("state.segments.push(segment)"));
   assert.match(app, /function pruneRewindSegments/);
-  assert.match(app, /URL\\.revokeObjectURL/);
-  assert.doesNotMatch(app, /canvas\\.toBlob/);
+  assert.ok(app.includes("URL.revokeObjectURL"));
+  assert.doesNotMatch(app, /canvas\.toBlob/);
+  assert.ok(html.includes('id="rewindVideo"'));
   assert.match(html, /id="rewindVideo"[^>]*controls[^>]*playsinline/);
   assert.doesNotMatch(html, /rewindImage/);
 });
-test("Video rewind provides time-slider seeking and quick offsets", () => {
-  assert.match(html, /id="rewindSeek"/);
-  assert.match(html, /id="rewind10"/);
-  assert.match(html, /id="rewind30"/);
-  assert.match(html, /id="rewind60"/);
-  assert.match(html, /id="rewindLatest"/);
+test("Video rewind provides a time slider and quick offsets", () => {
+  for (const id of ["rewindSeek", "rewind10", "rewind30", "rewind60", "rewindLatest"]) {
+    assert.ok(html.includes('id="' + id + '"'));
+  }
   assert.match(app, /function showRewindAt/);
-  assert.match(app, /selectRewindOffset\\(30\\)/);
-  assert.match(app, /selectRewindOffset\\(60\\)/);
-  assert.match(app, /video\\.onloadedmetadata = applyPosition/);
+  assert.ok(app.includes("selectRewindOffset(30)"));
+  assert.ok(app.includes("selectRewindOffset(60)"));
+  assert.ok(app.includes("video.onloadedmetadata = applyPosition"));
 });
 test("Torch failures are mapped to actionable messages and telemetry", () => {
   assert.match(monitor, /private fun torchFailureMessage/);
