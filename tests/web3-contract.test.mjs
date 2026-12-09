@@ -152,7 +152,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 514/);
-  assert.match(androidBuild, /versionName = "3\.8\.2"/);
+  assert.match(androidBuild, /versionName = "3\.8\.3"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -165,7 +165,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.2"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.3"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
