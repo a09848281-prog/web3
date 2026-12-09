@@ -145,7 +145,9 @@ class MonitorService : Service() {
         if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
             !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
             gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
-            prefs.edit().putBoolean("monitoringEnabled", false).apply()
+            MonitorScheduleAlarms.cancel(this)
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -165,8 +167,9 @@ class MonitorService : Service() {
                     return START_STICKY
                 } catch (error: Exception) {
                     Log.e("RemoteCameraService", "Could not restore scheduled alarms", error)
+                    MonitorScheduleAlarms.cancel(this)
                     prefs.edit().putBoolean("monitoringEnabled", false)
-                        .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
+                        .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
