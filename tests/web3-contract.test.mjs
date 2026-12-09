@@ -662,6 +662,24 @@ test("Zoom pointer handling is attached to the video viewport", () => {
 });
 
 
+test("PWA search flow can open YouTube results and paste a shared video URL", () => {
+  assert.ok(html.includes('id="youtubeQuery"'));
+  assert.ok(html.includes('id="youtubeSearch"'));
+  assert.ok(html.includes('id="youtubePaste"'));
+  assert.ok(app.includes("navigator.clipboard?.readText"));
+  assert.ok(app.includes("youtube.com/results?search_query="));
+});
+test("PWA checks the GAS API version separately from the web app version", () => {
+  assert.ok(app.includes("S.cfg.apiVersion"));
+  assert.ok(app.includes("GAS APIバージョン不一致"));
+  assert.equal(config.appVersion, "3.8.0");
+  assert.equal(config.apiVersion, "3.6.2");
+});
+test("Preview APK and pairing QR resolve to the same preview PWA", () => {
+  assert.ok(androidConfig.includes("preview-v3.8.0/"));
+  assert.ok(androidConfig.includes('WEB_APP_URL + "config.json"'));
+  assert.ok(mainActivity.includes('AppConfig.WEB_APP_URL + "?pair="'));
+});
 test("PWA embeds the official YouTube player and validates share URLs", () => {
   assert.match(app, /function parseYouTubeSelection/);
   assert.ok(app.includes("https://www.youtube.com/iframe_api"));
