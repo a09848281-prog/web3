@@ -9,8 +9,8 @@ android {
         applicationId = "jp.a09848281.remotecamera.web3"
         minSdk = 26
         targetSdk = 35
-        versionCode = 507
-        versionName = "3.6.1"
+        versionCode = 508
+        versionName = "3.6.2"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

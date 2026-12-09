@@ -26,7 +26,7 @@ const S = {
   followMap: true,
   locationRefreshTimer: null,
   deviceTelemetry: null,
-  deviceDiagnostics: null, control: null, statsTimer: null, statsLast: null, reconnectTimer: null, reconnectAttempts: 0, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false,
+  deviceDiagnostics: null, control: null, statsTimer: null, reconnectTimer: null, reconnectDueAt: 0, reconnectAttempts: 0, autoReconnectEnabled: false, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false, handshakeTimer: null,
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   motion: { enabled: false, sensitivity: 3, timer: null, previous: null, streak: 0, lastEventAt: 0, sendingDevices: new Set(), retryTimer: null },
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
@@ -37,7 +37,7 @@ const S = {
   wakeLock: null, keepAwakeWanted: false,
   videoWatchdogTimer: null, videoFrameCallbackId: null, videoUsesFrameCallback: false,
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
-  statsLast: null, manualDisconnect: false, reconnectResetTimer: null,
+  manualDisconnect: false, reconnectResetTimer: null,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -898,7 +898,7 @@ async function handleAblySignal(data) {
   const peer = S.pc, payload = message.payload || {};
   if (message.messageType === "network_changed" && S.pc && message.sessionId === S.session) {
     status("Androidの回線変更を検出・再接続中");
-    scheduleReconnect(S.pc, true, 180);
+    scheduleReconnect(S.pc, true, 900);
     return;
   }
   if (message.sessionId !== S.session) return;
@@ -916,6 +916,8 @@ async function handleAblySignal(data) {
     else if (S.pendingRemoteIce.length < 128) S.pendingRemoteIce.push(candidate);
   } else if (message.messageType === "error") toast("Android RTCエラー: " + (payload.reason || "詳細不明"));
   else if (message.messageType === "blocked") {
+    S.autoReconnectEnabled = false;
+    S.manualDisconnect = true;
     toast("このWeb端末はAndroid側でブロックされました。APKから解除できます。");
     await disconnect(false, false, false);
     if (S.device) {
@@ -1258,26 +1260,30 @@ async function connect(automatic = false) {
     return toast("このブラウザではマイクを利用できません。SafariのHTTPS接続を確認してください。");
   }
   if (S.connecting) return false;
+  if (automatic && (!S.autoReconnectEnabled || S.manualDisconnect)) return false;
   const device = S.device;
-  if (!device) return false;
+
   if (!automatic) {
     S.manualDisconnect = false;
+    S.autoReconnectEnabled = true;
     S.reconnectAttempts = 0;
   }
   if (S.reconnectTimer) {
     clearTimeout(S.reconnectTimer);
     S.reconnectTimer = null;
+    S.reconnectDueAt = 0;
   }
   S.connecting = true;
   $("connect").disabled = true;
-  // Resume/create Web Audio while the Connect click still has user activation on iPad Safari.
   prepareAudioOutput();
+
   try {
-    if (S.pc) await disconnect(false, automatic, true);
+    // Do not wait for an Ably hangup publish while recovering a broken path.
+    if (S.pc) await disconnect(false, automatic, !automatic);
     if (!S.device || S.device.deviceId !== device.deviceId) {
       throw Error("接続先端末が変更されました。もう一度選択してください。");
     }
-    // Reuse the already-authorized microphone during automatic recovery.
+
     let stream = S.mic;
     let localAudioTrack = stream && stream.getAudioTracks().find(track => track.readyState === "live");
     if (!localAudioTrack) {
@@ -1291,6 +1297,7 @@ async function connect(automatic = false) {
     }
     if (!localAudioTrack) throw Error("マイク音声トラックを作成できませんでした。");
     if (!S.device || S.device.deviceId !== device.deviceId) throw Error("接続先端末が変更されました。");
+
     localAudioTrack.enabled = false;
     S.pttActive = false;
     S.session = rid();
@@ -1299,18 +1306,22 @@ async function connect(automatic = false) {
     S.pendingRemoteIce = [];
     S.hasReceivedVideoFrame = false;
     await ensureAbly(device);
-    // ICE servers are read from the public, validated STUN-only config at app startup.
-    // Do not add a GAS round-trip to every connection attempt.
+
     if (!Array.isArray(S.iceServers) || !S.iceServers.length) {
       S.iceServers = [
         { urls: "stun:stun.l.google.com:19302" },
         { urls: "stun:stun1.l.google.com:19302" }
       ];
     }
-    const pc = new RTCPeerConnection({ iceServers:S.iceServers,iceCandidatePoolSize:4,iceTransportPolicy:"all" });
+    const pc = new RTCPeerConnection({
+      iceServers: S.iceServers,
+      iceCandidatePoolSize: 4,
+      iceTransportPolicy: "all"
+    });
     S.pc = pc;
     const control = pc.createDataChannel("remote-control", { ordered: true });
     S.control = control;
+
     control.onopen = () => {
       if (S.pc !== pc) return;
       $("diagnostics").disabled = false;
@@ -1319,9 +1330,10 @@ async function connect(automatic = false) {
       $("streamState").textContent = "映像・音声・DataChannel接続中";
       startRtcStats();
       startVideoWatchdog(pc);
-      sendDataChannelCommand("viewer_info",{name:detectViewerDeviceName()})
-        .catch(error=>console.warn("Viewer name could not be sent to Android",error));
-      sendDataChannelCommand("settings_update",readLiveSettings()).catch(error=>console.warn("Initial Android settings could not be applied",error));
+      sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
+        .catch(error => console.warn("Viewer name could not be sent to Android", error));
+      sendDataChannelCommand("settings_update", readLiveSettings())
+        .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
       $("keepAwake").disabled = false;
@@ -1340,10 +1352,11 @@ async function connect(automatic = false) {
       rejectPendingDataChannelCommands("RTC DataChannelが切断されました。");
       stopRtcStats();
       status("制御チャネル切断");
-      if (S.pc === pc && S.everConnected && !S.manualDisconnect) scheduleReconnect(pc);
+      if (S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(pc, true, 700);
     };
     control.onmessage = event => { if (S.pc === pc) handleControlMessage(event.data); };
     control.onerror = () => { if (S.pc === pc) toast("DataChannel通信エラー"); };
+
     $("camera").disabled = false;
     const remote = new MediaStream();
     S.remoteVideoStream = remote;
@@ -1352,6 +1365,7 @@ async function connect(automatic = false) {
     prepareAudioOutput();
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.addTrack(localAudioTrack, stream);
+
     pc.ontrack = event => {
       if (S.pc !== pc) return;
       const tracks = event.streams[0] ? event.streams[0].getTracks() : [event.track];
@@ -1361,7 +1375,7 @@ async function connect(automatic = false) {
           track.addEventListener("ended", () => {
             $("videoState").textContent = "映像トラック終了";
             stopMotionDetection("映像が終了しました。");
-            if (S.pc === pc && !S.manualDisconnect) scheduleReconnect(pc, true, 1200);
+            if (S.pc === pc && S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(pc, true, 700);
           });
           track.addEventListener("mute", () => { $("videoState").textContent = "映像一時停止"; });
           track.addEventListener("unmute", () => { $("videoState").textContent = "映像再開中"; startMotionDetection(); });
@@ -1381,16 +1395,21 @@ async function connect(automatic = false) {
         startMotionDetection();
       }).catch(() => toast("映像・音声を再生するには画面をタップしてください。"));
     };
+
     pc.onconnectionstatechange = () => {
       if (S.pc !== pc) return;
       const state = pc.connectionState;
       $("iceState").textContent = "ICE: " + state;
       status(state === "connected" ? "監視中" : state, state === "connected");
       $("streamState").textContent = state === "connected" ? "映像・音声接続中" : "接続処理中";
+
       if (state === "connected") {
         S.everConnected = true;
+        if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+        S.handshakeTimer = null;
         if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
         S.reconnectTimer = null;
+        S.reconnectDueAt = 0;
         if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
         S.reconnectResetTimer = setTimeout(() => {
           if (S.pc === pc && pc.connectionState === "connected") S.reconnectAttempts = 0;
@@ -1399,7 +1418,10 @@ async function connect(automatic = false) {
         startSessionClock();
         startRtcStats();
         startVideoWatchdog(pc);
-      } else if ((state === "failed" || state === "disconnected" || state === "closed") && S.everConnected && !S.manualDisconnect) {
+      } else if (["failed", "disconnected", "closed"].includes(state) &&
+                 S.autoReconnectEnabled && !S.manualDisconnect) {
+        if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+        S.handshakeTimer = null;
         if (S.pttActive) ptt(false);
         S.pttLocked = false;
         $("pttLock").textContent = "送話ロック OFF";
@@ -1407,9 +1429,10 @@ async function connect(automatic = false) {
         if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
         S.reconnectResetTimer = null;
         stopSessionClock();
-        scheduleReconnect(pc, false, state === "disconnected" ? 1800 : 900);
+        scheduleReconnect(pc, false, state === "disconnected" ? 1800 : 500);
       }
     };
+
     const pendingLocalIce = [];
     let offerPublished = false;
     pc.onicecandidate = event => {
@@ -1430,25 +1453,41 @@ async function connect(automatic = false) {
         toast("ICE候補の送信に失敗しました。");
       });
     };
+
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    if (!/^a=fingerprint:sha-(256|384|512)\s+/mi.test(pc.localDescription?.sdp || "")) throw Error("DTLS暗号化情報を含まないSDP Offerを拒否しました。");
-    await publishAblySignal("offer", { description:{ type:"offer", sdp:pc.localDescription.sdp } });
+    if (!/^a=fingerprint:sha-(256|384|512)\s+/mi.test(pc.localDescription?.sdp || "")) {
+      throw Error("DTLS暗号化情報を含まないSDP Offerを拒否しました。");
+    }
+    await publishAblySignal("offer", { description: { type: "offer", sdp: pc.localDescription.sdp } });
     offerPublished = true;
     for (const candidate of pendingLocalIce.splice(0)) {
       await publishAblySignal("ice", { candidate });
     }
+
     $("connect").disabled = true;
     $("disconnect").disabled = false;
     $("ptt").disabled = false;
     $("streamState").textContent = "Android応答待ち";
     status("接続要求中");
+
+    // Clear a connection attempt which never gets a valid Android answer.
+    if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+    S.handshakeTimer = setTimeout(() => {
+      if (S.pc !== pc || S.manualDisconnect || !S.autoReconnectEnabled) return;
+      if (pc.connectionState !== "connected") {
+        $("videoState").textContent = "Android応答タイムアウト・自動復旧中";
+        scheduleReconnect(pc, true, 500);
+      }
+    }, 30000);
     return true;
   } catch (error) {
-    const permissionDenied = error.name === "NotAllowedError" || error.name === "PermissionDeniedError" || error.name === "SecurityError";
-    await disconnect(false, !permissionDenied && (automatic || S.everConnected), true);
-    toast("接続開始失敗: " + error.message);
-    if (S.everConnected && !S.manualDisconnect) scheduleReconnect(null);
+    const fatalPermission = ["NotAllowedError", "PermissionDeniedError", "SecurityError",
+      "NotFoundError", "NotSupportedError", "OverconstrainedError"].includes(error.name);
+    if (fatalPermission) S.autoReconnectEnabled = false;
+    await disconnect(false, automatic && !fatalPermission, false);
+    toast("接続開始失敗: " + (error.message || "不明なエラー"));
+    if (S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(null, false);
     return false;
   } finally {
     S.connecting = false;
@@ -1465,30 +1504,56 @@ function detectViewerDeviceName() {
   return "Webブラウザー";
 }
 
-function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
-  if(S.manualDisconnect||!S.device)return;
-  // A new network-change notification must supersede an older, slower backoff timer.
-  if(S.reconnectTimer){
-    if(!forceReconnect)return;
-    clearTimeout(S.reconnectTimer);
-    S.reconnectTimer=null;
-  }
-  const waits=[600,1200,2500,5000,10000,20000,30000,45000],attempt=S.reconnectAttempts+1;
-  const wait=initialWait===null?waits[Math.min(S.reconnectAttempts,waits.length-1)]:initialWait;
-  status("再接続を準備中");$("streamState").textContent="再接続 "+attempt+"回目（自動継続）";
-  S.reconnectTimer=setTimeout(async()=>{
-    S.reconnectTimer=null;
-    if(S.manualDisconnect||!S.device||(expectedPc&&S.pc!==expectedPc))return;
-    if(expectedPc&&expectedPc.connectionState==="connected"&&!forceReconnect)return;
-    S.reconnectAttempts=attempt;
-    const ok=await connect(true);
-    if(!ok&&!S.reconnectTimer)scheduleReconnect(null);
-  },wait);
-}
+function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = null) {
+  if (!S.autoReconnectEnabled || S.manualDisconnect || !S.device) return;
+  if (expectedPc && S.pc !== expectedPc) return;
 
+  const waits = [600, 1200, 2500, 5000, 10000, 20000, 30000, 45000];
+  const attempt = S.reconnectAttempts + 1;
+  const requestedWait = initialWait === null
+    ? waits[Math.min(S.reconnectAttempts, waits.length - 1)]
+    : Math.max(0, Math.min(45000, Number(initialWait) || 0));
+  const dueAt = Date.now() + requestedWait;
+
+  // Repeated freeze/network events must not keep pushing an existing recovery later.
+  if (S.reconnectTimer) {
+    if (!forceReconnect || (S.reconnectDueAt && S.reconnectDueAt <= dueAt)) return;
+    clearTimeout(S.reconnectTimer);
+    S.reconnectTimer = null;
+  }
+
+  status("再接続を準備中");
+  $("streamState").textContent = "再接続 " + attempt + "回目（自動継続）";
+  S.reconnectDueAt = dueAt;
+  S.reconnectTimer = setTimeout(async () => {
+    S.reconnectTimer = null;
+    S.reconnectDueAt = 0;
+    if (S.manualDisconnect || !S.autoReconnectEnabled || !S.device) return;
+    if (expectedPc && S.pc !== expectedPc) return;
+    if (expectedPc && expectedPc.connectionState === "connected" && !forceReconnect) return;
+    if (navigator.onLine === false) {
+      scheduleReconnect(null, false, 3000);
+      return;
+    }
+    if (S.connecting) {
+      scheduleReconnect(null, false, 700);
+      return;
+    }
+    S.reconnectAttempts = attempt;
+    await connect(true);
+  }, requestedWait);
+}
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
+  if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
+  S.reconnectTimer = null;
+  S.reconnectDueAt = 0;
+  if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+  S.handshakeTimer = null;
+  if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
+  S.reconnectResetTimer = null;
   if (sendCommand) {
     S.manualDisconnect = true;
+    S.autoReconnectEnabled = false;
     S.pttLocked = false;
     S.everConnected = false;
     S.reconnectAttempts = 0;
@@ -2213,15 +2278,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("motionSensitivity").addEventListener("change", saveMotionSettings);
   let networkRecoveryTimer = null;
   const requestNetworkRecovery = (reason) => {
-    if (!S.device || !S.everConnected || S.manualDisconnect || !S.pc) return;
+    if (!S.device || !S.autoReconnectEnabled || S.manualDisconnect) return;
     if (networkRecoveryTimer) clearTimeout(networkRecoveryTimer);
     networkRecoveryTimer = setTimeout(() => {
       networkRecoveryTimer = null;
-      if (S.pc && S.everConnected && !S.manualDisconnect) {
-        status("ネットワーク変更を検出・再接続中");
-        scheduleReconnect(S.pc, true, 120);
-      }
-    }, 300);
+      if (!S.device || !S.autoReconnectEnabled || S.manualDisconnect) return;
+      status("ネットワーク変更を検出・再接続中");
+      scheduleReconnect(S.pc || null, true, 700);
+    }, 550);
   };
   window.addEventListener("online",()=>{
     if(S.device){

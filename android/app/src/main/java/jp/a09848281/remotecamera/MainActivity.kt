@@ -102,10 +102,11 @@ class MainActivity : Activity() {
             }
         }
 
+        val compactLayout = resources.configuration.screenWidthDp < 390
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            setBackgroundColor(0xFFF3F6FB.toInt())
+            setPadding(dp(if (compactLayout) 12 else 16), dp(14), dp(if (compactLayout) 12 else 16), dp(14))
+            setBackgroundColor(0xFFF5F7FC.toInt())
         }
 
         val header = LinearLayout(this).apply {
@@ -124,7 +125,7 @@ class MainActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             })
             addView(TextView(this@MainActivity).apply {
-                text = "SMART MONITORING  ·  WEB3 3.6.0"
+                text = "P2P MONITORING  ·  WEB3 3.6.2"
                 textSize = 10f
                 letterSpacing = 0.14f
                 setTextColor(0xFFDCEAFF.toInt())
@@ -144,10 +145,11 @@ class MainActivity : Activity() {
         root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         val pairingCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(9), dp(9), dp(9))
-            background = cardBackground()
+            orientation = if (compactLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (compactLayout) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+            background = cardBackground(0xFFFFFFFF.toInt())
+            elevation = dp(1).toFloat()
         }
         val pairInfo = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -227,17 +229,34 @@ class MainActivity : Activity() {
             setOnClickListener { sharePairingQr() }
         }
         pairInfo.addView(shareQrButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-        pairingCard.addView(pairInfo, LinearLayout.LayoutParams(0, -2, 1f))
+        pairingCard.addView(
+            pairInfo,
+            if (compactLayout) LinearLayout.LayoutParams(-1, -2)
+            else LinearLayout.LayoutParams(0, -2, 1f)
+        )
 
         qrImageView = ImageView(this).apply {
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
             contentDescription = "Web3ペアリング用QRコード"
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = cardBackground(0xFFF8FAFE.toInt())
         }
-        pairingCard.addView(qrImageView, LinearLayout.LayoutParams(dp(138), dp(138)).apply {
-            leftMargin = dp(8)
-        })
+        pairingCard.addView(
+            qrImageView,
+            LinearLayout.LayoutParams(
+                dp(if (compactLayout) 164 else 138),
+                dp(if (compactLayout) 164 else 138)
+            ).apply {
+                if (compactLayout) {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(10)
+                } else {
+                    leftMargin = dp(10)
+                }
+            }
+        )
         // Pairing card is added after the schedule card so the primary action appears first.
 
         val scheduleCard = LinearLayout(this).apply {
