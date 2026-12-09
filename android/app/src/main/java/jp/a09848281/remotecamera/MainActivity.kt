@@ -639,8 +639,7 @@ class MainActivity : Activity() {
         }
         val endAt = startAt + runSeconds * 1000L
         try {
-            MonitorScheduleAlarms.schedule(this, startAt, endAt)
-            prefs.edit()
+            val saved = prefs.edit()
                 .putBoolean("monitoringEnabled", true)
                 .putLong("scheduledStartAtMs", startAt)
                 .putLong("scheduledEndAtMs", endAt)
@@ -648,7 +647,9 @@ class MainActivity : Activity() {
                 .remove("runDeadlineAtMs")
                 .remove("pendingExactScheduleStartAtMs")
                 .remove("pendingExactScheduleEndAtMs")
-                .apply()
+                .commit()
+            if (!saved) throw IllegalStateException("予約情報を保存できませんでした。")
+            MonitorScheduleAlarms.schedule(this, startAt, endAt)
             status.text = "開始・終了の正確な予約を登録しました。画面を閉じてもAndroidのアラームで時刻を管理します。"
             refreshMonitoringButtons()
         } catch (error: Exception) {
@@ -681,6 +682,11 @@ class MainActivity : Activity() {
 
 
     private fun startMonitoringNow(runSeconds: Int) {
+        MonitorScheduleAlarms.cancel(this)
+        prefs.edit()
+            .remove("scheduledStartAtMs").remove("scheduledEndAtMs")
+            .remove("pendingExactScheduleStartAtMs").remove("pendingExactScheduleEndAtMs")
+            .apply()
         val requestedSeconds = prefs.getInt("pollIntervalSeconds", AppConfig.POLL_SECONDS.toInt())
         val intent = Intent(this, MonitorService::class.java).apply {
             action = MonitorService.ACTION_START
