@@ -26,7 +26,7 @@ const S = {
   followMap: true,
   locationRefreshTimer: null,
   deviceTelemetry: null,
-  deviceDiagnostics: null, control: null, statsTimer: null, statsLast: null, reconnectTimer: null, reconnectAttempts: 0, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false,
+  deviceDiagnostics: null, control: null, statsTimer: null, reconnectTimer: null, reconnectDueAt: 0, reconnectAttempts: 0, autoReconnectEnabled: false, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false, handshakeTimer: null,
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   motion: { enabled: false, sensitivity: 3, timer: null, previous: null, streak: 0, lastEventAt: 0, sendingDevices: new Set(), retryTimer: null },
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
@@ -37,7 +37,7 @@ const S = {
   wakeLock: null, keepAwakeWanted: false,
   videoWatchdogTimer: null, videoFrameCallbackId: null, videoUsesFrameCallback: false,
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
-  statsLast: null, manualDisconnect: false, reconnectResetTimer: null,
+  manualDisconnect: false, reconnectResetTimer: null,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -898,7 +898,7 @@ async function handleAblySignal(data) {
   const peer = S.pc, payload = message.payload || {};
   if (message.messageType === "network_changed" && S.pc && message.sessionId === S.session) {
     status("Androidの回線変更を検出・再接続中");
-    scheduleReconnect(S.pc, true, 180);
+    scheduleReconnect(S.pc, true, 900);
     return;
   }
   if (message.sessionId !== S.session) return;
@@ -916,6 +916,8 @@ async function handleAblySignal(data) {
     else if (S.pendingRemoteIce.length < 128) S.pendingRemoteIce.push(candidate);
   } else if (message.messageType === "error") toast("Android RTCエラー: " + (payload.reason || "詳細不明"));
   else if (message.messageType === "blocked") {
+    S.autoReconnectEnabled = false;
+    S.manualDisconnect = true;
     toast("このWeb端末はAndroid側でブロックされました。APKから解除できます。");
     await disconnect(false, false, false);
     if (S.device) {
@@ -1489,6 +1491,7 @@ function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
   if (sendCommand) {
     S.manualDisconnect = true;
+    S.autoReconnectEnabled = false;
     S.pttLocked = false;
     S.everConnected = false;
     S.reconnectAttempts = 0;
@@ -1497,6 +1500,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
     if (S.reconnectResetTimer) clearTimeout(S.reconnectResetTimer);
     S.reconnectResetTimer = null;
   }
+  if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+  S.handshakeTimer = null;
   const device = S.device;
   const sessionId = S.session;
   const old = S.pc;
@@ -2213,15 +2218,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("motionSensitivity").addEventListener("change", saveMotionSettings);
   let networkRecoveryTimer = null;
   const requestNetworkRecovery = (reason) => {
-    if (!S.device || !S.everConnected || S.manualDisconnect || !S.pc) return;
+    if (!S.device || !S.autoReconnectEnabled || S.manualDisconnect) return;
     if (networkRecoveryTimer) clearTimeout(networkRecoveryTimer);
     networkRecoveryTimer = setTimeout(() => {
       networkRecoveryTimer = null;
-      if (S.pc && S.everConnected && !S.manualDisconnect) {
-        status("ネットワーク変更を検出・再接続中");
-        scheduleReconnect(S.pc, true, 120);
-      }
-    }, 300);
+      if (!S.device || !S.autoReconnectEnabled || S.manualDisconnect) return;
+      status("ネットワーク変更を検出・再接続中");
+      scheduleReconnect(S.pc || null, true, 700);
+    }, 550);
   };
   window.addEventListener("online",()=>{
     if(S.device){
