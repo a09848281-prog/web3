@@ -145,7 +145,9 @@ class MonitorService : Service() {
         if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
             !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
             gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
-            prefs.edit().putBoolean("monitoringEnabled", false).apply()
+            MonitorScheduleAlarms.cancel(this)
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -165,8 +167,9 @@ class MonitorService : Service() {
                     return START_STICKY
                 } catch (error: Exception) {
                     Log.e("RemoteCameraService", "Could not restore scheduled alarms", error)
+                    MonitorScheduleAlarms.cancel(this)
                     prefs.edit().putBoolean("monitoringEnabled", false)
-                        .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
+                        .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -226,14 +229,16 @@ class MonitorService : Service() {
         if (!gasUrl.startsWith("https://script.google.com/macros/s/") ||
             !gasUrl.endsWith("/exec") || gasUrl.contains("GAS_EXEC_URL_HERE") ||
             gasUrl.contains("PASTE_YOUR_DEPLOYMENT_ID")) {
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         val startAt = intent.getLongExtra(EXTRA_SCHEDULED_START_AT_MS, 0L)
         val runSeconds = intent.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0)
         if (startAt <= 0L || runSeconds !in 1..86400) {
-            prefs.edit().putBoolean("monitoringEnabled", false).remove("scheduledStartAtMs").apply()
+            prefs.edit().putBoolean("monitoringEnabled", false)
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -257,7 +262,7 @@ class MonitorService : Service() {
             Log.e("RemoteCameraService", "Scheduled alarm registration failed", error)
             MonitorScheduleAlarms.cancel(this)
             prefs.edit().putBoolean("monitoringEnabled", false)
-                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
+                .remove("scheduledStartAtMs").remove("scheduledEndAtMs").remove("runDeadlineAtMs").apply()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -1022,7 +1027,7 @@ class MonitorService : Service() {
         )
     }
 
-    private fun applyVideoSettings(settings: JSONObject) {
+    private fun applyVideoSettings(settings: JSONObject, resetAdaptive: Boolean = false) {
         val requestedQuality = settings.optString(
             "quality", prefs.getString("requestedQuality", "720") ?: "720"
         )
@@ -1034,11 +1039,12 @@ class MonitorService : Service() {
         val previousFps = prefs.getInt("fps", 24).coerceIn(10, 60)
         val requestedFps = settings.optInt("fps", previousFps).coerceIn(10, 60)
         val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode || requestedFps != previousFps
+        val resetAdaptiveState = requestChanged || resetAdaptive
         val editor = prefs.edit()
             .putString("requestedQuality", requestedQuality)
             .putString("requestedDataMode", requestedDataMode)
             .putInt("fps", requestedFps)
-        if (requestChanged) {
+        if (resetAdaptiveState) {
             editor.remove("adaptiveQuality")
                 .remove("adaptiveDataMode")
                 .remove("adaptiveFps")
@@ -1046,14 +1052,15 @@ class MonitorService : Service() {
         editor.apply()
 
         currentQuality = if (requestedQuality == "auto") {
-            prefs.getString("adaptiveQuality", "720") ?: "720"
+            if (resetAdaptiveState) "720" else prefs.getString("adaptiveQuality", "720") ?: "720"
         } else requestedQuality
         currentDataMode = if (requestedDataMode == "auto") {
-            prefs.getString("adaptiveDataMode", "standard") ?: "standard"
+            if (resetAdaptiveState) "standard" else prefs.getString("adaptiveDataMode", "standard") ?: "standard"
         } else requestedDataMode
         val automatic = requestedQuality == "auto" || requestedDataMode == "auto"
-        currentFps = if (automatic) minOf(prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60), requestedFps)
-        else requestedFps
+        currentFps = if (automatic && !resetAdaptiveState) {
+            minOf(prefs.getInt("adaptiveFps", requestedFps).coerceIn(10, 60), requestedFps)
+        } else requestedFps
         if (powerSaveActive) {
             currentQuality = "360"
             currentDataMode = "ultra"
@@ -1066,7 +1073,8 @@ class MonitorService : Service() {
         if (powerSaveActive) return
         val requestedQuality = prefs.getString("requestedQuality", "720") ?: "720"
         val requestedDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
-        if (requestedQuality != "auto" && requestedDataMode != "auto") return
+        val autoQuality = requestedQuality == "auto"
+        val autoDataMode = requestedDataMode == "auto"
 
         val quality = payload.optString("quality", currentQuality)
         val dataMode = payload.optString("dataMode", currentDataMode)
@@ -1075,10 +1083,13 @@ class MonitorService : Service() {
         if (quality !in allowedQuality || dataMode !in allowedMode) {
             throw IllegalArgumentException("自動画質の指定が不正です。")
         }
+        // FPS stabilization is independent from the resolution/data-mode auto
+        // switches. A manually selected 720p/standard profile can still lower
+        // FPS under load and restore the user's requested FPS after recovery.
         val requestedFps = prefs.getInt("fps", 24).coerceIn(10, 60)
         val fps = minOf(payload.optInt("fps", currentFps).coerceIn(10, 60), requestedFps)
-        currentQuality = if (requestedQuality == "auto") quality else requestedQuality
-        currentDataMode = if (requestedDataMode == "auto") dataMode else requestedDataMode
+        currentQuality = if (autoQuality) quality else requestedQuality
+        currentDataMode = if (autoDataMode) dataMode else requestedDataMode
         currentFps = fps
         prefs.edit()
             .putString("adaptiveQuality", quality)
@@ -1100,7 +1111,7 @@ class MonitorService : Service() {
             .putLong("connectedInterval",connectedInterval).putLong("idleInterval",idleInterval)
             .putInt("speakerVolume",speakerVolume).putString("micMode",micMode)
             .putBoolean("motionPushEnabled",false).apply()
-        applyVideoSettings(settings)
+        applyVideoSettings(settings, settings.optBoolean("resetAdaptive", false))
         applySpeakerVolume(speakerVolume)
         syncMotionMonitorCamera()
     }

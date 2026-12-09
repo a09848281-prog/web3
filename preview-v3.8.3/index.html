@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Remote Camera Web3 · 3.8.3</title>
+<link rel="stylesheet" href="./app.css?v=3.8.3">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+<script defer src="./motion-core.js?v=3.8.3"></script>
+<script defer src="./audio-utils.js?v=3.8.3"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script defer src="./app.js?v=3.8.3"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.8.3</small></div></div>
+  <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
+</header>
+<main class="app">
+  <aside class="side" aria-label="監視コントロール">
+    <div class="sideTitle">
+      <div><h3>接続端末</h3><small class="eyebrow">DEVICES</small></div>
+      <button id="refresh" type="button" aria-label="端末一覧を更新">↻</button>
+    </div>
+    <div id="devices"><p class="muted">登録済み端末はありません。</p></div>
+    <div id="viewerCapacity" class="viewerCapacity" aria-live="polite">有効なWeb端末：0台（登録上限なし）／同時接続は最大3台</div>
+    <button id="pair" type="button" class="primary wide">＋ Androidをペアリング</button>
+    <button id="unpair" type="button" class="wide danger" disabled>選択中の端末をペアリング解除</button>
+    <p class="hint">Androidに表示されたQRコードを読み取るか、8桁コードを入力します。コードは1回だけ使用でき、無期限は「使用されるまで期限なし」という意味です。複数のWeb端末を登録するときはAndroidでコードを再発行してください。Web端末の登録数に上限はありませんが、同時に映像接続できるのは最大3台です。登録済みWeb端末はAndroid側でブロックまたは解除するまで保持されます。</p>
+
+    <section class="primaryPanel" aria-label="基本操作">
+      <div class="sectionHeading"><div><h3>ライブ操作</h3><small class="eyebrow">LIVE CONTROLS</small></div></div>
+      <div class="actionGrid">
+        <button id="connect" type="button" class="primary" disabled>▶ 接続</button>
+        <button id="disconnect" type="button" disabled>切断</button>
+      </div>
+      <button id="torch" type="button" class="wide" disabled>ライトをON</button>
+      <label>画質
+        <select id="quality"><option value="auto">自動（720p基準）</option><option value="360">360p</option><option value="480">480p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
+      </label>
+      <label>通信量モード
+        <select id="dataMode">
+          <option value="auto">自動調整（最大 約1.2Mbps・20FPS）</option>
+          <option value="ultra">最小（約350kbps・最大10FPS）</option>
+          <option value="save">節約（約650kbps・最大15FPS）</option>
+          <option value="standard" selected>標準（720p基準 約1.7Mbps）</option>
+          <option value="high">高画質（標準より最大25%増）</option>
+        </select>
+        <small id="dataModeHelp" class="fieldHint">この設定はAndroidの映像エンコード上限ビットレートとFPSに反映します。実際の通信量には音声・通信制御分も加わります。</small>
+      </label>
+      <button id="ptt" type="button" class="ptt pttProminent wide" disabled>🎙 押している間だけ話す</button>
+      <button id="pttLock" type="button" class="wide" disabled>送話ロック OFF</button>
+    </section>
+
+    <details class="controlGroup">
+      <summary>映像・カメラ設定</summary>
+      <label>カメラ・画角
+        <select id="camera"><option value="back">背面カメラ</option><option value="front">前面カメラ</option></select>
+      </label>
+      <p class="hint">ズーム・FPS・受信音量はライブ画面内の操作バーから直接調整できます。</p>
+      <label class="check"><input id="nightMode" type="checkbox"> 暗所表示補正（この画面のみ）</label>
+      <button id="diagnostics" type="button" class="wide" disabled>Androidネットワーク診断</button>
+    </details>
+
+    <details class="controlGroup">
+      <summary>音声・マイク設定</summary>
+      <label>Androidスピーカー音量（PTT受信側） <output id="androidSpeakerVolumeValue">70%</output>
+        <input id="androidSpeakerVolume" type="range" min="0" max="100" value="70">
+      </label>
+      <p class="hint">iPad / PCの受信音量はライブ画面内の操作バーから調整できます。</p>
+      <div class="audioMeterPanel"><div><b>Androidマイク音声レベル</b><span id="audioLevelText">待機中</span></div><progress id="audioLevel" max="1" value="0"></progress></div>
+      <button id="remoteMute" type="button" class="wide" disabled>🔊 Android音声 ON</button>
+      <label>Androidマイク
+        <select id="micMode">
+          <option value="ambient" selected>環境音をそのまま</option>
+          <option value="voice">声を聞き取りやすく</option>
+        </select>
+        <small class="fieldHint">設定はRTC DataChannelで送信し、次回接続時にも適用されます。</small>
+      </label>
+      <p class="hint">マイクのノイズ抑制・感度は端末が対応する範囲で適用されます。設定値と実際の処理強度が完全に比例するとは限りません。</p>
+    </details>
+
+    <details class="controlGroup">
+      <summary>スマート監視・動体検知</summary>
+      <label class="check"><input id="motionEnabled" type="checkbox"> 動体検知を有効にする</label>
+      <label>検知感度
+        <select id="motionSensitivity"><option value="1">高感度</option><option value="2">やや高感度</option><option value="3" selected>標準</option><option value="4">低感度</option><option value="5">最低感度</option></select>
+      </label>
+      <button id="motionHistory" type="button" class="wide" disabled>動体検知履歴</button>
+      <button id="motionExport" type="button" class="wide" disabled>検知履歴をCSV出力</button>
+      <button id="motionClear" type="button" class="wide danger" disabled>検知履歴を削除</button>
+      <p id="motionStatus" class="hint">映像接続中のみ動体検知を行います。画像は保存しません。</p>
+    </details>
+
+    <details class="controlGroup">
+      <summary>位置情報・履歴</summary>
+      <button id="locate" type="button" class="wide" disabled>現在位置を1回取得</button>
+      <label class="check"><input id="connectedLoc" type="checkbox"> 接続中に定期取得</label>
+      <label>接続中の間隔
+        <select id="connectedInterval"><option>10</option><option>15</option><option selected>30</option><option>60</option><option>120</option><option>300</option></select>秒
+      </label>
+      <label class="check"><input id="idleLoc" type="checkbox"> 待機中に定期取得</label>
+      <label>待機中の間隔
+        <select id="idleInterval"><option>10</option><option>15</option><option>30</option><option>60</option><option>120</option><option selected>300</option></select>秒
+      </label>
+      <button id="saveSettings" type="button" class="wide" disabled>位置・端末設定を保存</button>
+      <button id="history" type="button" class="link wide" disabled>位置情報履歴</button>
+      <button id="deleteHistory" type="button" class="link danger wide" disabled>履歴を全削除</button>
+    </details>
+
+    <details class="controlGroup">
+      <summary>接続予約・便利機能</summary>
+      <label>接続予定日時<input id="reserveAt" type="datetime-local"></label>
+      <button id="reserveConnection" type="button" class="wide" disabled>この端末への接続を予約</button>
+      <button id="cancelReservation" type="button" class="wide" disabled>予約を解除</button>
+      <p id="reservationStatus" class="hint">予約なし</p>
+      <button id="keepAwake" type="button" class="wide">画面スリープ防止 OFF</button>
+      <a class="download" href="https://github.com/a09848281-prog/web3/actions" target="_blank" rel="noopener">Android APKのビルド・ダウンロード</a>
+      <button id="bookmarkletOpen" type="button" class="wide">ブックマークレットを設定</button>
+    </details>
+  </aside>
+  <section class="view">
+    <div class="viewhead">
+      <div><small>LIVE VIEW</small><h2 id="deviceName">Android端末をペアリングしてください</h2><p id="deviceMeta">待機中</p></div>
+      <div class="viewActions"><button id="videoTab" type="button" class="active">映像</button><button id="mapTab" type="button">地図</button><button id="fitMode" type="button">全体表示</button><button id="fullscreen" type="button" aria-label="映像を全画面表示">全画面</button></div>
+    </div>
+    <div class="liveMeta">
+      <span id="videoState">映像待機中</span>
+      <span id="audioState">Androidマイク待機中</span>
+      <span id="cameraFacing">カメラ --</span>
+      <span id="flashState">ライト --</span>
+      <span id="connectionMetrics">通信統計待機中</span>
+      <span id="gasTiming">管理API --</span>
+    </div>
+    <div id="liveStage" class="liveStage">
+      <div id="videoPane" class="videoPane">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <button id="fullscreenExit" class="fullscreenExit hidden" type="button">× 通常表示に戻る</button>
+        <div id="placeholder"><b>映像はまだありません</b><small>Androidで監視待機を開始してから接続してください。</small></div>
+        <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
+      </div>
+      <section id="liveControlDock" class="liveControlDock" aria-label="ライブ画面の操作">
+        <div class="liveControlHead">
+          <b>ライブ操作</b>
+          <span>左右にスクロールして調整</span>
+        </div>
+        <div class="liveControlRow">
+          <button id="liveControlsPrev" class="liveScrollButton" type="button" aria-label="操作を左へスクロール" disabled>‹</button>
+          <div id="liveOverlay" class="liveOverlay" role="region" tabindex="0" aria-label="ライブ操作スライダー">
+            <div class="liveOverlayControls">
+              <label class="liveRange">ズーム <output id="zoomValue">100%</output>
+                <input id="zoom" type="range" min="100" max="300" step="5" value="100" aria-label="映像ズーム">
+              </label>
+              <label class="liveRange">FPS <output id="fpsValue">24 FPS</output>
+                <input id="fps" type="range" min="10" max="60" step="1" value="24" aria-label="送信FPS">
+              </label>
+              <label class="liveRange">受信音量 <output id="receiveVolumeValue">70%</output>
+                <input id="receiveVolume" type="range" min="0" max="200" step="5" value="70" aria-label="Androidマイク受信音量">
+              </label>
+              <button id="zoomReset" type="button" class="liveAction">ズームリセット</button>
+              <button id="livePtt" type="button" class="liveAction livePtt" disabled>🎙 押して話す</button>
+              <button id="liveTorch" type="button" class="liveAction" disabled>🔦 ライト ON</button>
+            </div>
+          </div>
+          <button id="liveControlsNext" class="liveScrollButton" type="button" aria-label="操作を右へスクロール">›</button>
+        </div>
+      </section>
+    </div>
+    <section class="telemetry">
+<div><b>Android通信量（接続開始から）</b><span id="deviceTx">送信 --</span><span id="deviceRx">受信 --</span><span id="deviceTxSpeed">送信速度 --</span><span id="deviceRxSpeed">受信速度 --</span><strong id="deviceTotal">合計 --</strong><span id="monthDataUsage">今月 --</span></div>
+<div><b>WebRTC通信</b><span id="rtcStats">RTT -- / 損失 --</span><span id="networkSummary">ネットワーク情報待ち</span></div>
+<div><b>Android端末</b><span id="deviceHealth">バッテリー -- / 温度 --</span><button id="deviceInfo" type="button" class="smallAction" disabled>端末情報を詳しく見る</button></div>
+<div><b>ネットワーク診断</b><pre id="diagnosticOutput">接続後に診断情報を表示します。</pre></div>
+</section>
+<div id="mapPane" class="hidden">
+  <div class="mapActions">
+    <button id="followLocation" type="button" class="active">最新位置を追尾 ON</button>
+    <button id="copyCoordinates" type="button" disabled>座標をコピー</button>
+  </div>
+  <div id="map"></div>
+  <p id="locationInfo">位置情報はありません。</p>
+</div>
+    <p class="footer">録画・録音機能はありません。カメラ・マイクはAndroid側で待機を開始した後、接続時に使用します。</p>
+  </section>
+</main>
+<dialog id="pairDialog">
+  <form method="dialog" class="dialog">
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
+    <h2>Androidをペアリング</h2>
+    <p class="hint">QRを標準カメラアプリで読み取ると、このページが開いて自動でペアリングします。カメラがURLを開けない場合だけ、画面内読み取りか8桁コードを使ってください。</p>
+    <p>QRコードなら読み取りだけで登録できます。手入力の場合は8桁コードを使います。有効期限はAndroid側の設定（10分・1時間・24時間・無制限）に従い、コードは1回限りで使用されます。</p>
+    <div class="qrScannerPanel">
+      <p class="hint">PWA画面内のカメラでQRを読み取るか、標準カメラアプリで開いてください。iPad Safariでは互換QR読み取りも使います。</p>
+      <video id="pairScanVideo" playsinline muted></video>
+      <div class="mapActions"><button id="pairScanStart" type="button">この画面でQRを読み取る</button><button id="pairScanStop" type="button">カメラ停止</button></div>
+      <p id="pairScanMessage" class="hint">読み取りに未対応の場合は、下の8桁コードを入力してください。</p>
+    </div>
+
+    <label>登録コード<input id="pairCode" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required></label>
+    <label>端末名（任意）<input id="pairName" maxlength="40" placeholder="例：Androidカメラ"></label>
+    <button id="claim" type="button" class="primary wide">ペアリングする</button>
+    <p id="pairMessage" aria-live="polite"></p>
+  </form>
+</dialog>
+<dialog id="historyDialog">
+  <form method="dialog" class="dialog">
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
+    <h2>位置情報履歴</h2>
+    <div id="historyRows"></div>
+    <button class="wide">閉じる</button>
+  </form>
+</dialog>
+<dialog id="bookmarkDialog">
+  <form method="dialog" class="dialog">
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
+    <h2>ブックマークレット</h2>
+    <p>下のコードをブックマークのURL欄へ登録すると、どのページからでもWeb3を開けます。認証情報はコードに含まれません。</p>
+    <textarea id="bookmarkletCode" rows="4" readonly></textarea>
+    <button id="copyBookmarklet" type="button" class="primary wide">コードをコピー</button>
+    <p id="bookmarkMessage" aria-live="polite">ブックマークの名前は「Remote Camera Web3」などにしてください。</p>
+  </form>
+</dialog>
+<dialog id="motionDialog">
+  <form method="dialog" class="dialog">
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
+    <h2>動体検知履歴</h2>
+    <p>検知時刻と動きの強さのみを記録しています。映像・画像・音声は保存していません。</p>
+    <div id="motionRows" class="motionRows"></div>
+    <button class="wide">閉じる</button>
+  </form>
+</dialog>
+<dialog id="deviceInfoDialog">
+  <form method="dialog" class="dialog">
+    <button type="button" class="close" data-dialog-close aria-label="閉じる">×</button>
+    <h2>Android端末情報</h2>
+    <p>接続中の端末から受け取った情報です。取得できない項目は表示されません。</p>
+    <pre id="deviceInfoOutput" class="deviceInfoOutput">端末接続後に表示します。</pre>
+    <button class="wide">閉じる</button>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

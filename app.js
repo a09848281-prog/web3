@@ -635,7 +635,7 @@ function applyViewerZoom() {
 function beginViewerPan(event) {
   if (Number($("zoom").value) <= 100 || event.isPrimary === false) return;
   if (event.button !== undefined && event.button !== 0) return;
-  if (event.target && event.target.closest && event.target.closest("button, input, label")) return;
+  if (event.target && event.target.closest && event.target.closest("#liveControlDock, #liveOverlay, button, input, label")) return;
   S.zoomDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
     panX: S.zoomPanX, panY: S.zoomPanY };
   $("videoPane").classList.add("zoomDragging");
@@ -1389,7 +1389,10 @@ async function connect(automatic = false) {
       startVideoWatchdog(pc);
       sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
         .catch(error => console.warn("Viewer name could not be sent to Android", error));
-      sendDataChannelCommand("settings_update", readLiveSettings())
+      // A fresh/manual session resets stale saved low-FPS state. Automatic reconnects
+      // preserve the governor tier already chosen by this still-open browser page.
+      if (!automatic) resetAdaptiveQuality();
+      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: !automatic })
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
@@ -1884,6 +1887,7 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   $("cameraFacing").textContent="カメラ "+(d.cameraFacing||"不明");
   S.flashAvailable=d.flashAvailable===true;
   S.torchEnabled=d.flashEnabled===true;
+  updateLiveActionLabels();
   $("torch").disabled=!S.flashAvailable||!S.control||S.control.readyState!=="open";
   $("torch").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライトをOFF":"ライトをON");
   $("flashState").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライト ON":"ライト OFF");
@@ -1902,39 +1906,52 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
  else if(d.type==="error"){toast(d.message||"Androidエラー");$("diagnosticOutput").textContent=d.message||"Androidエラー";}
 }
 function stopRtcStats(){if(S.statsTimer)clearInterval(S.statsTimer);S.statsTimer=null;}
-function maybeAdaptQuality(rttMs, lossPercent) {
+function maybeAdaptQuality(rttMs, lossPercent, measuredFps) {
   const selectedQuality = $("quality").value;
   const selectedMode = $("dataMode").value;
-  if (selectedQuality !== "auto" && selectedMode !== "auto") return;
+  const autoQuality = selectedQuality === "auto";
+  const autoMode = selectedMode === "auto";
   const now = Date.now();
-  const hasRtt = Number.isFinite(rttMs), hasLoss = Number.isFinite(lossPercent);
-  const bad = (hasRtt && rttMs > 550) || (hasLoss && lossPercent > 8);
-  const good = (hasRtt || hasLoss) && (!hasRtt || rttMs < 260) && (!hasLoss || lossPercent < 1.8);
+  const userFps = Math.max(10, Math.min(60, Number($("fps").value) || 24));
+  const reportedTarget = Number(S.deviceTelemetry && S.deviceTelemetry.videoTargetFps);
+  const targetFps = Number.isFinite(reportedTarget) && reportedTarget > 0 ? reportedTarget : userFps;
+  const hasRtt = Number.isFinite(rttMs);
+  const hasLoss = Number.isFinite(lossPercent);
+  const hasFps = Number.isFinite(measuredFps) && measuredFps > 0;
+  const networkBad = (hasRtt && rttMs > 550) || (hasLoss && lossPercent > 8);
+  const fpsBad = hasFps && targetFps >= 15 && measuredFps < Math.max(8, targetFps * 0.68);
+  const networkGood = (!hasRtt || rttMs < 300) && (!hasLoss || lossPercent < 2.5);
+  const fpsGood = !hasFps || measuredFps >= Math.max(8, targetFps * 0.82);
+  const bad = networkBad || fpsBad;
+  const good = !bad && networkGood && fpsGood && (hasRtt || hasLoss || hasFps);
   if (bad) { S.adaptive.bad += 1; S.adaptive.good = 0; }
   else if (good) { S.adaptive.good += 1; S.adaptive.bad = 0; }
   else { S.adaptive.bad = 0; S.adaptive.good = 0; }
+
   let nextTier = S.adaptive.tier;
   if (S.adaptive.bad >= 2) nextTier = Math.max(0, S.adaptive.tier - 1);
-  else if (S.adaptive.good >= 5) nextTier = Math.min(2, S.adaptive.tier + 1);
-  if (nextTier === S.adaptive.tier || now - S.adaptive.lastChange < 10000) return;
+  else if (S.adaptive.good >= 6) nextTier = Math.min(2, S.adaptive.tier + 1);
+  if (nextTier === S.adaptive.tier || now - S.adaptive.lastChange < 12000) return;
+
   const tiers = [
-    { quality: "360", dataMode: "ultra", fps: 10, label: "低負荷 360p・10FPS" },
-    { quality: "480", dataMode: "save", fps: 15, label: "節約 480p・15FPS" },
-    { quality: "720", dataMode: "standard", fps: 24, label: "標準 720p・24FPS" }
+    { quality: "360", dataMode: "ultra", fps: 10, label: "FPS優先・10FPS" },
+    { quality: "480", dataMode: "save", fps: 15, label: "回復途中・15FPS" },
+    { quality: "720", dataMode: "auto", fps: autoMode ? Math.min(userFps, 20) : userFps,
+      label: autoMode ? "自動上限・最大20FPS" : "通常・" + userFps + "FPS" }
   ];
   const tier = tiers[nextTier];
-  const userFps = Math.max(10, Math.min(60, Number($("fps").value) || 24));
   const payload = {
-    quality: selectedQuality === "auto" ? tier.quality : selectedQuality,
-    dataMode: selectedMode === "auto" ? tier.dataMode : selectedMode,
+    quality: autoQuality ? tier.quality : selectedQuality,
+    dataMode: autoMode ? tier.dataMode : selectedMode,
     fps: Math.min(userFps, tier.fps),
     adaptive: true
   };
   if (sendControl("adaptive_quality", payload)) {
     S.adaptive.tier = nextTier;
     S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = now;
-    $("networkSummary").textContent = "自動画質：" + tier.label;
-    toast("通信状態に合わせて画質を調整しました（" + tier.label + "）。");
+    const text = "FPS自動安定化：" + Math.min(userFps, tier.fps) + "FPS";
+    $("networkSummary").textContent = text;
+    toast(text + "に調整しました。");
   }
 }
 function startRtcStats() {
@@ -1946,7 +1963,7 @@ function startRtcStats() {
     try {
       const stats = await peer.getStats();
       if (peer !== S.pc) return;
-      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null;
+      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null, framesDecoded = 0;
       stats.forEach(item => {
         if (item.type === "outbound-rtp" && !item.isRemote && item.kind === "video") sent += Number(item.bytesSent || 0);
         if (item.type === "inbound-rtp" && !item.isRemote) {
@@ -1954,7 +1971,9 @@ function startRtcStats() {
           if (item.kind === "video") {
             lost += Math.max(0, Number(item.packetsLost || 0));
             packets += Math.max(0, Number(item.packetsReceived || 0));
-            if (Number.isFinite(Number(item.framesPerSecond))) fps = Number(item.framesPerSecond);
+            const reportedFps = Number(item.framesPerSecond);
+            if (Number.isFinite(reportedFps) && reportedFps > 0) fps = reportedFps;
+            framesDecoded += Math.max(0, Number(item.framesDecoded || 0));
           }
         }
         if (item.type === "candidate-pair" && item.state === "succeeded" && item.nominated &&
@@ -1968,15 +1987,21 @@ function startRtcStats() {
         const delta = Math.max(0, sent + received - previousStats.totalBytes);
         bitrateKbps = Math.round(delta * 8 / seconds / 1000);
       }
+      const elapsedSeconds = previousStats && now > previousStats.at ? (now - previousStats.at) / 1000 : 0;
       const receivedDelta = previousStats ? Math.max(0, packets - previousStats.videoPacketsReceived) : 0;
       const lostDelta = previousStats ? Math.max(0, lost - previousStats.videoPacketsLost) : 0;
+      const decodedDelta = previousStats ? Math.max(0, framesDecoded - previousStats.videoFramesDecoded) : 0;
       const intervalPackets = receivedDelta + lostDelta;
       const lossPercent = intervalPackets > 0 ? lostDelta / intervalPackets * 100 : null;
+      if (fps === null && elapsedSeconds > 0 && decodedDelta > 0) {
+        fps = decodedDelta / elapsedSeconds;
+      }
       S.statsLast = {
         at: now,
         totalBytes: sent + received,
         videoPacketsReceived: packets,
-        videoPacketsLost: lost
+        videoPacketsLost: lost,
+        videoFramesDecoded: framesDecoded
       };
       $("rtcStats").textContent = "RTP " + bytesText(sent + received) +
         " / RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms") +
@@ -1992,7 +2017,7 @@ function startRtcStats() {
       metricParts.push("RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms"));
       metricParts.push("損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%"));
       $("connectionMetrics").textContent = metricParts.join(" / ");
-      maybeAdaptQuality(rtt === null ? null : rtt * 1000, lossPercent);
+      maybeAdaptQuality(rtt === null ? null : rtt * 1000, lossPercent, fps);
     } catch (_) {
       $("rtcStats").textContent = "統計取得不可";
       $("connectionMetrics").textContent = "通信統計取得不可";
@@ -2082,32 +2107,48 @@ function initMap() {
   });
 }
 function updateFullscreenButton(){
-  const nativeActive = !!$("remoteVideo")?.webkitDisplayingFullscreen;
-  const active=!!(document.fullscreenElement||document.webkitFullscreenElement||nativeActive||S.fullscreenFallback);
+  const active=!!(document.fullscreenElement||document.webkitFullscreenElement||S.fullscreenFallback);
   $("fullscreen").textContent=active?"全画面を終了":"全画面";
   const exit = $("fullscreenExit");
-  if (exit) exit.classList.toggle("hidden", !S.fullscreenFallback && !document.fullscreenElement && !document.webkitFullscreenElement);
+  if (exit) exit.classList.toggle("hidden", !active);
 }
 async function toggleFullscreen(){
-  const pane=$("videoPane"),video=$("remoteVideo");
+  const stage=$("liveStage");
   try{
     if(S.fullscreenFallback){
-      S.fullscreenFallback=false;pane.classList.remove("fullscreen-fallback");document.body.classList.remove("fullscreen-open");
+      S.fullscreenFallback=false;
+      stage.classList.remove("fullscreen-fallback");
+      document.body.classList.remove("fullscreen-open");
       updateFullscreenButton();restoreRemotePlayback();return;
     }
     if(document.fullscreenElement||document.webkitFullscreenElement){
       if(document.exitFullscreen)await document.exitFullscreen();else if(document.webkitExitFullscreen)await document.webkitExitFullscreen();
       updateFullscreenButton();return;
     }
-    if(pane.requestFullscreen)await pane.requestFullscreen();
-    else if(pane.webkitRequestFullscreen)await pane.webkitRequestFullscreen();
-    else if(video.webkitEnterFullscreen)await video.webkitEnterFullscreen();
-    else throw Error("Fullscreen API unavailable");
+    if(stage.requestFullscreen)await stage.requestFullscreen();
+    else if(stage.webkitRequestFullscreen)await stage.webkitRequestFullscreen();
+    else throw Error("Container fullscreen API unavailable");
     updateFullscreenButton();
   }catch(error){
-    S.fullscreenFallback=true;pane.classList.add("fullscreen-fallback");document.body.classList.add("fullscreen-open");
+    // Keep the controls attached to the picture: use our own full-screen stage
+    // instead of Safari's video-only native fullscreen mode.
+    S.fullscreenFallback=true;
+    stage.classList.add("fullscreen-fallback");
+    document.body.classList.add("fullscreen-open");
     updateFullscreenButton();restoreRemotePlayback();
   }
+}
+function updateLiveControlScrollButtons(){
+  const strip=$("liveOverlay");
+  if(!strip)return;
+  const max=Math.max(0,strip.scrollWidth-strip.clientWidth);
+  $("liveControlsPrev").disabled=strip.scrollLeft<=2;
+  $("liveControlsNext").disabled=max<=2||strip.scrollLeft>=max-2;
+}
+function scrollLiveControls(direction){
+  const strip=$("liveOverlay");
+  if(!strip)return;
+  strip.scrollBy({left:direction*Math.max(180,strip.clientWidth*0.72),behavior:"smooth"});
 }
 
 async function refreshLatestLocation() {
@@ -2139,7 +2180,7 @@ function startLocationRefresh() {
   }, 30000);
 }
 function showMap() {
-  $("videoPane").classList.add("hidden");
+  $("liveStage").classList.add("hidden");
   $("mapPane").classList.remove("hidden");
   $("mapTab").classList.add("active");
   $("videoTab").classList.remove("active");
@@ -2150,7 +2191,7 @@ function showMap() {
 function showVideo() {
   stopLocationRefresh();
   $("mapPane").classList.add("hidden");
-  $("videoPane").classList.remove("hidden");
+  $("liveStage").classList.remove("hidden");
   $("videoTab").classList.add("active");
   $("mapTab").classList.remove("active");
   restoreRemotePlayback();
@@ -2271,7 +2312,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && S.fullscreenFallback) {
       S.fullscreenFallback=false;
-      $("videoPane").classList.remove("fullscreen-fallback");
+      $("liveStage").classList.remove("fullscreen-fallback");
       document.body.classList.remove("fullscreen-open");
       updateFullscreenButton();
       restoreRemotePlayback();
@@ -2413,6 +2454,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("motionClear").addEventListener("click", () => clearMotionHistory().catch(error => toast(error.message)));
   $("zoom").addEventListener("input", applyViewerZoom);
   $("zoomReset").addEventListener("click", () => { $("zoom").value = "100"; S.zoomPanX = 0; S.zoomPanY = 0; applyViewerZoom(); });
+  $("liveControlsPrev").addEventListener("click", () => scrollLiveControls(-1));
+  $("liveControlsNext").addEventListener("click", () => scrollLiveControls(1));
+  $("liveOverlay").addEventListener("scroll", updateLiveControlScrollButtons, { passive: true });
+  window.addEventListener("resize", updateLiveControlScrollButtons);
   $("videoPane").addEventListener("pointerdown", beginViewerPan);
   $("videoPane").addEventListener("pointermove", moveViewerPan);
   ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => $("videoPane").addEventListener(type, endViewerPan));
@@ -2451,8 +2496,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   };
   document.addEventListener("fullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
   document.addEventListener("webkitfullscreenchange",()=>{updateFullscreenButton();restoreAfterViewportChange();});
-  $("remoteVideo").addEventListener("webkitbeginfullscreen",()=>{updateFullscreenButton();restoreAfterViewportChange();});
-  $("remoteVideo").addEventListener("webkitendfullscreen",()=>{updateFullscreenButton();restoreAfterViewportChange();});
   window.addEventListener("pageshow", restoreAfterViewportChange);
   window.addEventListener("resize", () => {
     if (S.pc) restoreAfterViewportChange();
@@ -2519,6 +2562,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("nightMode").addEventListener("change",()=>{applyNightViewFilter();storageSet(nightViewStorageKey(),String($("nightMode").checked));});
   updateSliderLabels();
   applyViewerZoom();
+  updateLiveControlScrollButtons();
   applyNightViewFilter();
   loadMotionSettings();
   updateSliderLabels();
