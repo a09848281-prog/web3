@@ -149,7 +149,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 507/);
+  assert.match(androidBuild, /versionCode = 508/);
   assert.match(androidBuild, /versionName = "3\.6\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -163,7 +163,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.1"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.2"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -239,8 +239,8 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Public client config is v3.6.1 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.1");
+test("Public client config is v3.6.2 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.6.2");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -431,7 +431,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.6.1");
+  assert.equal(version, "3.6.2");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
