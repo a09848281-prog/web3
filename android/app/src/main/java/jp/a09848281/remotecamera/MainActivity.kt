@@ -674,7 +674,7 @@ class MainActivity : Activity() {
                 val savedEnd = prefs.getLong("scheduledEndAtMs", 0L)
                 if (prefs.getBoolean("monitoringEnabled", false) &&
                     savedStart == startAt && savedEnd == endAt) {
-                    status.text = "予約を登録しました。通知欄に「監視予約中」と表示されます。"
+                    status.text = "予約要求を送信しました。通知欄に「監視予約中」が表示されていることを確認してください。"
                 } else {
                     status.text = "予約サービスを開始できませんでした。権限・通知・バッテリー設定を確認してください。"
                 }
