@@ -79,10 +79,10 @@ jobs:
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          name: web3-pages-v3-6-2
+          name: web3-pages-v3-6-3
           path: dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
         with:
-          artifact_name: web3-pages-v3-6-2
+          artifact_name: web3-pages-v3-6-3
