@@ -1917,6 +1917,10 @@ async function connect(automatic = false) {
       $("iceState").textContent = "ICE: " + state;
       status(state === "connected" ? "監視中" : state, state === "connected");
       $("streamState").textContent = state === "connected" ? "映像・音声接続中" : "接続処理中";
+      updateYouTubeUi();
+      if (state !== "connected" && S.youtubeAudio.sending) {
+        stopYouTubeAudioSend().catch(error => console.warn("Audio send cleanup after RTC connection loss failed", error));
+      }
 
       if (state === "connected") {
         S.everConnected = true;
