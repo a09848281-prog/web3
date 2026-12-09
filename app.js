@@ -412,7 +412,14 @@ async function copyBookmarkletCode() {
 }
 
 function handleQuickLaunch() {
-  if (new URLSearchParams(window.location.search).get("quick") !== "1") return;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("quick") !== "1") return;
+  if (params.get("embedded") === "1") {
+    toast(S.device
+      ? "ブックマークレットで起動しました。iPad Safariで端末が見えない場合は「別タブで開く」を使ってください。"
+      : "ブックマークレットで起動しました。未登録の場合はAndroidをペアリングしてください。保存領域が分かれる場合は「別タブで開く」を使ってください。");
+    return;
+  }
   if (S.device) toast("ブックマークレットから起動しました。接続ボタンを押すと監視を開始します。");
   else toast("Web3を開きました。先にAndroidをペアリングしてください。");
 }
@@ -1071,7 +1078,7 @@ async function refreshViewerCapacity() {
   const box = $("viewerCapacity");
   if (!box) return;
   if (!target) {
-    box.textContent = "Web端末の登録数：0 / 3 台";
+    box.textContent = "有効なWeb端末：0台（登録上限なし）／同時接続は最大3台";
     box.classList.remove("full", "blocked");
     return;
   }
@@ -1082,13 +1089,21 @@ async function refreshViewerCapacity() {
     });
     if (!S.device || S.device.deviceId !== target.deviceId) return;
     const active = Number(result.activeControllers || 0);
-    const limit = Number(result.maxViewers || 3);
+    const hasPairLimit = Object.prototype.hasOwnProperty.call(result, "maxPairedControllers");
+    const pairLimit = hasPairLimit ? Number(result.maxPairedControllers) : Number(result.maxViewers || 3);
     target.blocked = false;
     saveDevices();
-    box.textContent = "Web端末の登録数：" + active + " / " + limit + " 台";
-    box.classList.toggle("full", active >= limit);
-    box.classList.remove("blocked");
-    box.title = "操作権限のあるWeb端末数です。30分以上利用のない端末は自動解除されます。";
+    if (hasPairLimit && pairLimit === 0) {
+      box.textContent = "有効なWeb端末：" + active + "台（登録上限なし）／同時接続は最大3台";
+      box.classList.remove("full", "blocked");
+      box.title = "ペアリング登録数に上限はありません。30分以上利用が確認できない端末は自動解除されます。同時映像接続はAndroid側の負荷保護のため最大3台です。";
+    } else {
+      // Compatibility with older GAS deployments: they still report maxViewers=3.
+      box.textContent = "Web端末：" + active + " / " + pairLimit + " 台（旧GASの登録上限）";
+      box.classList.toggle("full", active >= pairLimit);
+      box.classList.remove("blocked");
+      box.title = "GASが旧版です。新しいgas/Code.gsを再デプロイすると登録上限が解除されます。";
+    }
   } catch (error) {
     if (!S.device || S.device.deviceId !== target.deviceId) return;
     const reason = String(error && error.message || error);
@@ -1105,7 +1120,6 @@ async function refreshViewerCapacity() {
     }
   }
 }
-
 function renderDevices() {
   const box = $("devices");
   box.replaceChildren();
