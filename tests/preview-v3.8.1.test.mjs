@@ -26,9 +26,11 @@ test("06 NotAllowedError is handled without blocking camera video", () => {
   assert.match(app, /name === "NotAllowedError"/);
   assert.match(app, /映像接続は続行します/);
 });
-test("07 A visible microphone retry button and click handler exist", () => {
+test("07 Microphone retry and Android camera/microphone stream buttons exist", () => {
   assert.match(html, /id="requestMic"/);
   assert.match(app, /\$\("requestMic"\)\.addEventListener\("click"/);
+  assert.match(html, /id="cameraStreamToggle"/);
+  assert.match(html, /id="microphoneStreamToggle"/);
 });
 test("08 Permission status is visible and accessible", () => {
   assert.match(html, /id="micPermissionState"/);
