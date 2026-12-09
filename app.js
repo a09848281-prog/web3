@@ -1096,7 +1096,7 @@ async function refreshViewerCapacity() {
     if (hasPairLimit && pairLimit === 0) {
       box.textContent = "有効なWeb端末：" + active + "台（登録上限なし）／同時接続は最大3台";
       box.classList.remove("full", "blocked");
-      box.title = "ペアリング登録数に上限はありません。30分以上利用が確認できない端末は自動解除されます。同時映像接続はAndroid側の負荷保護のため最大3台です。";
+      box.title = "ペアリング登録数に上限はありません。登録済みWeb端末はAndroid側でブロックまたは解除するまで保持されます。同時映像接続はAndroid側の負荷保護のため最大3台です。";
     } else {
       // Compatibility with older GAS deployments: they still report maxViewers=3.
       box.textContent = "Web端末：" + active + " / " + pairLimit + " 台（旧GASの登録上限）";
