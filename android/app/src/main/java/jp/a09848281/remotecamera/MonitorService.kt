@@ -677,6 +677,8 @@ class MonitorService : Service() {
                 }
             }
             "torch" -> setTorch(payload.optBoolean("enabled",false))
+            "camera_stream" -> (rtc ?: error("WebRTCが終了しています。")).setCameraEnabled(payload.optBoolean("enabled", true))
+            "microphone_stream" -> (rtc ?: error("WebRTCが終了しています。")).setMicrophoneEnabled(payload.optBoolean("enabled", true))
             "volume","speaker_volume" -> applySpeakerVolume(payload.optInt("percent", 70))
             "adaptive_quality" -> {
                 if (!powerSaveActive) applyAdaptiveQuality(payload)
@@ -974,6 +976,8 @@ class MonitorService : Service() {
             .put("androidVersion",Build.VERSION.RELEASE).put("deviceModel",Build.MODEL ?: "Android")
             .put("cameraFacing",rtc?.currentCameraFacing() ?: "未接続")
             .put("cameraId",rtc?.currentCameraId() ?: "")
+            .put("cameraEnabled",rtc?.isCameraEnabled() == true)
+            .put("microphoneEnabled",rtc?.isMicrophoneEnabled() == true)
             .put("flashAvailable",flashAvailable).put("flashEnabled",torchEnabled)
             .put("videoTargetFps",rtc?.currentTargetFps() ?: -1)
             .put("videoCaptureFps",rtc?.currentCaptureFps() ?: -1)
