@@ -153,8 +153,9 @@ function captureRewindFrame(){
  const ctx=canvas.getContext("2d",{alpha:false});if(!ctx)return;
  try{
   ctx.drawImage(video,0,0,canvas.width,canvas.height);S.rewind.busy=true;
+  const captureSessionId=S.rewind.sessionId;
   canvas.toBlob(blob=>{
-   S.rewind.busy=false;if(!blob||!S.pc||S.rewind.sessionId!==S.session)return;
+   S.rewind.busy=false;if(!blob||S.rewind.sessionId!==captureSessionId)return;
    S.rewind.frames.push({at:Date.now(),blob});S.rewind.bytes+=blob.size;pruneRewindFrames();
    if(S.rewind.followLatest)S.rewind.selectedIndex=S.rewind.frames.length-1;
    updateRewindUi();

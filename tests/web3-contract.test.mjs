@@ -288,11 +288,12 @@ test("Android defaults to the widest rear camera using measured horizontal field
   assert.match(rtc, /背面・最広角/);
 });
 
-test("Flashlight follows the Web2 rear flash camera selection and tracks its state", () => {
-  assert.match(monitor, /first rear-facing camera/);
-  assert.match(monitor, /manager\.setTorchMode\(targetId, enabled\)/);
-  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
-  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+test("Flashlight targets the selected rear camera and safely tries other flash cameras", () => {
+  assert.match(monitor, /rtc\?\.currentCameraId\(\)/);
+  assert.match(monitor, /manager\.setTorchMode\(candidateId, true\)/);
+  assert.match(monitor, /trying next rear flash camera/);
+  assert.match(monitor, /torchCameraId = candidateId/);
+  assert.match(monitor, /flashError/);
 });
 
 test("Mobile network changes trigger automatic connection recovery", () => {
@@ -657,7 +658,7 @@ test("YouTube link controls validate and send only official YouTube URLs", () =>
   assert.match(html, /id="youtubeUrl"/);
   assert.match(html, /id="youtubePlay"/);
   assert.match(monitor, /"youtube_play" -> launchYoutube/);
-  assert.match(monitor, /Intent\\(Intent\\.ACTION_VIEW, safeUri\\)/);
+  assert.match(monitor, /Intent\(Intent\.ACTION_VIEW, safeUri\)/);
   assert.match(monitor, /youtubeLaunchPendingIntent/);
 });
 test("Three-minute rewind uses bounded local still-image storage and revokes image URLs", () => {
