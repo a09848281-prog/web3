@@ -34,6 +34,7 @@ test("v3.8.3 FPS controller uses decoded frames and preserves manual resolution 
   assert.match(app, /function maybeAdaptQuality\(rttMs, lossPercent, measuredFps\)/);
   assert.match(app, /measuredFps < Math\.max\(8, targetFps \* 0\.68\)/);
   assert.doesNotMatch(app, /if \(selectedQuality !== "auto" && selectedMode !== "auto"\) return/);
+  assert.match(app, /resetAdaptive: !automatic/);
 });
 test("v3.8.3 full-screen stage includes its controls dock", () => {
   assert.match(html, /id="liveStage"/);
@@ -43,6 +44,7 @@ test("v3.8.3 full-screen stage includes its controls dock", () => {
 });
 test("v3.8.3 preview cache and asset URLs use the same release version", () => {
   assert.match(html, /app\.js\?v=3\.8\.3/);
+  assert.match(html, /id="zoom" type="range" min="100" max="300" step="5"/);
   assert.match(html, /app\.css\?v=3\.8\.3/);
   assert.match(sw, /remote-camera-web3-shell-v3\.8\.3/);
 });
