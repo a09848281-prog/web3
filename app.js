@@ -139,7 +139,7 @@ function updateYouTubeUi(message) {
   $("youtubePlay").disabled = !S.youtube.ready;
   $("youtubeStop").disabled = !S.youtube.ready;
   $("youtubePlay").textContent = S.youtube.playerState === 1 ? "⏸ 一時停止" : "▶ PWAで再生";
-  $("youtubeSendAudio").disabled = !S.pc || S.pc.connectionState !== "connected";
+  $("youtubeSendAudio").disabled = !S.pc || S.pc.connectionState !== "connected" || S.control?.readyState !== "open";
   $("youtubeSendAudio").textContent = S.youtubeAudio.sending ? "🔇 Androidへの音声送信 OFF" : "🎙 Androidへ音声送信 ON";
   $("youtubeSendAudio").classList.toggle("active", S.youtubeAudio.sending);
 }
@@ -213,6 +213,9 @@ async function ensureYouTubePlayer() {
           },
           onStateChange: event => {
             S.youtube.playerState = event.data;
+            if ([0, 2, 5].includes(event.data) && S.youtubeAudio.sending) {
+              stopYouTubeAudioSend().catch(error => console.warn("Audio send stop after YouTube playback paused", error));
+            }
             if (event.data === 1) updateYouTubeUi("YouTubeをPWA内で再生中です。");
             else if (event.data === 2) updateYouTubeUi("YouTubeを一時停止しました。");
             else if (event.data === 0) updateYouTubeUi("動画が終了しました。");
@@ -253,9 +256,10 @@ async function loadYouTubeSelection() {
 
 async function setYouTubeAudioSend(enabled) {
   const audio = S.youtubeAudio;
-  if (!enabled) return stopYouTubeAudioSend(true);
+  if (!enabled) return stopYouTubeAudioSend();
   if (audio.sending) return true;
-  if (!S.pc || S.pc.connectionState !== "connected") throw Error("先にAndroidとP2P接続してください。");
+  if (!S.youtube.ready || S.youtube.playerState !== 1) throw Error("先にPWA内のYouTube動画を再生してください。");
+  if (!S.pc || S.pc.connectionState !== "connected" || S.control?.readyState !== "open") throw Error("先にAndroidとP2P接続してください。");
   if (S.pttActive) ptt(false);
   const sender = audio.sender || S.pc.getSenders().find(item => item.track && item.track.kind === "audio");
   const track = audio.originalTrack || S.mic?.getAudioTracks().find(item => item.readyState === "live");
@@ -322,7 +326,7 @@ function releaseRewindObjectUrl() {
 
 function pruneRewindSegments(now = Date.now()) {
   const segments = S.rewind.segments;
-  while (segments.length && (now - segments[0].endedAt > REWIND_MAX_AGE_MS || S.rewind.bytes > REWIND_MAX_BYTES)) {
+  while (segments.length && (now - segments[0].startedAt > REWIND_MAX_AGE_MS || S.rewind.bytes > REWIND_MAX_BYTES)) {
     const removed = segments.shift();
     S.rewind.bytes = Math.max(0, S.rewind.bytes - removed.blob.size);
     if (removed.id === S.rewind.currentSegmentId) {
@@ -393,6 +397,7 @@ function showRewindAt(targetAt, autoplay = false) {
   if (!segment) return false;
   const video = $("rewindVideo");
   const applyPosition = () => {
+    if (S.rewind.currentSegmentId !== segment.id) return;
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (segment.endedAt - segment.startedAt) / 1000;
     const offset = Math.max(0, Math.min(Math.max(0, duration - 0.08), (targetAt - segment.startedAt) / 1000));
     try { video.currentTime = offset; } catch (error) { console.debug("Could not seek rewind clip", error); }
@@ -452,9 +457,11 @@ function startRewindSegment() {
       $("rewindStatus").textContent = "動画履歴の記録エラー。再接続後に再試行してください。";
     };
     recorder.onstop = () => {
-      if (state.recorder === recorder) state.recorder = null;
-      if (state.timer) clearTimeout(state.timer);
-      state.timer = null;
+      if (state.recorder === recorder) {
+        state.recorder = null;
+        if (state.timer) clearTimeout(state.timer);
+        state.timer = null;
+      }
       if (sessionId === state.sessionId && chunks.length) {
         const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0].type || "video/mp4" });
         if (blob.size > 0 && blob.size <= REWIND_MAX_BYTES) {
@@ -504,7 +511,27 @@ function startRewindCapture(track) {
     releaseRewindObjectUrl();
   }
   state.sessionId = sessionId;
-  state.track = track;
+  if (state.track !== track) {
+    state.track = track;
+    track.addEventListener("ended", () => {
+      if (state.track === track) {
+        state.track = null;
+        stopRewindCapture();
+      }
+    }, { once: true });
+    track.addEventListener("mute", () => {
+      if (state.track === track) {
+        stopRewindCapture();
+        $("rewindStatus").textContent = "受信映像が一時停止しています。映像復帰後に記録を再開します。";
+      }
+    });
+    track.addEventListener("unmute", () => {
+      if (state.track === track && S.pc && track.readyState === "live") {
+        state.active = true;
+        startRewindSegment();
+      }
+    });
+  }
   state.active = true;
   startRewindSegment();
   updateRewindUi();
