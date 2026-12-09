@@ -609,6 +609,9 @@ class RtcEngine(
         try { onSignal(sessionId, "error", JSONObject().put("reason", reason.take(400))) }
         catch (error: Exception) { Log.w("RemoteCameraRTC", "Could not publish failed-session message", error) }
         if (peers.isEmpty()) stopMedia()
+        // Tell MonitorService this individual peer has been removed so its
+        // viewer-name, reply-channel and wake-lock bookkeeping can be released.
+        onConnectionState(sessionId, "SESSION_FAILED")
     }
 
     @Synchronized
