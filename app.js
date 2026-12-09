@@ -2952,8 +2952,26 @@ document.addEventListener("DOMContentLoaded", async () => {
       .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
   });
   $("youtubeSearch").addEventListener("click", () => {
-    window.open("https://www.youtube.com/", "_blank", "noopener,noreferrer");
-    $("youtubeStatus").textContent = "YouTubeで動画を選び、共有リンクをコピーしてこのPWAへ戻ってください。";
+    const query = $("youtubeQuery").value.trim();
+    const url = query
+      ? "https://www.youtube.com/results?search_query=" + encodeURIComponent(query)
+      : "https://www.youtube.com/";
+    window.open(url, "_blank", "noopener,noreferrer");
+    updateYouTubeUi("YouTubeで動画を選び、共有リンクをコピーしてこのPWAへ戻ってください。");
+  });
+  $("youtubePaste").addEventListener("click", async () => {
+    if (!navigator.clipboard?.readText) {
+      toast("共有URL欄を長押しして「ペースト」を選んでください。");
+      $("youtubeUrl").focus();
+      return;
+    }
+    try {
+      $("youtubeUrl").value = (await navigator.clipboard.readText()).trim();
+      toast("共有URLを貼り付けました。読み込みボタンを押してください。");
+    } catch (error) {
+      toast("クリップボードを読めません。共有URL欄を長押ししてペーストしてください。");
+      $("youtubeUrl").focus();
+    }
   });
   $("youtubeLoad").addEventListener("click", async () => {
     $("youtubeLoad").disabled = true;
