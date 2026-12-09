@@ -7,6 +7,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const app = read("../app.js");
 const gas = read("../gas/Code.gs");
 const monitor = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorService.kt");
+const scheduleReceiver = read("../android/app/src/main/java/jp/a09848281/remotecamera/MonitorScheduleReceiver.kt");
 const motionCamera = read("../android/app/src/main/java/jp/a09848281/remotecamera/MotionMonitorCamera.kt");
 const html = read("../index.html");
 const bookmarklet = read("../bookmarklet/bookmarklet.txt");
@@ -150,8 +151,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 512/);
-  assert.match(androidBuild, /versionName = "3\.8\.1"/);
+  assert.match(androidBuild, /versionCode = 513/);
+  assert.match(androidBuild, /versionName = "3\.8\.2"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -164,7 +165,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.6.3"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.2"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -554,11 +555,12 @@ test("APK QR sharing uses FileProvider and URI read permission", () => {
   assert.match(mainActivity, /Intent\.ACTION_SEND/);
   assert.match(read("../android/app/src/main/AndroidManifest.xml"), /androidx\.core\.content\.FileProvider/);
 });
-test("Scheduled monitoring is service-owned, not tied to the Activity coroutine", () => {
-  assert.match(mainActivity, /ACTION_SCHEDULE/);
-  assert.match(monitor, /ACTION_SCHEDULE/);
-  assert.match(monitor, /armScheduledStart/);
-  assert.match(monitor, /scheduledEnd/);
+test("Scheduled monitoring uses separate wake-up alarms for start and end", () => {
+  assert.match(mainActivity, /MonitorScheduleAlarms\.schedule\(this, startAt, endAt\)/);
+  assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
+  assert.match(scheduleReceiver, /ACTION_SCHEDULE_START/);
+  assert.match(scheduleReceiver, /ACTION_SCHEDULE_END/);
+  assert.doesNotMatch(monitor, /armScheduledStart/);
 });
 
 
@@ -645,4 +647,38 @@ test("Web client and Pages artifact versions are v3.6.3", () => {
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointermove", moveViewerPan\)/);
+});
+
+
+test("Live video overlay includes touch sliders and direct control buttons", () => {
+  const paneStart = html.indexOf('id="videoPane"');
+  const paneEnd = html.indexOf('</div>', html.indexOf('id="liveOverlay"', paneStart));
+  const pane = html.slice(paneStart, paneEnd);
+  for (const id of ["liveOverlay", "zoom", "fps", "receiveVolume", "livePtt", "liveTorch"]) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+  assert.match(pane, /class="liveOverlay"/);
+  assert.match(html, /id="fps" type="range" min="10" max="60"/);
+  assert.match(app, /\$\("livePtt"\)\.addEventListener\("pointerdown"/);
+  assert.match(app, /\$\("liveTorch"\)\.addEventListener\("click"/);
+  assert.match(read("../app.css"), /\.liveOverlayControls\{[^}]*overflow-x:auto/s);
+});
+
+test("FPS recovery calculates packet loss from the latest stats interval", () => {
+  assert.match(app, /videoPacketsReceived: packets/);
+  assert.match(app, /videoPacketsLost: lost/);
+  assert.match(app, /const receivedDelta = previousStats \? Math\.max\(0, packets - previousStats\.videoPacketsReceived\)/);
+  assert.match(app, /const lostDelta = previousStats \? Math\.max\(0, lost - previousStats\.videoPacketsLost\)/);
+  assert.match(app, /fps: 10, label: "低負荷 360p・10FPS"/);
+});
+
+test("Exact schedules require permission and are restored after restart events", () => {
+  assert.match(scheduleReceiver, /AlarmManager\.RTC_WAKEUP/);
+  assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
+  assert.match(scheduleReceiver, /Intent\.ACTION_BOOT_COMPLETED/);
+  assert.match(scheduleReceiver, /Intent\.ACTION_TIME_CHANGED/);
+  assert.match(mainActivity, /ACTION_REQUEST_SCHEDULE_EXACT_ALARM/);
+  assert.match(mainActivity, /completePendingExactAlarmSchedule/);
+  assert.match(read("../android/app/src/main/AndroidManifest.xml"), /SCHEDULE_EXACT_ALARM/);
+  assert.match(read("../android/app/src/main/AndroidManifest.xml"), /RECEIVE_BOOT_COMPLETED/);
 });
