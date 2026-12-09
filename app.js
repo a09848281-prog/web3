@@ -1389,7 +1389,10 @@ async function connect(automatic = false) {
       startVideoWatchdog(pc);
       sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
         .catch(error => console.warn("Viewer name could not be sent to Android", error));
-      sendDataChannelCommand("settings_update", readLiveSettings())
+      // A browser reload/reconnect resets the governor to the user's saved FPS.
+      // Android must discard any stale adaptive tier from the previous RTC session too.
+      resetAdaptiveQuality();
+      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: true })
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
