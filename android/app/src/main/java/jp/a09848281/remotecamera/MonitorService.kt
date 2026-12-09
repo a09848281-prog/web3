@@ -876,7 +876,7 @@ class MonitorService : Service() {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
         // Match Web2: choose the first rear-facing camera that advertises a flash.
         if (!enabled && !torchEnabled && torchCameraId == null) return "ライトはOFFです。"
-        val targetId = if (!enabled) torchCameraId ?: return else
+        val targetId = if (!enabled) torchCameraId ?: return "ライトはOFFです。" else
             manager.cameraIdList.firstOrNull { id ->
                 try {
                     val chars = manager.getCameraCharacteristics(id)
