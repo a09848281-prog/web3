@@ -385,7 +385,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.3/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8.2/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -471,7 +471,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.3/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.2/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -492,15 +492,16 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA visible branding and local asset cache versions match public config", () => {
-  const version = config.appVersion;
-  assert.equal(version, "3.6.3");
-  assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
-  assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
+test("PWA visible release branding and local asset cache versions use package version", () => {
+  const release = JSON.parse(read("../package.json")).version;
+  assert.equal(release, "3.8.2");
+  assert.equal(config.appVersion, "3.6.3"); // GAS API compatibility version, not the UI release.
+  assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
+  assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
-    assert.ok(html.includes(`./${asset}?v=${version}`), `${asset} must use the current app version for cache busting`);
+    assert.ok(html.includes(`./${asset}?v=${release}`), `${asset} must use the current release for cache busting`);
   }
-  assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${version}`));
+  assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${release}`));
 });
 
 
@@ -641,8 +642,9 @@ test("Network handover only releases the matching stale session", () => {
 test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
-test("Web client and Pages artifact versions are v3.6.3", () => {
+test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.6.3");
+  assert.equal(JSON.parse(read("../package.json")).version, "3.8.2");
   assert.match(workflow, /web3-pages-v3-8-2-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.2 dist\/preview-v3\.8\.2/);
 });
