@@ -99,6 +99,7 @@ class MonitorService : Service() {
     private var powerSaveActive = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkChangeJob: Job? = null
+    private var networkRecoveryJob: Job? = null
     @Volatile private var lastNetworkSignature = ""
     private var torchCameraId: String? = null
     @Volatile private var pairingAwaiting = true
@@ -596,6 +597,13 @@ class MonitorService : Service() {
                     syncMotionMonitorCamera()
                 }
             }
+            "SESSION_FAILED" -> scope.launch {
+                // RtcEngine has already disposed this failed PeerConnection.
+                // Remove only its controller metadata; other viewers can stay live.
+                delay(100L)
+                closeRtcViewerSession(sessionId)
+                notifyState("切断したWeb端末のセッションを整理しました")
+            }
         }
     }
     private fun closeRtcViewerSession(sessionId: String) {
@@ -769,35 +777,67 @@ class MonitorService : Service() {
     }
 
     private fun currentNetworkSignature(): String {
-        val info = networkInfo()
-        return info.optString("transport") + "|" + info.optString("networkInterface") + "|" +
-            (info.optJSONArray("localIpAddresses")?.toString() ?: "")
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return "offline"
+        val capabilities = manager.getNetworkCapabilities(network)
+        val links = manager.getLinkProperties(network)
+        val transport = when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> "other"
+        }
+        // Only inspect the active default route. Enumerating every NetworkInterface
+        // also sees secondary/virtual adapters and can trigger false reconnects.
+        val addresses = links?.linkAddresses
+            ?.mapNotNull { it.address.hostAddress?.substringBefore("%") }
+            ?.sorted()
+            ?.joinToString(",")
+            .orEmpty()
+        return listOf(network.toString(), transport, links?.interfaceName.orEmpty(), addresses)
+            .joinToString("|")
     }
 
     private fun scheduleNetworkChangeCheck() {
         networkChangeJob?.cancel()
         networkChangeJob = scope.launch {
-            delay(450L)
+            delay(550L)
             val signature = currentNetworkSignature()
             if (signature == lastNetworkSignature) return@launch
             lastNetworkSignature = signature
             if (rtc?.hasPeers() != true) return@launch
-            lastNetworkError = "Android network path changed"
-            val info = networkInfo()
-            sessionReplyChannels.toMap().forEach { (sessionId, replyChannel) ->
-                try {
-                    withContext(Dispatchers.IO) {
-                        ablySignal?.publish(replyChannel, sessionId, "network_changed",
-                            JSONObject().put("transport", info.optString("transport")))
+
+            val sessions = sessionReplyChannels.toMap()
+            if (sessions.isEmpty()) return@launch
+            // Let the new network settle and the browser prepare its replacement
+            // PeerConnection, then release stale peers so they cannot occupy
+            // the three-live-session limit after Wi-Fi/cellular handover.
+            if (networkRecoveryJob?.isActive == true) return@launch
+            networkRecoveryJob = scope.launch {
+                lastNetworkError = "Android network path changed"
+                val info = networkInfo()
+                sessions.forEach { (sessionId, replyChannel) ->
+                    // Notify viewers in independent IO jobs; a broken Ably socket
+                    // must not hold stale PeerConnections and viewer slots open.
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            ablySignal?.publish(
+                                replyChannel, sessionId, "network_changed",
+                                JSONObject().put("transport", info.optString("transport"))
+                            )
+                        } catch (error: Exception) {
+                            Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
+                        }
                     }
-                } catch (error: Exception) {
-                    Log.w("RemoteCameraService", "Could not notify viewer about network change", error)
                 }
+                delay(650L)
+                sessions.keys.forEach { sessionId ->
+                    if (sessionReplyChannels.containsKey(sessionId)) closeRtcViewerSession(sessionId)
+                }
+                notifyState("回線変更を検出しました。古いRTCセッションを解放して再接続します。")
             }
-            notifyState("回線変更を検出しました。Web側へ再接続を通知しています。")
         }
     }
-
     private fun updateStreamWakeLock(active: Boolean) {
         try {
             val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -1296,6 +1336,7 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         networkChangeJob?.cancel()
+        networkRecoveryJob?.cancel()
         scheduledStartJob?.cancel()
         try {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
