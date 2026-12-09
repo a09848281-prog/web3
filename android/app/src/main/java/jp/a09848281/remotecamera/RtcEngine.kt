@@ -78,6 +78,8 @@ class RtcEngine(
     private var captureWidth = 1280
     private var captureHeight = 720
     private var captureFps = 24
+    @Volatile private var cameraEnabled = true
+    @Volatile private var microphoneEnabled = true
     @Volatile private var iceServerConfig = JSONArray()
 
     fun setIceServers(servers: JSONArray?) {
@@ -310,13 +312,13 @@ class RtcEngine(
         }
 
     private fun requestCameraRecovery(reason: String) {
-        if (disposed.get() || capturer == null || cameraRecoveryInProgress.getAndSet(true)) return
+        if (disposed.get() || !cameraEnabled || capturer == null || cameraRecoveryInProgress.getAndSet(true)) return
         scope.launch(Dispatchers.IO) {
             try {
                 for (waitMs in listOf(350L, 900L, 1800L)) {
                     delay(waitMs)
                     val restored = synchronized(this@RtcEngine) {
-                        if (disposed.get() || peers.isEmpty() || videoSource == null || helper == null) {
+                        if (disposed.get() || !cameraEnabled || peers.isEmpty() || videoSource == null || helper == null) {
                             false
                         } else {
                             val previous = capturer
@@ -344,6 +346,7 @@ class RtcEngine(
                             }
                         }
                     }
+                    if (!cameraEnabled) return@launch
                     if (restored) {
                         onState("カメラを再初期化して自動復旧しました")
                         return@launch
@@ -644,10 +647,51 @@ class RtcEngine(
     fun peerCount():Int=peers.size
     fun currentCameraFacing(): String = if (frontCamera) "前面" else "背面"
     fun currentCameraId(): String = selectedCameraId
+    @Synchronized fun isCameraEnabled(): Boolean = cameraEnabled
+    @Synchronized fun isMicrophoneEnabled(): Boolean = microphoneEnabled
+
+    @Synchronized
+    fun setCameraEnabled(enabled: Boolean): String {
+        val camera = capturer ?: error("Androidカメラが起動していません。")
+        val track = videoTrack ?: error("映像トラックがありません。")
+        if (cameraEnabled == enabled) return if (enabled) "AndroidカメラはONです。" else "AndroidカメラはOFFです。"
+        if (enabled) {
+            val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
+            camera.startCapture(profile.width, profile.height, profile.fps)
+            captureWidth = profile.width
+            captureHeight = profile.height
+            captureFps = profile.fps
+            track.setEnabled(true)
+            cameraEnabled = true
+            onState("AndroidカメラをONにしました。")
+            return "AndroidカメラをONにしました。"
+        }
+        track.setEnabled(false)
+        try {
+            camera.stopCapture()
+        } catch (error: Exception) {
+            track.setEnabled(true)
+            throw error
+        }
+        cameraEnabled = false
+        onState("AndroidカメラをOFFにしました。")
+        return "AndroidカメラをOFFにしました。"
+    }
+
+    @Synchronized
+    fun setMicrophoneEnabled(enabled: Boolean): String {
+        val track = audioTrack ?: error("Androidマイクが起動していません。")
+        track.setEnabled(enabled)
+        microphoneEnabled = enabled
+        val message = if (enabled) "Androidマイク送信をONにしました。" else "Androidマイク送信をOFFにしました。"
+        onState(message)
+        return message
+    }
+
     @Synchronized fun currentTargetFps(): Int = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId).fps
     @Synchronized fun currentTargetBitrateBps(): Int = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId).bitrate
-    @Synchronized fun currentCaptureFps(): Int = if (capturer != null) captureFps else -1
-    @Synchronized fun currentCaptureSize(): String = if (capturer != null) "${captureWidth}x${captureHeight}" else ""
+    @Synchronized fun currentCaptureFps(): Int = if (capturer != null && cameraEnabled) captureFps else -1
+    @Synchronized fun currentCaptureSize(): String = if (capturer != null && cameraEnabled) "${captureWidth}x${captureHeight}" else ""
     fun hasOpenControlChannel():Boolean=controlChannels.values.any{it.state()==DataChannel.State.OPEN}
     fun sendControl(sessionId:String,message:JSONObject):Boolean {
         val channel=controlChannels[sessionId]?:return false
@@ -662,6 +706,7 @@ class RtcEngine(
     fun setNightMode(enabled:Boolean){nightModeEnabled=enabled;onState(if(enabled)"夜間モード要求ON（露出制御は端末依存）" else "夜間モードOFF")}
 
     fun switchCamera(facing: String) {
+        check(cameraEnabled) { "先にAndroidカメラをONにしてください。" }
         val camera = capturer ?: return
         val wantFront = facing == "front"
         if (wantFront == frontCamera) return
@@ -677,6 +722,7 @@ class RtcEngine(
 
     @Synchronized
     fun selectCamera(cameraId: String) {
+        check(cameraEnabled) { "先にAndroidカメラをONにしてください。" }
         require(cameraId.isNotBlank()) { "カメラIDが空です。" }
         val all = cameraOptions()
         val option = all.firstOrNull { it.id == cameraId }
@@ -722,11 +768,16 @@ class RtcEngine(
         val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
         val camera = capturer
         if (camera != null && (profile.width != captureWidth || profile.height != captureHeight || profile.fps != captureFps)) {
-            val oldWidth = captureWidth; val oldHeight = captureHeight; val oldFps = captureFps
-            try {
-                camera.changeCaptureFormat(profile.width, profile.height, profile.fps)
-                captureWidth = profile.width; captureHeight = profile.height; captureFps = profile.fps
-            } catch (changeError: Exception) {
+            if (!cameraEnabled) {
+                captureWidth = profile.width
+                captureHeight = profile.height
+                captureFps = profile.fps
+            } else {
+                val oldWidth = captureWidth; val oldHeight = captureHeight; val oldFps = captureFps
+                try {
+                    camera.changeCaptureFormat(profile.width, profile.height, profile.fps)
+                    captureWidth = profile.width; captureHeight = profile.height; captureFps = profile.fps
+                } catch (changeError: Exception) {
                 Log.w("RemoteCameraRTC", "Camera format update failed; recreating capturer", changeError)
                 try {
                     val currentHelper = helper ?: throw IllegalStateException("カメラ補助情報がありません。")
@@ -744,9 +795,10 @@ class RtcEngine(
                     captureWidth = oldWidth; captureHeight = oldHeight; captureFps = oldFps
                     onState("画質・FPSの変更に失敗しました。以前の撮影設定を維持します。")
                 }
+                }
             }
         }
-        val appliedFps = if (capturer != null) minOf(profile.fps, captureFps) else profile.fps
+        val appliedFps = if (capturer != null && cameraEnabled) minOf(profile.fps, captureFps) else profile.fps
         videoSenders.values.forEach { sender ->
             try {
                 val params = sender.parameters
@@ -767,6 +819,8 @@ class RtcEngine(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
         capturer = null
+        cameraEnabled = true
+        microphoneEnabled = true
         try { helper?.dispose() } catch (_: Exception) {}
         helper = null
         try { videoTrack?.dispose() } catch (_: Exception) {}
