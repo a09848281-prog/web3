@@ -47,6 +47,17 @@ test("QR and numeric pairing support one-use configurable expiry including unlim
   assert.match(gas, /function pairClaimQr_/);
 });
 
+test("Unlimited paired Web controllers persist until explicitly blocked or unpaired", () => {
+  const countBody = gas.match(/function activeControllerCount_\(deviceId\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  const authBody = gas.match(/function authController_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.ok(countBody.length > 0 && authBody.length > 0);
+  assert.doesNotMatch(countBody, /30\s*\*\s*60\s*\*\s*1000|revoked/);
+  assert.doesNotMatch(authBody, /30\s*\*\s*60\s*\*\s*1000|setValue\("revoked"\)/);
+  assert.match(authBody, /lastSeen is telemetry only/);
+  assert.match(gas, /function setDeviceControllerStatus_/);
+  assert.match(gas, /function unpairDevice_/);
+  assert.match(html, /ブロックまたは解除するまで保持/);
+});
 test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /function ablyToken_/);
   const tokenFunction = gas.match(/function ablyToken_\(r\) \{([\s\S]*?)\n\}/)?.[1] || "";
@@ -56,7 +67,7 @@ test("GAS issues short-lived, per-controller Ably capabilities", () => {
   assert.match(gas, /x-ably-capability/);
   assert.match(gas, /to-controller:/);
   assert.match(gas, /function authController_/);
-  assert.match(gas, /30 \* 60 \* 1000/);
+  assert.match(gas, /lastSeen is telemetry only/);
 });
 
 test("Android receives only Ably signalling messages, not remote control commands", () => {
