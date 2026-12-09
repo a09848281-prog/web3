@@ -1504,27 +1504,45 @@ function detectViewerDeviceName() {
   return "Webブラウザー";
 }
 
-function scheduleReconnect(expectedPc,forceReconnect=false,initialWait=null){
-  if(S.manualDisconnect||!S.device)return;
-  // A new network-change notification must supersede an older, slower backoff timer.
-  if(S.reconnectTimer){
-    if(!forceReconnect)return;
-    clearTimeout(S.reconnectTimer);
-    S.reconnectTimer=null;
-  }
-  const waits=[600,1200,2500,5000,10000,20000,30000,45000],attempt=S.reconnectAttempts+1;
-  const wait=initialWait===null?waits[Math.min(S.reconnectAttempts,waits.length-1)]:initialWait;
-  status("再接続を準備中");$("streamState").textContent="再接続 "+attempt+"回目（自動継続）";
-  S.reconnectTimer=setTimeout(async()=>{
-    S.reconnectTimer=null;
-    if(S.manualDisconnect||!S.device||(expectedPc&&S.pc!==expectedPc))return;
-    if(expectedPc&&expectedPc.connectionState==="connected"&&!forceReconnect)return;
-    S.reconnectAttempts=attempt;
-    const ok=await connect(true);
-    if(!ok&&!S.reconnectTimer)scheduleReconnect(null);
-  },wait);
-}
+function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = null) {
+  if (!S.autoReconnectEnabled || S.manualDisconnect || !S.device) return;
+  if (expectedPc && S.pc !== expectedPc) return;
 
+  const waits = [600, 1200, 2500, 5000, 10000, 20000, 30000, 45000];
+  const attempt = S.reconnectAttempts + 1;
+  const requestedWait = initialWait === null
+    ? waits[Math.min(S.reconnectAttempts, waits.length - 1)]
+    : Math.max(0, Math.min(45000, Number(initialWait) || 0));
+  const dueAt = Date.now() + requestedWait;
+
+  // Repeated freeze/network events must not keep pushing an existing recovery later.
+  if (S.reconnectTimer) {
+    if (!forceReconnect || (S.reconnectDueAt && S.reconnectDueAt <= dueAt)) return;
+    clearTimeout(S.reconnectTimer);
+    S.reconnectTimer = null;
+  }
+
+  status("再接続を準備中");
+  $("streamState").textContent = "再接続 " + attempt + "回目（自動継続）";
+  S.reconnectDueAt = dueAt;
+  S.reconnectTimer = setTimeout(async () => {
+    S.reconnectTimer = null;
+    S.reconnectDueAt = 0;
+    if (S.manualDisconnect || !S.autoReconnectEnabled || !S.device) return;
+    if (expectedPc && S.pc !== expectedPc) return;
+    if (expectedPc && expectedPc.connectionState === "connected" && !forceReconnect) return;
+    if (navigator.onLine === false) {
+      scheduleReconnect(null, false, 3000);
+      return;
+    }
+    if (S.connecting) {
+      scheduleReconnect(null, false, 700);
+      return;
+    }
+    S.reconnectAttempts = attempt;
+    await connect(true);
+  }, requestedWait);
+}
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
   if (sendCommand) {
     S.manualDisconnect = true;
