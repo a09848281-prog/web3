@@ -173,7 +173,6 @@ class MonitorService : Service() {
             }
         }
         if (action == ACTION_START) {
-                scheduledStartJob = null
             prefs.edit().remove("scheduledStartAtMs").apply()
             val runSeconds = intent?.getIntExtra(EXTRA_RUN_DURATION_SECONDS, 0) ?: 0
             val editor = prefs.edit()
@@ -1310,7 +1309,6 @@ class MonitorService : Service() {
     override fun onDestroy() {
         networkChangeJob?.cancel()
         networkRecoveryJob?.cancel()
-        scheduledStartJob?.cancel()
         try {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             networkCallback?.let { manager.unregisterNetworkCallback(it) }
