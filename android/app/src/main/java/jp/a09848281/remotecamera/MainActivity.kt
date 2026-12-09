@@ -520,13 +520,18 @@ class MainActivity : Activity() {
         val canStart = configReady && !running && !scheduled
         val canStop = running || scheduled
         val scheduledAt = prefs.getLong("scheduledStartAtMs", 0L)
+        val scheduledEndAt = prefs.getLong("scheduledEndAtMs", 0L)
+        fun formatScheduleTime(value: Long): String {
+            val cal = Calendar.getInstance().apply { timeInMillis = value }
+            return String.format(java.util.Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        }
         scheduleStatusView.text = when {
-            scheduledAt > 0L -> {
-                val cal = Calendar.getInstance().apply { timeInMillis = scheduledAt }
-                "予約済み：" + (cal.get(Calendar.MONTH) + 1) + "/" + cal.get(Calendar.DAY_OF_MONTH) + " " +
-                    String.format(java.util.Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)) + " 開始"
-            }
-            running -> "監視サービス稼働中：終了時刻まで自動監視"
+            scheduledAt > 0L && scheduledEndAt > scheduledAt ->
+                "予約中：開始 " + formatScheduleTime(scheduledAt) + " ／ 終了 " + formatScheduleTime(scheduledEndAt)
+            scheduledAt > 0L -> "予約済み：" + formatScheduleTime(scheduledAt) + " 開始"
+            running && scheduledEndAt > 0L ->
+                "監視中： " + formatScheduleTime(scheduledEndAt) + " に自動終了"
+            running -> "監視サービス稼働中：自動終了なし"
             else -> "予約なし・監視停止中"
         }
         manageControllersButton.isEnabled = isValidGasUrl(gasUrl) &&
@@ -620,6 +625,10 @@ class MainActivity : Activity() {
             Toast.makeText(this, "予約時間は1秒～24時間以内にしてください。", Toast.LENGTH_LONG).show()
             return
         }
+        if (startAt <= System.currentTimeMillis() + 5000L) {
+            Toast.makeText(this, "開始時刻は5秒より先に設定してください。", Toast.LENGTH_LONG).show()
+            return
+        }
         if (!hasExactAlarmPermission()) {
             val endAt = startAt + runSeconds * 1000L
             prefs.edit()
@@ -649,8 +658,28 @@ class MainActivity : Activity() {
                 .remove("pendingExactScheduleEndAtMs")
                 .commit()
             if (!saved) throw IllegalStateException("予約情報を保存できませんでした。")
-            MonitorScheduleAlarms.schedule(this, startAt, endAt)
-            status.text = "開始・終了の正確な予約を登録しました。画面を閉じてもAndroidのアラームで時刻を管理します。"
+            // Start the foreground camera/microphone service while this Activity is
+            // visible. It stays in a low-activity scheduled-wait state until the alarm.
+            val scheduleIntent = Intent(this, MonitorService::class.java).apply {
+                action = MonitorService.ACTION_SCHEDULE
+                putExtra(MonitorService.EXTRA_GAS_URL, gasUrl)
+                putExtra(MonitorService.EXTRA_POLL_INTERVAL_SECONDS, AppConfig.POLL_SECONDS.toInt())
+                putExtra(MonitorService.EXTRA_SCHEDULED_START_AT_MS, startAt)
+                putExtra(MonitorService.EXTRA_RUN_DURATION_SECONDS, runSeconds)
+            }
+            ContextCompat.startForegroundService(this, scheduleIntent)
+            status.text = "予約サービスを起動しています…"
+            status.postDelayed({
+                val savedStart = prefs.getLong("scheduledStartAtMs", 0L)
+                val savedEnd = prefs.getLong("scheduledEndAtMs", 0L)
+                if (prefs.getBoolean("monitoringEnabled", false) &&
+                    savedStart == startAt && savedEnd == endAt) {
+                    status.text = "予約を登録しました。通知欄に「監視予約中」と表示されます。"
+                } else {
+                    status.text = "予約サービスを開始できませんでした。権限・通知・バッテリー設定を確認してください。"
+                }
+                refreshMonitoringButtons()
+            }, 900L)
             refreshMonitoringButtons()
         } catch (error: Exception) {
             MonitorScheduleAlarms.cancel(this)
