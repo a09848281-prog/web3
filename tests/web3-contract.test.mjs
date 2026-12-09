@@ -288,11 +288,11 @@ test("Android defaults to the widest rear camera using measured horizontal field
   assert.match(rtc, /背面・最広角/);
 });
 
-test("Flashlight tries an unused rear flash module before the active camera", () => {
-  assert.match(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
-  assert.match(monitor, /manager\.setTorchMode\(torchId, enabled\)/);
-  assert.match(monitor, /別の背面フラッシュも試しました/);
-  assert.match(monitor, /torchCameraId/);
+test("Flashlight follows the Web2 rear flash camera selection and tracks its state", () => {
+  assert.match(monitor, /first rear-facing camera/);
+  assert.match(monitor, /manager\.setTorchMode\(targetId, enabled\)/);
+  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
+  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
 });
 
 test("Mobile network changes trigger automatic connection recovery", () => {
@@ -384,7 +384,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.2/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.3/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -464,13 +464,13 @@ test("Android network recovery compares the active route and frees old RTC peers
   assert.match(monitor, /manager\.activeNetwork/);
   assert.match(monitor, /links\?\.linkAddresses/);
   assert.match(monitor, /networkRecoveryJob/);
-  assert.match(monitor, /delay\(650L\)[\s\S]{0,300}closeRtcViewerSession/);
+  assert.match(monitor, /delay\(900L\)[\s\S]{0,500}closeRtcViewerSession/);
 });
 
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.2/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.3/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -487,13 +487,13 @@ test("Android speaker slider uses communication volume first and media volume on
   const start = monitor.indexOf("private fun applySpeakerVolume");
   const end = monitor.indexOf("private fun registerNetworkCallback", start);
   const body = monitor.slice(start, end);
-  assert.ok(body.indexOf("setStreamVolume(AudioManager.STREAM_VOICE_CALL") < body.indexOf("setStreamVolume(AudioManager.STREAM_MUSIC"));
-  assert.match(body, /Voice-call output volume is not adjustable; falling back to media stream/);
+  assert.ok(body.indexOf("applyStreamVolume(audio, AudioManager.STREAM_VOICE_CALL") < body.indexOf("applyStreamVolume(audio, AudioManager.STREAM_MUSIC"));
+  assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
 test("PWA visible branding and local asset cache versions match public config", () => {
   const version = config.appVersion;
-  assert.equal(version, "3.6.2");
+  assert.equal(version, "3.6.3");
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${version}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${version}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
