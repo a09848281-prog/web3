@@ -13,12 +13,14 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.Process
@@ -105,6 +107,8 @@ class MonitorService : Service() {
     private var torchCameraId: String? = null
     @Volatile private var pairingAwaiting = true
     private var torchEnabled = false
+    @Volatile private var lastTorchError = ""
+    @Volatile private var youtubeLaunchPendingIntent: PendingIntent? = null
     @Volatile private var flashAvailableCache: Boolean? = null
 
     override fun onCreate() {
@@ -354,7 +358,7 @@ class MonitorService : Service() {
             this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL)
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("Remote Camera")
             .setContentText(text)
@@ -363,7 +367,10 @@ class MonitorService : Service() {
             .addAction(android.R.drawable.ic_media_pause, "監視を停止", stopActionPendingIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+        youtubeLaunchPendingIntent?.let {
+            builder.addAction(android.R.drawable.ic_media_play, "YouTubeを開く", it)
+        }
+        return builder.build()
     }
 
     private fun stopMonitoringNow(startId: Int) {
@@ -378,6 +385,7 @@ class MonitorService : Service() {
         locationJob = null
         rtc?.dispose()
         rtc = null
+        youtubeLaunchPendingIntent = null
         releaseMotionMonitorCamera()
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
@@ -677,6 +685,7 @@ class MonitorService : Service() {
                 }
             }
             "torch" -> setTorch(payload.optBoolean("enabled",false))
+            "youtube_play" -> launchYoutube(payload.optString("url", ""))
             "volume","speaker_volume" -> applySpeakerVolume(payload.optInt("percent", 70))
             "adaptive_quality" -> {
                 if (!powerSaveActive) applyAdaptiveQuality(payload)
@@ -866,24 +875,99 @@ class MonitorService : Service() {
         }
     }
 
+    private fun torchFailureMessage(error: Exception?): String = when (error) {
+        is CameraAccessException -> when (error.reason) {
+            CameraAccessException.CAMERA_IN_USE -> "撮影中のカメラがライトを占有しています。別の背面カメラも試しましたが使用できませんでした。"
+            CameraAccessException.MAX_CAMERAS_IN_USE -> "端末が同時カメラ使用数の上限に達しています。"
+            CameraAccessException.CAMERA_DISABLED -> "Androidの設定または端末管理でカメラが無効になっています。"
+            CameraAccessException.CAMERA_DISCONNECTED -> "カメラサービスが切断されました。少し待ってから再試行してください。"
+            else -> "Androidカメラサービスがライト操作を拒否しました（code=" + error.reason + "）。"
+        }
+        is SecurityException -> "カメラ権限がありません。Android設定でカメラ権限を許可してください。"
+        else -> "端末のライトを操作できませんでした。" + (error?.message?.take(120)?.let { " (" + it + ")" } ?: "")
+    }
+
     @Synchronized
-    private fun setTorch(enabled:Boolean) {
+    private fun setTorch(enabled: Boolean) {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-        // Match Web2: choose the first rear-facing camera that advertises a flash.
         if (!enabled && !torchEnabled && torchCameraId == null) return
-        val targetId = if (!enabled) torchCameraId ?: return else
-            manager.cameraIdList.firstOrNull { id ->
-                try {
-                    val chars = manager.getCameraCharacteristics(id)
-                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
-                        chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                } catch (error: Exception) {
-                    Log.w("RemoteCameraService", "Could not inspect rear flash camera $id", error); false
+        if (!enabled) {
+            val activeTorchId = torchCameraId ?: return
+            try {
+                manager.setTorchMode(activeTorchId, false)
+            } catch (error: CameraAccessException) {
+                if (error.reason != CameraAccessException.CAMERA_DISCONNECTED) {
+                    lastTorchError = torchFailureMessage(error)
+                    throw IllegalStateException(lastTorchError, error)
                 }
-            } ?: error("ライト対応の背面カメラが見つかりません。")
-        manager.setTorchMode(targetId, enabled)
-        torchEnabled = enabled
-        torchCameraId = if (enabled) targetId else null
+                Log.w("RemoteCameraService", "Torch camera disconnected while switching it off", error)
+            }
+            torchEnabled = false
+            torchCameraId = null
+            lastTorchError = ""
+            return
+        }
+        val activeCameraId = rtc?.currentCameraId().orEmpty()
+        val candidates = (listOf(activeCameraId).filter { it.isNotBlank() } + manager.cameraIdList)
+            .distinct()
+            .filter { id ->
+                try {
+                    val characteristics = manager.getCameraCharacteristics(id)
+                    characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                        characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } catch (error: Exception) {
+                    Log.w("RemoteCameraService", "Could not inspect rear flash camera $id", error)
+                    false
+                }
+            }
+        if (candidates.isEmpty()) {
+            lastTorchError = "ライト対応の背面カメラが見つかりません。"
+            throw IllegalStateException(lastTorchError)
+        }
+        var lastError: Exception? = null
+        for (candidateId in candidates) {
+            try {
+                manager.setTorchMode(candidateId, true)
+                torchCameraId = candidateId
+                torchEnabled = true
+                lastTorchError = ""
+                return
+            } catch (error: Exception) {
+                lastError = error
+                Log.w("RemoteCameraService", "Torch enable failed for camera $candidateId; trying next rear flash camera", error)
+            }
+        }
+        lastTorchError = torchFailureMessage(lastError)
+        throw IllegalStateException(lastTorchError, lastError)
+    }
+
+    private fun launchYoutube(rawUrl: String): String {
+        val input = Uri.parse(rawUrl.trim())
+        val host = input.host?.lowercase(Locale.US)?.removePrefix("www.").orEmpty()
+        require(input.scheme.equals("https", true) && host in setOf("youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be")) {
+            "YouTubeのHTTPS共有リンクだけを指定してください。"
+        }
+        val segments = input.pathSegments
+        val videoId = if (host == "youtu.be") segments.firstOrNull().orEmpty()
+            else input.getQueryParameter("v") ?: if (segments.size >= 2 && segments[0] in setOf("shorts", "live", "embed")) segments[1] else ""
+        val playlistId = input.getQueryParameter("list").orEmpty()
+        val safeUri = when {
+            videoId.matches(Regex("^[A-Za-z0-9_-]{11}$")) -> Uri.parse("https://www.youtube.com/watch?v=" + videoId)
+            playlistId.matches(Regex("^[A-Za-z0-9_-]{10,128}$")) -> Uri.parse("https://www.youtube.com/playlist?list=" + playlistId)
+            else -> error("動画IDまたは再生リストIDを読み取れません。YouTubeの共有リンクを確認してください。")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, safeUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return try {
+            youtubeLaunchPendingIntent = null
+            startActivity(intent)
+            "YouTubeをAndroidで開きました。音量はAndroid本体のメディア音量で調整してください。"
+        } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Android blocked direct YouTube launch; exposing notification action", error)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            youtubeLaunchPendingIntent = PendingIntent.getActivity(this, 7302, intent, flags)
+            notifyState("YouTubeを開くには、この通知の「YouTubeを開く」を押してください。")
+            "Androidの通知に「YouTubeを開く」を追加しました。通知のボタンを押してください。"
+        }
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
@@ -960,8 +1044,8 @@ class MonitorService : Service() {
                     chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }.also { flashAvailableCache = it }
         } catch (error: Exception) {
-            Log.w("RemoteCameraService", "Could not query flash availability", error)
-            false.also { flashAvailableCache = it }
+            Log.w("RemoteCameraService", "Could not query flash availability; a later telemetry pass will retry", error)
+            false
         }
         val monthly=updateMonthlyUsage()
         val data=JSONObject().put("type","telemetry").put("txBytesSinceConnect",tx).put("rxBytesSinceConnect",rx)
@@ -974,7 +1058,7 @@ class MonitorService : Service() {
             .put("androidVersion",Build.VERSION.RELEASE).put("deviceModel",Build.MODEL ?: "Android")
             .put("cameraFacing",rtc?.currentCameraFacing() ?: "未接続")
             .put("cameraId",rtc?.currentCameraId() ?: "")
-            .put("flashAvailable",flashAvailable).put("flashEnabled",torchEnabled)
+            .put("flashAvailable",flashAvailable).put("flashEnabled",torchEnabled).put("flashError",lastTorchError)
             .put("videoTargetFps",rtc?.currentTargetFps() ?: -1)
             .put("videoCaptureFps",rtc?.currentCaptureFps() ?: -1)
             .put("videoCaptureSize",rtc?.currentCaptureSize() ?: "")

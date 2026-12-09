@@ -32,6 +32,7 @@ const S = {
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
   audioContext: null, remoteGain: null, remoteAudioSource: null, remoteAnalyser: null,
   flashAvailable: false,
+  rewind: { frames: [], timer: null, canvas: null, busy: false, bytes: 0, selectedIndex: -1, followLatest: true, objectUrl: "", sessionId: "", lastVideoTime: null },
   audioMeterFrame: null, receiveVolume: 70, remoteAudioMuted: false,
   pttLocked: false, pttStartedAt: 0, pttTimeout: null, pttKeyActive: false,
   wakeLock: null, keepAwakeWanted: false,
@@ -110,6 +111,83 @@ function attachRemoteAudio() {
     $("remoteVideo").volume = Math.min(1, AudioUtils.receiveGain(S.receiveVolume));
     $("audioState").textContent = "Androidマイク受信中（標準音声へ切替）";
   }
+}
+
+const REWIND_MAX_AGE_MS=180000, REWIND_MAX_FRAMES=181, REWIND_MAX_BYTES=32*1024*1024;
+function releaseRewindImageUrl(){if(S.rewind.objectUrl){URL.revokeObjectURL(S.rewind.objectUrl);S.rewind.objectUrl="";}}
+function pruneRewindFrames(now=Date.now()){
+ const frames=S.rewind.frames;
+ while(frames.length&&(now-frames[0].at>REWIND_MAX_AGE_MS||frames.length>REWIND_MAX_FRAMES||S.rewind.bytes>REWIND_MAX_BYTES)){
+  const removed=frames.shift();S.rewind.bytes=Math.max(0,S.rewind.bytes-removed.blob.size);
+  if(S.rewind.selectedIndex>=0)S.rewind.selectedIndex--;
+ }
+ S.rewind.selectedIndex=frames.length?Math.max(0,Math.min(frames.length-1,S.rewind.selectedIndex)):-1;
+}
+function showRewindFrame(index){
+ const frame=S.rewind.frames[index],img=$("rewindImage");
+ if(!frame){releaseRewindImageUrl();img.removeAttribute("src");img.classList.add("hidden");$("rewindImageTime").textContent="画像履歴はまだありません。接続中に自動で一時記録します。";return;}
+ releaseRewindImageUrl();S.rewind.objectUrl=URL.createObjectURL(frame.blob);img.src=S.rewind.objectUrl;img.classList.remove("hidden");
+ const ago=Math.max(0,Math.round((Date.now()-frame.at)/1000));
+ $("rewindImageTime").textContent=new Date(frame.at).toLocaleTimeString()+" / 約"+ago+"秒前";
+}
+function updateRewindUi(){
+ const frames=S.rewind.frames;pruneRewindFrames();const available=frames.length>0,seek=$("rewindSeek");
+ seek.min="0";seek.max=String(Math.max(0,frames.length-1));seek.disabled=!available;
+ ["rewind30","rewind10","rewind60","rewindLatest"].forEach(id=>{$(id).disabled=!available;});
+ if(!available){$("rewindStatus").textContent=S.pc?"映像を受信すると最大3分の画像履歴を開始します。":"直近3分の画像履歴はありません。";showRewindFrame(-1);return;}
+ const oldestAge=Math.max(0,Math.round((Date.now()-frames[0].at)/1000));
+ $("rewindStatus").textContent=frames.length+"枚 / 約"+oldestAge+"秒分を端末内メモリに一時保持";
+ const idx=S.rewind.followLatest?frames.length-1:S.rewind.selectedIndex;
+ S.rewind.selectedIndex=Math.max(0,Math.min(frames.length-1,idx));seek.value=String(S.rewind.selectedIndex);showRewindFrame(S.rewind.selectedIndex);
+}
+function captureRewindFrame(){
+ const video=$("remoteVideo");
+ if(!S.pc||S.pc.connectionState!=="connected"||document.visibilityState==="hidden"||
+    video.readyState<HTMLMediaElement.HAVE_CURRENT_DATA||!video.videoWidth||!video.videoHeight||S.rewind.busy)return;
+ const currentTime=Number(video.currentTime)||0;
+ if(S.rewind.lastVideoTime!==null&&Math.abs(currentTime-S.rewind.lastVideoTime)<0.01)return;
+ S.rewind.lastVideoTime=currentTime;
+ const canvas=S.rewind.canvas||(S.rewind.canvas=document.createElement("canvas"));
+ const scale=Math.min(1,480/video.videoWidth,270/video.videoHeight);
+ canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+ const ctx=canvas.getContext("2d",{alpha:false});if(!ctx)return;
+ try{
+  ctx.drawImage(video,0,0,canvas.width,canvas.height);S.rewind.busy=true;
+  canvas.toBlob(blob=>{
+   S.rewind.busy=false;if(!blob||!S.pc||S.rewind.sessionId!==S.session)return;
+   S.rewind.frames.push({at:Date.now(),blob});S.rewind.bytes+=blob.size;pruneRewindFrames();
+   if(S.rewind.followLatest)S.rewind.selectedIndex=S.rewind.frames.length-1;
+   updateRewindUi();
+  },"image/jpeg",0.48);
+ }catch(error){S.rewind.busy=false;console.debug("Rewind snapshot skipped",error);}
+}
+function startRewindCapture(){
+ const sessionId=S.session||String(S.connectedAt||Date.now());
+ if(S.rewind.sessionId!==sessionId){S.rewind.frames=[];S.rewind.bytes=0;S.rewind.selectedIndex=-1;S.rewind.followLatest=true;S.rewind.lastVideoTime=null;releaseRewindImageUrl();}
+ S.rewind.sessionId=sessionId;
+ if(!S.rewind.timer){captureRewindFrame();S.rewind.timer=setInterval(()=>{
+  captureRewindFrame();pruneRewindFrames();updateRewindUi();
+  if(!S.pc&&!S.rewind.frames.length){clearInterval(S.rewind.timer);S.rewind.timer=null;}
+ },1000);}
+ updateRewindUi();
+}
+function selectRewindOffset(seconds){
+ pruneRewindFrames();const frames=S.rewind.frames;if(!frames.length)return;
+ const target=Date.now()-Math.max(0,seconds)*1000;let best=0,bestDistance=Infinity;
+ frames.forEach((frame,index)=>{const distance=Math.abs(frame.at-target);if(distance<bestDistance){best=index;bestDistance=distance;}});
+ S.rewind.followLatest=false;S.rewind.selectedIndex=best;updateRewindUi();
+}
+function normalizeYouTubeUrl(raw){
+ const input=String(raw||"").trim();if(!input)throw Error("YouTubeの動画URLを入力してください。");
+ const url=new URL(/^https?:\/\//i.test(input)?input:"https://"+input);
+ const host=url.hostname.toLowerCase().replace(/^www\./,"");
+ if(!["youtube.com","m.youtube.com","music.youtube.com","youtu.be"].includes(host))throw Error("YouTubeのURLだけを指定してください。");
+ const segments=url.pathname.split("/").filter(Boolean);
+ const videoId=host==="youtu.be"?segments[0]:(url.searchParams.get("v")||(["shorts","live","embed"].includes(segments[0])?segments[1]:""));
+ if(videoId&&/^[A-Za-z0-9_-]{11}$/.test(videoId))return "https://www.youtube.com/watch?v="+encodeURIComponent(videoId);
+ const playlistId=url.searchParams.get("list")||"";
+ if(playlistId&&/^[A-Za-z0-9_-]{10,128}$/.test(playlistId))return "https://www.youtube.com/playlist?list="+encodeURIComponent(playlistId);
+ throw Error("動画IDまたは再生リストIDを読み取れません。YouTubeの共有リンクを貼り付けてください。");
 }
 
 function startAudioMeter() {
@@ -1195,6 +1273,7 @@ function setControlsEnabled(enabled) {
   $("connect").disabled = !enabled || !!S.pc || S.connecting;
   $("disconnect").disabled = !S.pc;
   $("torch").disabled = !S.pc || !S.control || S.control.readyState !== "open" || !S.flashAvailable;
+  $("youtubePlay").disabled = !S.pc || !S.control || S.control.readyState !== "open";
   $("camera").disabled = !enabled || !S.pc;
   $("ptt").disabled = !S.pc || !S.mic;
   $("remoteMute").disabled = !enabled || !S.pc || !S.control || S.control.readyState !== "open";
@@ -1434,6 +1513,7 @@ async function connect(automatic = false) {
         restoreRemotePlayback();
         startVideoWatchdog(pc);
         startMotionDetection();
+        startRewindCapture();
       }).catch(() => toast("映像・音声を再生するには画面をタップしてください。"));
     };
 
@@ -1865,8 +1945,9 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   S.flashAvailable=d.flashAvailable===true;
   S.torchEnabled=d.flashEnabled===true;
   $("torch").disabled=!S.flashAvailable||!S.control||S.control.readyState!=="open";
+  $("youtubePlay").disabled=!S.pc||!S.control||S.control.readyState!=="open";
   $("torch").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライトをOFF":"ライトをON");
-  $("flashState").textContent=!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライト ON":"ライト OFF");
+  $("flashState").textContent=d.flashError?("ライトエラー: "+d.flashError):(!S.flashAvailable?"ライト非対応":(S.torchEnabled?"ライト ON":"ライト OFF"));
   if(d.microphoneMode){
     const modes={ambient:"環境音重視",balanced:"バランス",voice:"声重視"};
     $("audioState").textContent="Androidマイク・"+(modes[d.microphoneMode]||d.microphoneMode);
@@ -2456,9 +2537,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("torch").addEventListener("click",()=>{
     const wanted=!S.torchEnabled;$("torch").disabled=true;
     command("torch",{enabled:wanted}).then(()=>{S.torchEnabled=wanted;})
-      .catch(error=>toast("ライトを変更できません: "+error.message))
+      .catch(error=>{toast("ライトを変更できません: "+error.message);$("flashState").textContent="ライトエラー: "+error.message;})
       .finally(()=>{$("torch").disabled=!S.flashAvailable||S.control?.readyState!=="open";});
   });
+  $("youtubeSearch").addEventListener("click",()=>window.open("https://www.youtube.com/","_blank","noopener,noreferrer"));
+  $("youtubePlay").addEventListener("click",async()=>{
+    const button=$("youtubePlay");button.disabled=true;
+    try{
+      const url=normalizeYouTubeUrl($("youtubeUrl").value);
+      const message=await command("youtube_play",{url});
+      $("youtubeStatus").textContent=message||"AndroidへYouTube再生要求を送りました。";
+      toast("AndroidへYouTube再生要求を送りました。");
+    }catch(error){
+      $("youtubeStatus").textContent=error.message||"YouTube再生要求に失敗しました。";toast($("youtubeStatus").textContent);
+    }finally{button.disabled=!S.pc||S.control?.readyState!=="open";}
+  });
+  $("rewind30").addEventListener("click",()=>selectRewindOffset(30));
+  $("rewind10").addEventListener("click",()=>selectRewindOffset(10));
+  $("rewind60").addEventListener("click",()=>selectRewindOffset(60));
+  $("rewindLatest").addEventListener("click",()=>{S.rewind.followLatest=true;S.rewind.selectedIndex=S.rewind.frames.length-1;updateRewindUi();});
+  $("rewindSeek").addEventListener("input",event=>{S.rewind.followLatest=false;S.rewind.selectedIndex=Number(event.target.value)||0;updateRewindUi();});
   $("reserveConnection").addEventListener("click",()=>reserveConnection().catch(e=>toast(e.message)));
   $("cancelReservation").addEventListener("click",cancelConnectionReservation);
   $("micMode").addEventListener("change",()=>saveSettings().catch(error=>toast(error.message)));
