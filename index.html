@@ -8,18 +8,18 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.6.0</title>
-<link rel="stylesheet" href="./app.css?v=3.6.0">
+<title>Remote Camera Web3 · 3.6.1</title>
+<link rel="stylesheet" href="./app.css?v=3.6.1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
-<script defer src="./motion-core.js?v=3.6.0"></script>
-<script defer src="./audio-utils.js?v=3.6.0"></script>
+<script defer src="./motion-core.js?v=3.6.1"></script>
+<script defer src="./audio-utils.js?v=3.6.1"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.6.0"></script>
+<script defer src="./app.js?v=3.6.1"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.6.0</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.6.1</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -29,10 +29,10 @@
       <button id="refresh" type="button" aria-label="端末一覧を更新">↻</button>
     </div>
     <div id="devices"><p class="muted">登録済み端末はありません。</p></div>
-    <div id="viewerCapacity" class="viewerCapacity" aria-live="polite">Web端末の登録数：0 / 3 台</div>
+    <div id="viewerCapacity" class="viewerCapacity" aria-live="polite">有効なWeb端末：0台（登録上限なし）／同時接続は最大3台</div>
     <button id="pair" type="button" class="primary wide">＋ Androidをペアリング</button>
     <button id="unpair" type="button" class="wide danger" disabled>選択中の端末をペアリング解除</button>
-    <p class="hint">Androidに表示されたQRコードを読み取るか、8桁コードを入力します。コードの有効期限はAndroid側の設定（10分・1時間・24時間・無制限）に従います。ペアリング情報はこのブラウザーに保存されます。</p>
+    <p class="hint">Androidに表示されたQRコードを読み取るか、8桁コードを入力します。コードは1回だけ使用でき、無期限は「使用されるまで期限なし」という意味です。複数のWeb端末を登録するときはAndroidでコードを再発行してください。Web端末の登録数に上限はありませんが、同時に映像接続できるのは最大3台です。30分以上利用が確認できないWeb端末は安全のため自動解除されます。</p>
 
     <section class="primaryPanel" aria-label="基本操作">
       <div class="sectionHeading"><div><h3>ライブ操作</h3><small class="eyebrow">LIVE CONTROLS</small></div></div>
