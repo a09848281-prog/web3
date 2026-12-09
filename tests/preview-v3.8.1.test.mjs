@@ -157,6 +157,7 @@ test("34 Service worker precaches the bookmarklet and treats bookmarklet updates
   const sw = read("../preview-v3.8.1/sw.js");
   assert.match(sw, /\.\/bookmarklet\/bookmarklet\.txt/);
   assert.ok(sw.includes('"./bookmarklet/bookmarklet.txt"'));
+  assert.match(sw, /isShell = request\\.mode === "navigate".*bookmarklet/);
 });
 test("35 Media state is reset when the Android RTC engine releases its media resources", () => {
   const stopMedia = rtc.slice(rtc.indexOf("private fun stopMedia()"));
