@@ -512,6 +512,7 @@ function startRewindSegment() {
 }
 
 function startRewindCapture(track) {
+  if (document.hidden) return;
   const state = S.rewind;
   const sessionId = S.session || String(S.connectedAt || Date.now());
   if (!track || track.kind !== "video" || track.readyState !== "live") return;
@@ -686,10 +687,15 @@ function togglePttLock() {
     toast("先にAndroidへ接続してください。");
     return;
   }
-  S.pttLocked = !S.pttLocked;
+  if (S.youtubeAudio.sending) {
+    toast("YouTube音声送信中はPTTロックを使用できません。先に音声送信をOFFにしてください。");
+    return;
+  }
+  const nextLocked = !S.pttLocked;
+  if (!ptt(nextLocked)) return;
+  S.pttLocked = nextLocked;
   $("pttLock").textContent = S.pttLocked ? "🔒 送話ロック ON" : "送話ロック OFF";
   $("pttLock").classList.toggle("active", S.pttLocked);
-  ptt(S.pttLocked);
 }
 
 async function enableScreenWakeLock() {
