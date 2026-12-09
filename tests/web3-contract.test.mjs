@@ -151,7 +151,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 513/);
+  assert.match(androidBuild, /versionCode = 514/);
   assert.match(androidBuild, /versionName = "3\.8\.2"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -471,7 +471,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.2/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.3/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -494,7 +494,7 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA visible release branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.8.2");
+  assert.equal(release, "3.8.3");
   assert.equal(config.appVersion, "3.6.3"); // GAS API compatibility version, not the UI release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
@@ -556,8 +556,13 @@ test("APK QR sharing uses FileProvider and URI read permission", () => {
   assert.match(mainActivity, /Intent\.ACTION_SEND/);
   assert.match(read("../android/app/src/main/AndroidManifest.xml"), /androidx\.core\.content\.FileProvider/);
 });
-test("Scheduled monitoring uses separate wake-up alarms for start and end", () => {
-  assert.match(mainActivity, /MonitorScheduleAlarms\.schedule\(this, startAt, endAt\)/);
+test("Scheduled monitoring pre-starts its foreground service and registers separate wake-up alarms", () => {
+  assert.match(mainActivity, /action = MonitorService\.ACTION_SCHEDULE/);
+  assert.match(mainActivity, /ContextCompat\.startForegroundService\(this, scheduleIntent\)/);
+  assert.match(mainActivity, /savedStart == startAt && savedEnd == endAt/);
+  assert.match(mainActivity, /開始 .* formatScheduleTime\(scheduledAt\).*終了/);
+  assert.match(monitor, /MonitorScheduleAlarms\.schedule\(this, startAt, startAt \+ runSeconds \* 1000L\)/);
+  assert.match(monitor, /startMonitoringForeground\("監視予約中：開始時刻まで待機"\)/);
   assert.match(scheduleReceiver, /setAlarmClock/);
   assert.match(scheduleReceiver, /setExactAndAllowWhileIdle/);
   assert.match(scheduleReceiver, /ACTION_SCHEDULE_START/);
@@ -644,9 +649,9 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.6.3");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.8.2");
-  assert.match(workflow, /web3-pages-v3-8-2-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /cp -R preview-v3\.8\.2 dist\/preview-v3\.8\.2/);
+  assert.equal(JSON.parse(read("../package.json")).version, "3.8.3");
+  assert.match(workflow, /web3-pages-v3-8-3-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
@@ -654,26 +659,37 @@ test("Zoom pointer handling is attached to the video viewport", () => {
 });
 
 
-test("Live video overlay includes touch sliders and direct control buttons", () => {
-  const paneStart = html.indexOf('id="videoPane"');
-  const paneEnd = html.indexOf('</div>', html.indexOf('id="liveOverlay"', paneStart));
-  const pane = html.slice(paneStart, paneEnd);
-  for (const id of ["liveOverlay", "zoom", "fps", "receiveVolume", "livePtt", "liveTorch"]) {
+test("Live controls sit below the video in a touch-scrollable dock with explicit scroll buttons", () => {
+  const videoStart = html.indexOf('id="videoPane"');
+  const videoEnd = html.indexOf("</div>", html.indexOf("<footer>", videoStart));
+  const dockStart = html.indexOf('id="liveControlDock"');
+  assert.ok(videoStart >= 0 && videoEnd > videoStart && dockStart > videoEnd);
+  for (const id of ["liveOverlay", "liveControlDock", "liveControlsPrev", "liveControlsNext", "zoom", "fps", "receiveVolume", "livePtt", "liveTorch"]) {
     assert.match(html, new RegExp('id="' + id + '"'));
   }
-  assert.match(pane, /class="liveOverlay"/);
   assert.match(html, /id="fps" type="range" min="10" max="60"/);
   assert.match(app, /\$\("livePtt"\)\.addEventListener\("pointerdown"/);
   assert.match(app, /\$\("liveTorch"\)\.addEventListener\("click"/);
-  assert.match(read("../app.css"), /\.liveOverlayControls\{[^}]*overflow-x:auto/s);
+  assert.match(app, /function scrollLiveControls\(direction\)/);
+  assert.match(app, /strip\.scrollBy\(\{left:direction/);
+  assert.match(read("../app.css"), /\.liveOverlay\{[^}]*overflow-x:auto/s);
+  assert.match(read("../app.css"), /\.liveOverlay::-webkit-scrollbar\{height:/);
+  assert.match(read("../app.css"), /\.videoPane\.zoomActive #remoteVideo\{touch-action:none/);
+  assert.doesNotMatch(read("../app.css"), /\.videoPane\.zoomActive\{touch-action:none/);
 });
 
-test("FPS recovery calculates packet loss from the latest stats interval", () => {
+test("FPS stabilization uses decoded-frame deltas and also works in manual resolution modes", () => {
   assert.match(app, /videoPacketsReceived: packets/);
   assert.match(app, /videoPacketsLost: lost/);
+  assert.match(app, /videoFramesDecoded: framesDecoded/);
   assert.match(app, /const receivedDelta = previousStats \? Math\.max\(0, packets - previousStats\.videoPacketsReceived\)/);
   assert.match(app, /const lostDelta = previousStats \? Math\.max\(0, lost - previousStats\.videoPacketsLost\)/);
-  assert.match(app, /fps: 10, label: "低負荷 360p・10FPS"/);
+  assert.match(app, /const decodedDelta = previousStats \? Math\.max\(0, framesDecoded - previousStats\.videoFramesDecoded\)/);
+  assert.match(app, /function maybeAdaptQuality\(rttMs, lossPercent, measuredFps\)/);
+  assert.match(app, /measuredFps < Math\.max\(8, targetFps \* 0\.68\)/);
+  assert.doesNotMatch(app, /if \(selectedQuality !== "auto" && selectedMode !== "auto"\) return/);
+  assert.match(monitor, /FPS stabilization is independent from the resolution\/data-mode auto/);
+  assert.doesNotMatch(monitor, /if \(requestedQuality != "auto" && requestedDataMode != "auto"\) return/);
 });
 
 test("Exact schedules require permission and are restored after restart events", () => {
@@ -685,4 +701,33 @@ test("Exact schedules require permission and are restored after restart events",
   assert.match(mainActivity, /completePendingExactAlarmSchedule/);
   assert.match(read("../android/app/src/main/AndroidManifest.xml"), /SCHEDULE_EXACT_ALARM/);
   assert.match(read("../android/app/src/main/AndroidManifest.xml"), /RECEIVE_BOOT_COMPLETED/);
+});
+
+
+test("v3.8.3 starts the schedule service while the Activity is visible", () => {
+  const scheduleBlock = mainActivity.slice(
+    mainActivity.indexOf("private fun scheduleMonitoringAt"),
+    mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
+  );
+  assert.match(scheduleBlock, /hasExactAlarmPermission/);
+  assert.match(scheduleBlock, /action = MonitorService\.ACTION_SCHEDULE/);
+  assert.match(scheduleBlock, /ContextCompat\.startForegroundService\(this, scheduleIntent\)/);
+  assert.match(monitor, /if \(action == ACTION_SCHEDULE\) return scheduleMonitoring/);
+  assert.match(monitor, /startMonitoringForeground\("監視予約中：開始時刻まで待機"\)/);
+});
+
+test("FPS adapts under manual 720p settings while preserving the selected image quality", () => {
+  const start = monitor.indexOf("private fun applyAdaptiveQuality");
+  const end = monitor.indexOf("private fun applySettings", start);
+  const body = monitor.slice(start, end);
+  assert.match(body, /currentQuality = if \(autoQuality\) quality else requestedQuality/);
+  assert.match(body, /currentDataMode = if \(autoDataMode\) dataMode else requestedDataMode/);
+  assert.match(body, /currentFps = fps/);
+});
+
+test("Full-screen view includes the scrollable control dock", () => {
+  assert.match(html, /id="liveStage"/);
+  assert.match(app, /const stage=\$\("liveStage"\)/);
+  assert.match(app, /stage\.requestFullscreen\(\)/);
+  assert.match(read("../app.css"), /\.liveStage:fullscreen/);
 });
