@@ -97,11 +97,17 @@
     <details class="controlGroup">
       <summary>YouTubeをPWAで再生・Androidへ音声送信</summary>
       <p class="hint">iPadのPWA内にYouTube公式プレイヤーを表示します。動画を選択したあと、PWAから再生・一時停止できます。</p>
-      <button id="youtubeSearch" type="button" class="wide">YouTubeで動画を探す（別タブ）</button>
+      <label>YouTube検索
+        <input id="youtubeQuery" type="search" placeholder="動画名・チャンネル名を入力" autocomplete="off">
+      </label>
+      <button id="youtubeSearch" type="button" class="wide">YouTube検索結果を開く</button>
       <label>YouTubeの動画・再生リストURL
         <input id="youtubeUrl" type="url" inputmode="url" placeholder="https://youtu.be/xxxxxxxxxxx" autocomplete="url">
       </label>
-      <button id="youtubeLoad" type="button" class="wide">動画をPWAに読み込む</button>
+      <div class="youtubeActions">
+        <button id="youtubePaste" type="button">📋 共有URLを貼り付け</button>
+        <button id="youtubeLoad" type="button">動画をPWAに読み込む</button>
+      </div>
       <div class="youtubePlayerShell"><div id="youtubePlayer" aria-label="YouTube公式プレイヤー"></div></div>
       <div class="youtubeActions">
         <button id="youtubePlay" type="button" class="primary" disabled>▶ PWAで再生</button>
