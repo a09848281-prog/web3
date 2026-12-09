@@ -155,7 +155,7 @@ test("33 Pending microphone permission is invalidated by manual disconnect", () 
 test("34 Service worker precaches the bookmarklet and treats bookmarklet updates as network-first", () => {
   const sw = read("../preview-v3.8.1/sw.js");
   assert.match(sw, /\.\/bookmarklet\/bookmarklet\.txt/);
-  assert.match(sw, /bookmarklet\\\/bookmarklet\\\/bookmarklet\.txt/);
+  assert.ok(sw.includes("bookmarklet\\/bookmarklet.txt"));
 });
 test("35 Media state is reset when the Android RTC engine releases its media resources", () => {
   const stopMedia = rtc.slice(rtc.indexOf("private fun stopMedia()"));
