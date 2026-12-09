@@ -646,6 +646,13 @@ test("Web client and Pages artifact versions are v3.8.0", () => {
   assert.equal(config.appVersion, "3.8.0");
   assert.match(workflow, /web3-pages-v3-8-0/);
 });
+test("v3.8.0 preview APK is published only after web checks and Android build pass", () => {
+  assert.match(workflow, /publish-preview-apk:/);
+  assert.match(workflow, /needs: \[web-check, android-build\]/);
+  assert.match(workflow, /contents: write/);
+  assert.match(workflow, /v3\.8\.0-preview/);
+  assert.match(workflow, /gh release upload/);
+});
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointermove", moveViewerPan\)/);
