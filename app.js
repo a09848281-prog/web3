@@ -32,7 +32,7 @@ const S = {
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
   audioContext: null, remoteGain: null, remoteAudioSource: null, remoteAnalyser: null,
   flashAvailable: false,
-  rewind: { segments: [], recorder: null, track: null, active: false, timer: null, bytes: 0, selectedAt: 0, followLatest: true, objectUrl: "", sessionId: "", currentSegmentId: "", nextId: 1, segmentStarting: false, error: "" },
+  rewind: { segments: [], recorder: null, track: null, active: false, timer: null, bytes: 0, selectedAt: 0, followLatest: true, objectUrl: "", sessionId: "", currentSegmentId: "", nextId: 1, segmentStarting: false, seeking: false, error: "" },
   youtube: { player: null, playerPromise: null, apiPromise: null, ready: false, playerState: -1, selection: null, status: "YouTubeの共有URLを読み込んでください。" },
   youtubeAudio: { sending: false, stream: null, sender: null, originalTrack: null },
   audioMeterFrame: null, receiveVolume: 70, remoteAudioMuted: false,
@@ -373,7 +373,7 @@ function updateRewindUi() {
   const selected = S.rewind.followLatest ? bounds.latest : Math.max(bounds.oldest, Math.min(bounds.latest, S.rewind.selectedAt));
   S.rewind.selectedAt = selected;
   seek.min = "0"; seek.max = String(spanSeconds); seek.step = "1";
-  seek.value = String(Math.max(0, Math.min(spanSeconds, Math.round((selected - bounds.oldest) / 1000))));
+  if (!S.rewind.seeking) seek.value = String(Math.max(0, Math.min(spanSeconds, Math.round((selected - bounds.oldest) / 1000))));
   seek.disabled = false;
   buttons.forEach(id => { $(id).disabled = false; });
   const held = Math.max(0, Math.round((bounds.latest - bounds.oldest) / 1000));
@@ -565,7 +565,7 @@ function updateRewindPlaybackPosition() {
   const bounds = rewindTimelineBounds();
   if (!bounds) return;
   const span = Math.max(1, Math.floor((bounds.latest - bounds.oldest) / 1000));
-  $("rewindSeek").value = String(Math.max(0, Math.min(span, Math.round((S.rewind.selectedAt - bounds.oldest) / 1000))));
+  if (!S.rewind.seeking) $("rewindSeek").value = String(Math.max(0, Math.min(span, Math.round((S.rewind.selectedAt - bounds.oldest) / 1000))));
   $("rewindTime").textContent = new Date(S.rewind.selectedAt).toLocaleTimeString() + " / 再生位置";
 }
 
@@ -2979,6 +2979,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     updateRewindUi();
   });
   $("rewindSeek").addEventListener("input", event => {
+    S.rewind.seeking = true;
     const bounds = rewindTimelineBounds();
     if (!bounds) return;
     S.rewind.followLatest = false;
@@ -2986,6 +2987,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("rewindTime").textContent = new Date(S.rewind.selectedAt).toLocaleTimeString() + " / 選択中";
   });
   $("rewindSeek").addEventListener("change", () => {
+    S.rewind.seeking = false;
     if (S.rewind.selectedAt) showRewindAt(S.rewind.selectedAt, false);
   });
   $("rewindVideo").addEventListener("timeupdate", updateRewindPlaybackPosition);
