@@ -35,7 +35,7 @@ test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC contro
 });
 
 test("QR and numeric pairing support one-use configurable expiry including unlimited", () => {
-  assert.match(bookmarklet, /frame\.allow="camera; microphone/);
+  assert.match(bookmarklet, /frame\.allow\s*=\s*"camera; microphone/);
   assert.match(app, /claimPairQr/);
   assert.match(app, /window\.jsQR\(pixels\.data/);
   assert.match(html, /jsQR\.min\.js/);
@@ -150,7 +150,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 508/);
-  assert.match(androidBuild, /versionName = "3\.6\.1"/);
+  assert.match(androidBuild, /versionName = "3\.6\.2"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -383,13 +383,13 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.1/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.6\.2/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
   assert.match(app, /fetch\("\.\/bookmarklet\/bookmarklet\.txt"/);
   assert.match(bookmarklet, /別タブで開く/);
-  assert.match(bookmarklet, /frame\.allow="camera; microphone; autoplay; fullscreen; clipboard-write"/);
+  assert.match(bookmarklet, /frame\.allow\s*=\s*"camera; microphone; autoplay; fullscreen; clipboard-write"/);
 });
 
 
@@ -538,7 +538,7 @@ test("Bookmarklet source parses and has cleanup, mobile controls, and top-level 
   assert.match(bookmarklet, /Web3を再読み込み/);
   assert.match(bookmarklet, /最大化/);
   assert.match(bookmarklet, /pointerdown/);
-  assert.match(bookmarklet, /const link=document\.createElement\("a"\)/);
+  assert.match(bookmarklet, /const link\s*=\s*document\.createElement\("a"\)/);
   assert.doesNotMatch(bookmarklet, /window\.open\(appUrl/);
   assert.match(bookmarklet, /camera; microphone; autoplay; fullscreen; clipboard-write/);
 });
