@@ -32,7 +32,7 @@ const S = {
   adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
   audioContext: null, remoteGain: null, remoteAudioSource: null, remoteAnalyser: null,
   flashAvailable: false,
-  rewind: { segments: [], recorder: null, track: null, active: false, timer: null, bytes: 0, selectedAt: 0, followLatest: true, objectUrl: "", sessionId: "", currentSegmentId: "", nextId: 1, segmentStarting: false },
+  rewind: { segments: [], recorder: null, track: null, active: false, timer: null, bytes: 0, selectedAt: 0, followLatest: true, objectUrl: "", sessionId: "", currentSegmentId: "", nextId: 1, segmentStarting: false, error: "" },
   youtube: { player: null, playerPromise: null, apiPromise: null, ready: false, playerState: -1, selection: null, status: "YouTubeの共有URLを読み込んでください。" },
   youtubeAudio: { sending: false, stream: null, sender: null, originalTrack: null },
   audioMeterFrame: null, receiveVolume: 70, remoteAudioMuted: false,
@@ -362,7 +362,9 @@ function updateRewindUi() {
   if (!bounds) {
     seek.min = "0"; seek.max = "0"; seek.value = "0"; seek.disabled = true;
     buttons.forEach(id => { $(id).disabled = true; });
-    $("rewindStatus").textContent = S.pc ? "動画履歴を記録中です。最初の10秒区間が完成すると再生できます。" : "動画履歴はありません。";
+    $("rewindStatus").textContent = S.rewind.error || (typeof MediaRecorder === "undefined"
+      ? "このブラウザーは動画巻き戻し録画に対応していません。"
+      : (S.pc ? "動画履歴を記録中です。最初の10秒区間が完成すると再生できます。" : "動画履歴はありません。"));
     $("rewindTime").textContent = "録画待機中";
     video.classList.add("hidden");
     return;
@@ -376,7 +378,7 @@ function updateRewindUi() {
   buttons.forEach(id => { $(id).disabled = false; });
   const held = Math.max(0, Math.round((bounds.latest - bounds.oldest) / 1000));
   const ago = Math.max(0, Math.round((Date.now() - bounds.latest) / 1000));
-  $("rewindStatus").textContent = "実動画 " + held + "秒保持 / " + (S.rewind.bytes / 1048576).toFixed(1) + "MiB / 最新区間から約" + ago + "秒";
+  $("rewindStatus").textContent = "実動画 " + held + "秒保持 / " + (S.rewind.bytes / 1048576).toFixed(1) + "MiB / 最新区間から約" + ago + "秒" + (S.rewind.error ? " / " + S.rewind.error : "");
   $("rewindTime").textContent = new Date(selected).toLocaleTimeString() + " / ライブから約" + Math.max(0, Math.round((Date.now() - selected) / 1000)) + "秒前";
   video.classList.remove("hidden");
 }
@@ -432,7 +434,8 @@ function startRewindSegment() {
   if (state.recorder && state.recorder.state === "recording") return;
   if (typeof MediaRecorder === "undefined") {
     state.active = false;
-    $("rewindStatus").textContent = "このブラウザーは動画録画に対応していません。";
+    state.error = "このブラウザーは動画録画に対応していません。";
+    $("rewindStatus").textContent = state.error;
     return;
   }
   state.segmentStarting = true;
@@ -451,10 +454,11 @@ function startRewindSegment() {
     recorder.ondataavailable = event => { if (event.data?.size > 0) chunks.push(event.data); };
     recorder.onerror = event => {
       console.warn("Rewind MediaRecorder error", event.error || event);
+      state.error = "動画録画エラーが発生しました。";
       state.active = false;
       if (state.timer) clearTimeout(state.timer);
       state.timer = null;
-      $("rewindStatus").textContent = "動画履歴の記録エラー。再接続後に再試行してください。";
+      $("rewindStatus").textContent = state.error + " 再接続後に再試行してください。";
     };
     recorder.onstop = () => {
       if (state.recorder === recorder) {
@@ -469,6 +473,7 @@ function startRewindSegment() {
           segment.blob = blob;
           state.segments.push(segment);
           state.bytes += blob.size;
+          state.error = "";
           pruneRewindSegments();
           if (state.followLatest) {
             showRewindAt(segment.endedAt, false);
@@ -476,7 +481,8 @@ function startRewindSegment() {
           }
           updateRewindUi();
         } else if (blob.size > REWIND_MAX_BYTES) {
-          $("rewindStatus").textContent = "動画区間が容量上限を超えたため破棄しました。画質を下げてください。";
+          state.error = "動画区間が容量上限を超えたため破棄しました。";
+          updateRewindUi();
         }
       }
       if (state.active && sessionId === state.sessionId && state.track?.readyState === "live" && S.pc) startRewindSegment();
@@ -493,7 +499,8 @@ function startRewindSegment() {
     state.segmentStarting = false;
     state.active = false;
     state.recorder = null;
-    $("rewindStatus").textContent = "動画履歴を開始できません: " + (error.message || "MediaRecorder error");
+    state.error = "動画履歴を開始できません: " + (error.message || "MediaRecorder error");
+    $("rewindStatus").textContent = state.error;
     console.warn("Could not start rewind recorder", error);
   }
 }
@@ -507,6 +514,7 @@ function startRewindCapture(track) {
     state.segments = [];
     state.bytes = 0;
     state.selectedAt = 0;
+    state.error = "";
     state.currentSegmentId = "";
     releaseRewindObjectUrl();
   }
