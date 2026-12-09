@@ -415,9 +415,64 @@ test("Android does not rotate a still-valid pairing code before its configured T
 });
 
 
-test("Forced network-change recovery replaces an older long retry timer", () => {
-  assert.match(app, /network-change notification must supersede an older, slower backoff timer/);
-  assert.match(app, /if\(S\.reconnectTimer\)\{\s*if\(!forceReconnect\)return;\s*clearTimeout\(S\.reconnectTimer\);\s*S\.reconnectTimer=null;/);
+test("Forced network-change recovery does not postpone an already sooner retry", () => {
+  assert.match(app, /S\.reconnectDueAt/);
+  assert.match(app, /if \(!forceReconnect \|\| \(S\.reconnectDueAt && S\.reconnectDueAt <= dueAt\)\) return/);
+  assert.match(app, /requestedWait = initialWait === null/);
+});
+
+test("First-time WebRTC failures and unanswered offers enter automatic recovery", () => {
+  assert.match(app, /autoReconnectEnabled: false/);
+  assert.match(app, /S\.autoReconnectEnabled = true/);
+  assert.match(app, /S\.handshakeTimer = setTimeout/);
+  assert.match(app, /}, 30000\)/);
+  assert.match(app, /if \(S\.autoReconnectEnabled && !S\.manualDisconnect\) scheduleReconnect\(null, false\)/);
+  assert.match(app, /\["failed", "disconnected", "closed"\]\.includes\(state\)/);
+});
+
+test("Manual disconnect and blocked controllers stop automatic reconnect", () => {
+  assert.match(app, /S\.autoReconnectEnabled = false/);
+  assert.match(app, /message\.messageType === "blocked"[\s\S]{0,220}S\.manualDisconnect = true/);
+  assert.match(app, /if \(automatic && \(!S\.autoReconnectEnabled \|\| S\.manualDisconnect\)\) return false/);
+});
+
+test("Automatic recovery avoids waiting for a best-effort hangup on a broken network", () => {
+  assert.match(app, /if \(S\.pc\) await disconnect\(false, automatic, !automatic\)/);
+});
+
+test("PWA viewer frame is aspect-ratio based and keeps the entire video visible", () => {
+  const css = read("../app.css");
+  assert.match(css, /aspect-ratio:16\/9!important/);
+  assert.match(css, /object-fit:contain!important/);
+  assert.match(css, /max-height:min\(72dvh,760px\)/);
+  assert.match(css, /@media\(max-width:760px\)/);
+});
+
+test("Android releases individual failed RTC sessions from viewer bookkeeping", () => {
+  assert.match(rtc, /onConnectionState\(sessionId, "SESSION_FAILED"\)/);
+  assert.match(monitor, /"SESSION_FAILED" -> scope\.launch/);
+  assert.match(monitor, /closeRtcViewerSession\(sessionId\)/);
+});
+
+test("Android network recovery compares the active route and frees old RTC peers", () => {
+  assert.match(monitor, /manager\.activeNetwork/);
+  assert.match(monitor, /links\?\.linkAddresses/);
+  assert.match(monitor, /networkRecoveryJob/);
+  assert.match(monitor, /delay\(650L\)[\s\S]{0,300}closeRtcViewerSession/);
+});
+
+test("Android pairing card adapts its QR layout to narrow screens", () => {
+  assert.match(mainActivity, /screenWidthDp < 390/);
+  assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.6\.2/);
+});
+
+test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
+  assert.match(bookmarklet, /data-remote-camera-web3/);
+  assert.match(bookmarklet, /orientationchange/);
+  assert.match(bookmarklet, /const viewport = \(\) =>/);
+  assert.match(bookmarklet, /maxWidth: Math\.max\(1, initial\.width - 8\)/);
+  assert.match(bookmarklet, /frame\.removeEventListener\("load", onFrameLoad\)/);
 });
 
 
