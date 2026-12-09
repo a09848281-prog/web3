@@ -474,6 +474,7 @@ test("Android pairing card adapts its QR layout to narrow screens", () => {
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
   assert.match(bookmarklet, /data-remote-camera-web3/);
+  assert.match(bookmarklet, /getElementById\("rc-web3-overlay"\)/);
   assert.match(bookmarklet, /orientationchange/);
   assert.match(bookmarklet, /const viewport = \(\) =>/);
   assert.match(bookmarklet, /maxWidth: Math\.max\(1, initial\.width - 8\)/);
