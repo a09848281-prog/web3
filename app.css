@@ -323,3 +323,42 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .viewerCapacity{margin:10px 0 8px;padding:10px 12px;border:1px solid #dbe6f5;border-radius:10px;background:linear-gradient(100deg,#f0f6ff,#f6f1ff);color:#36527c;font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
 .viewerCapacity.full{border-color:#f0d39d;background:#fff7e7;color:#85560d}
 .viewerCapacity.blocked{border-color:#efc4ca;background:#fff0f2;color:#a12c42}
+
+/* Web3 3.6.2: responsive live-view frame; preserve the whole camera image. */
+.view{min-height:0!important;align-self:start}
+.videoPane{
+  flex:0 0 auto!important;
+  width:100%;
+  height:auto!important;
+  min-height:0!important;
+  max-height:min(72dvh,760px);
+  aspect-ratio:16/9!important;
+  border-radius:16px;
+}
+.videoPane video,.videoPane #remoteVideo{
+  display:block;
+  width:100%!important;
+  height:100%!important;
+  max-width:100%!important;
+  max-height:100%!important;
+  object-fit:contain!important;
+  object-position:center center;
+}
+@media(max-width:1050px){
+  .videoPane{max-height:min(66dvh,680px);min-height:0!important}
+}
+@media(max-width:760px){
+  .app{align-items:stretch}
+  .view{min-height:0!important}
+  .videoPane{max-height:min(60dvh,560px);min-height:0!important;border-radius:12px}
+}
+@media(max-width:550px){
+  .videoPane{max-height:min(56dvh,420px);min-height:0!important}
+  .viewhead h2{font-size:19px}
+}
+@media(max-height:520px) and (min-width:761px){
+  .videoPane{max-height:calc(100dvh - 185px)}
+}
+@supports not (height:100dvh){
+  .videoPane{max-height:72vh}
+}
