@@ -969,5 +969,5 @@ test("Android standby decision uses active PeerConnections rather than delayed v
   assert.match(monitor, /val engine = rtc\s*if \(engine != null\) engine\.closeSession\(sessionId\)/);
   assert.match(monitor, /val viewersRemain = engine\?\.hasPeers\(\) == true/);
   assert.match(monitor, /prefs\.edit\(\)\.putBoolean\("viewerConnected", viewersRemain\)/);
-  assert.match(monitor, /if \(!viewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
+  assert.match(monitor, /if \(noViewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
 });
