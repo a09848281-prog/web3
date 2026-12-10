@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.8.3
+ * Remote Camera GAS API v3.9.0
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
@@ -31,7 +31,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.8.3";
+  const version = "3.9.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -947,12 +947,14 @@ function ablyToken_(r) {
     clientId = "camera-" + deviceId;
     capability[namespace + ":from-controller"] = ["subscribe"];
     capability[namespace + ":to-controller:*"] = ["publish"];
+    capability[namespace + ":status"] = ["publish"];
   } else {
     const controller = authController_({ deviceId: deviceId, controllerToken: String(r.controllerToken || "") });
     if (!controller.controllerId) throw Error("このペアリング情報は新しいQR方式に対応していません。Androidでコードを再発行してください。");
     clientId = "controller-" + controller.controllerId;
     capability[namespace + ":from-controller"] = ["publish"];
     capability[namespace + ":to-controller:" + controller.controllerId] = ["subscribe"];
+    capability[namespace + ":status"] = ["subscribe"];
   }
   const keyParts = ablyApiKeyParts_();
   const keyName = keyParts.keyName;
