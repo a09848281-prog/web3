@@ -271,7 +271,22 @@ async function prepareNextHistoryClip() {
   }
   const active = currentHistoryVideo();
   const preload = otherHistoryVideo(active);
-  if (S.historyPreloadedIndex === nextIndex && preload.src) return preload.readyState >= 2;
+  if (S.historyPreloadedIndex === nextIndex && preload.src) {
+    if (preload.readyState >= 2) return true;
+    return new Promise(resolve => {
+      let finished = false;
+      const done = ready => {
+        if (finished) return;
+        finished = true;
+        preload.oncanplay = null;
+        preload.onerror = null;
+        resolve(ready);
+      };
+      preload.oncanplay = () => done(true);
+      preload.onerror = () => done(false);
+      setTimeout(() => done(preload.readyState >= 2), 2500);
+    });
+  }
   clearHistoryPreload();
   const row = rows[nextIndex];
   S.historyPreloadUrl = URL.createObjectURL(row.blob);
@@ -314,8 +329,15 @@ function bindHistoryPlayback(video, index) {
 }
 async function advanceHistoryPlayback(video, index) {
   if (currentHistoryVideo() !== video || S.historyPlaybackIndex !== index) return;
-  const rows = S.historySegments || [];
+  let rows = S.historySegments || [];
   const nextIndex = index + 1;
+  if (nextIndex >= rows.length && S.historyBuffer?.active) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && S.historySegments.length <= nextIndex && S.historyBuffer?.active) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    rows = S.historySegments || [];
+  }
   if (nextIndex >= rows.length) {
     $("historyStatus").textContent = "保存済み履歴の最後です。新しい映像が保存されると続きが追加されます。";
     return;
@@ -328,6 +350,7 @@ async function advanceHistoryPlayback(video, index) {
     playHistoryAt(rows[nextIndex].startMs, true);
     return;
   }
+
   const oldUrl = S.historyPlaybackUrl;
   video.pause();
   video.onended = null;
@@ -369,7 +392,15 @@ function updateHistoryPanel() {
   const seconds = Math.max(0, Math.floor((last.endMs - first.startMs) / 1000));
   const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map(v => String(v).padStart(2, "0")).join(":");
   const size = rows.reduce((n, row) => n + (row.sizeBytes || row.blob.size || 0), 0);
-  $("historyStatus").textContent = (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") + " / 保存範囲 " + time + " / " + bytesText(size) + "（最大1時間・このWeb端末内）";
+  const gapCount = rows.slice(1).filter((row, index) =>
+    Number(row.startMs) - Number(rows[index].endMs) > 1500
+  ).length;
+  $("historyStatus").textContent = (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") +
+    " / 保存範囲 " + time + " / " + rows.length + "区間 / " + bytesText(size) +
+    (gapCount ? " / 保存空白 " + gapCount + "箇所" : " / 連続保存") + "（最大1時間・このWeb端末内）";
+  if (S.historyPlaybackIndex >= 0) {
+    prepareNextHistoryClip().catch(error => console.warn("Could not preload next history clip", error));
+  }
 }
 async function loadHistorySegments(deviceId = S.device?.deviceId) {
   if (!deviceId || !window.RemoteCameraHistoryBuffer) return [];
