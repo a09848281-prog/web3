@@ -353,6 +353,19 @@ class MonitorService : Service() {
         pollJob = null
         locationJob?.cancel()
         locationJob = null
+        // Send an explicit stop reason to every active viewer before closing
+        // Ably. This prevents the viewer interpreting an intentional service
+        // stop as a transient ICE failure and starting an automatic retry loop.
+        sessionReplyChannels.toMap().forEach { (sessionId, replyChannel) ->
+            try {
+                ablySignal?.publish(
+                    replyChannel, sessionId, "hangup",
+                    JSONObject().put("reason", "android_stopped")
+                )
+            } catch (error: Exception) {
+                Log.w("RemoteCameraService", "Could not notify viewer about Android stop", error)
+            }
+        }
         rtc?.dispose()
         rtc = null
         releaseMotionMonitorCamera()
