@@ -3,10 +3,16 @@ package jp.a09848281.remotecamera
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -19,8 +25,12 @@ import org.webrtc.audio.AudioDeviceModule
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
 import kotlin.math.atan
+import kotlin.math.abs
 
 class RtcEngine(
     private val context: Context,
@@ -81,6 +91,7 @@ class RtcEngine(
     private var captureHeight = 720
     private var captureFps = 24
     @Volatile private var cameraEnabled = true
+    @Volatile private var torchEnabled = false
     @Volatile private var microphoneEnabled = true
     @Volatile private var iceServerConfig = JSONArray()
 
@@ -323,6 +334,12 @@ class RtcEngine(
                         if (disposed.get() || !cameraEnabled || peers.isEmpty() || videoSource == null || helper == null) {
                             false
                         } else {
+                            if (torchEnabled) {
+                                try { setTorchEnabled(false) } catch (torchError: Exception) {
+                                    Log.w("RemoteCameraRTC", "Could not switch off torch before camera recovery", torchError)
+                                }
+                                torchEnabled = false
+                            }
                             val previous = capturer
                             capturer = null
                             try { previous?.stopCapture() } catch (error: Exception) {
@@ -688,11 +705,148 @@ class RtcEngine(
     @Synchronized fun isCameraEnabled(): Boolean = cameraEnabled
     @Synchronized fun isMicrophoneEnabled(): Boolean = microphoneEnabled
 
+
+    /**
+     * Controls the LED through the currently running WebRTC Camera2 capture session.
+     * A separate CameraManager.setTorchMode() call can fail with CAMERA_IN_USE while
+     * WebRTC owns the camera; this updates the current repeating request instead.
+     */
+    @Synchronized
+    fun setTorchEnabled(enabled: Boolean): String {
+        if (torchEnabled == enabled) return if (enabled) "ライトはONです。" else "ライトはOFFです。"
+        if (!enabled && capturer == null) {
+            torchEnabled = false
+            return "ライトはOFFです。"
+        }
+        check(cameraEnabled) { "カメラ映像をONにしてからライトを操作してください。" }
+        check(!frontCamera) { "ライトは背面カメラでのみ使用できます。" }
+
+        val activeCapturer = capturer ?: error("先にカメラ映像を開始してください。")
+        check(activeCapturer is Camera2Capturer) {
+            "このカメラ方式では撮影中のライト制御に対応していません。"
+        }
+        val cameraSession = readCameraField(activeCapturer, "currentSession")
+            ?: if (!enabled) {
+                torchEnabled = false
+                return "ライトはOFFです。"
+            } else {
+                error("カメラの準備中です。映像が表示されてからライトを操作してください。")
+            }
+
+        val cameraDevice = readCameraField(cameraSession, "cameraDevice") as? CameraDevice
+            ?: error("撮影中のカメラデバイスを取得できません。")
+        val captureSession = readCameraField(cameraSession, "captureSession") as? CameraCaptureSession
+            ?: error("撮影セッションが準備できていません。")
+        val cameraSurface = readCameraField(cameraSession, "surface") as? Surface
+            ?: error("カメラ映像の出力先を取得できません。")
+        val cameraHandler = readCameraField(cameraSession, "cameraThreadHandler") as? Handler
+            ?: error("カメラ制御スレッドを取得できません。")
+        val characteristics = readCameraField(cameraSession, "cameraCharacteristics") as? CameraCharacteristics
+            ?: (context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+                .getCameraCharacteristics(selectedCameraId)
+
+        check(characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
+            "ライトは背面カメラでのみ使用できます。"
+        }
+        check(characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) {
+            "選択中の背面カメラにはライトがありません。"
+        }
+
+        val availableFpsRanges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val fpsRange = availableFpsRanges
+            ?.filter { captureFps in it.lower..it.upper }
+            ?.minByOrNull { abs(it.upper - captureFps) + abs(it.lower - captureFps) }
+            ?: availableFpsRanges?.minByOrNull { abs(it.upper - captureFps) }
+
+        val completed = CountDownLatch(1)
+        val failure = AtomicReference<Exception?>(null)
+        val updateRequest = Runnable {
+            try {
+                val builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                builder.addTarget(cameraSurface)
+                if (fpsRange != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                // Manual FLASH_MODE requires AE ON or OFF; ON preserves normal auto exposure.
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+
+                val focusModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+                if (focusModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                }
+                val opticalModes =
+                    characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()
+                val videoModes =
+                    characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: intArrayOf()
+                if (opticalModes.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
+                    builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                    builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                } else if (videoModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)) {
+                    builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                    builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                }
+
+                builder.set(
+                    CaptureRequest.FLASH_MODE,
+                    if (enabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+                )
+                captureSession.setRepeatingRequest(
+                    builder.build(),
+                    object : CameraCaptureSession.CaptureCallback() {},
+                    cameraHandler
+                )
+            } catch (error: Exception) {
+                failure.set(error)
+            } finally {
+                completed.countDown()
+            }
+        }
+
+        if (Looper.myLooper() == cameraHandler.looper) {
+            updateRequest.run()
+        } else {
+            check(cameraHandler.post(updateRequest)) { "カメラ制御スレッドが停止しています。" }
+            check(completed.await(3, TimeUnit.SECONDS)) { "ライト制御がタイムアウトしました。" }
+        }
+        failure.get()?.let { error ->
+            throw IllegalStateException(
+                if (enabled) "カメラ撮影中のライトONに失敗しました: ${error.message}"
+                else "ライトOFFに失敗しました: ${error.message}",
+                error
+            )
+        }
+        torchEnabled = enabled
+        val message = if (enabled) "ライトをONにしました。" else "ライトをOFFにしました。"
+        onState(message)
+        return message
+    }
+
+    @Synchronized
+    fun isTorchEnabled(): Boolean = torchEnabled
+
+    private fun readCameraField(target: Any, name: String): Any? {
+        var type: Class<*>? = target.javaClass
+        while (type != null) {
+            val field = try { type.getDeclaredField(name) } catch (_: NoSuchFieldException) { null }
+            if (field != null) {
+                field.isAccessible = true
+                return field.get(target)
+            }
+            type = type.superclass
+        }
+        throw IllegalStateException("WebRTCカメラセッションの情報を取得できません: $name")
+    }
+
     @Synchronized
     fun setCameraEnabled(enabled: Boolean): String {
         val camera = capturer ?: error("Androidカメラが起動していません。")
         val track = videoTrack ?: error("映像トラックがありません。")
         if (cameraEnabled == enabled) return if (enabled) "AndroidカメラはONです。" else "AndroidカメラはOFFです。"
+        if (!enabled && torchEnabled) {
+            try { setTorchEnabled(false) } catch (error: Exception) {
+                Log.w("RemoteCameraRTC", "Torch will be released with the camera stream", error)
+                torchEnabled = false
+            }
+        }
         if (enabled) {
             val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
             camera.startCapture(profile.width, profile.height, profile.fps)
@@ -746,6 +900,7 @@ class RtcEngine(
     fun switchCamera(facing: String) {
         check(cameraEnabled) { "先にAndroidカメラをONにしてください。" }
         val camera = capturer ?: return
+        if (torchEnabled) setTorchEnabled(false)
         val wantFront = facing == "front"
         if (wantFront == frontCamera) return
         camera.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
@@ -766,6 +921,7 @@ class RtcEngine(
         val option = all.firstOrNull { it.id == cameraId }
             ?: error("この端末では選択したカメラを利用できません。")
         if (cameraId == selectedCameraId) return
+        if (torchEnabled) setTorchEnabled(false)
         val oldCapturer = capturer ?: error("カメラが起動していません。")
         val currentHelper = helper ?: error("カメラ初期化情報がありません。")
         val currentSource = videoSource ?: error("映像ソースがありません。")
@@ -806,6 +962,7 @@ class RtcEngine(
         val profile = profileFor(currentQuality, currentDataMode, currentFps, selectedCameraId)
         val camera = capturer
         if (camera != null && (profile.width != captureWidth || profile.height != captureHeight || profile.fps != captureFps)) {
+            if (cameraEnabled && torchEnabled) setTorchEnabled(false)
             if (!cameraEnabled) {
                 captureWidth = profile.width
                 captureHeight = profile.height
@@ -854,6 +1011,12 @@ class RtcEngine(
 
     @Synchronized
     private fun stopMedia() {
+        if (torchEnabled) {
+            try { setTorchEnabled(false) } catch (error: Exception) {
+                Log.w("RemoteCameraRTC", "Camera teardown will release the torch", error)
+            }
+            torchEnabled = false
+        }
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
         capturer = null
