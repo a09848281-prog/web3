@@ -41,7 +41,7 @@ const S = {
   manualDisconnect: false, reconnectResetTimer: null,
   cameraStreamEnabled: true, microphoneStreamEnabled: true,
   deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null,
-  ablyStatusChannel: null,
+  statusChannelReady: false, statusSubscribedAt: 0, ablyStatusChannel: null,
   historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
   settingsSaveQueue: Promise.resolve()
 };
@@ -373,7 +373,11 @@ function startDeviceStatusWatchdog() {
   if (S.deviceStatusTimer) clearInterval(S.deviceStatusTimer);
   S.deviceStatusTimer = setInterval(() => {
     if (!S.device) { setDeviceOnlineState("unknown"); return; }
-    const reference = S.lastDeviceHeartbeatAt || S.deviceSelectedAt;
+    if (!S.statusChannelReady) {
+      setDeviceOnlineState("unknown");
+      return;
+    }
+    const reference = S.lastDeviceHeartbeatAt || S.statusSubscribedAt || S.deviceSelectedAt;
     if (reference && Date.now() - reference > 35000) setDeviceOnlineState("offline");
   }, 5000);
 }
@@ -1103,12 +1107,23 @@ async function ensureAblyInternal(device) {
           toast("シグナリング処理に失敗しました: " + error.message);
         });
       });
-      await S.ablyStatusChannel.subscribe("status", message => handleDeviceStatus(message.data));
+      try {
+        await S.ablyStatusChannel.subscribe("status", message => handleDeviceStatus(message.data));
+        S.statusChannelReady = true;
+        S.statusSubscribedAt = Date.now();
+      } catch (statusError) {
+        // Older GAS deployments may not grant the status-only capability yet.
+        // Preserve RTC signalling and show presence as unknown until GAS is updated.
+        S.statusChannelReady = false;
+        S.statusSubscribedAt = 0;
+        console.warn("Device presence is unavailable; deploy GAS v3.9.0 to enable it", statusError);
+      }
       S.ablySubscribed = true;
     } catch (error) {
       try { S.ably.close(); } catch (_) {}
       S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null;
       S.ablyReceiveChannel = null; S.ablyStatusChannel = null; S.ablySubscribed = false;
+      S.statusChannelReady = false; S.statusSubscribedAt = 0;
       throw error;
     }
   }
@@ -1443,7 +1458,9 @@ function selectDevice(device) {
   }
   S.device = device;
   if (previousId !== device.deviceId) {
-    S.lastDeviceHeartbeatAt = 0; S.deviceSelectedAt = Date.now(); setDeviceOnlineState("unknown");
+    S.lastDeviceHeartbeatAt = 0; S.deviceSelectedAt = Date.now();
+    S.statusChannelReady = false; S.statusSubscribedAt = 0;
+    setDeviceOnlineState("unknown");
     S.cameraStreamEnabled = true; S.microphoneStreamEnabled = true;
     S.history = [];
     S.lastLocation = null;
@@ -1499,7 +1516,9 @@ function refreshDeviceList() {
     if (S.deviceStatusTimer) clearInterval(S.deviceStatusTimer);
     S.deviceStatusTimer = null;
     stopHistoryBuffer().catch(() => {}); closeHistoryPlayback();
-    S.device = null; S.lastDeviceHeartbeatAt = 0; setDeviceOnlineState("unknown");
+    S.device = null; S.lastDeviceHeartbeatAt = 0;
+    S.statusChannelReady = false; S.statusSubscribedAt = 0;
+    setDeviceOnlineState("unknown");
     S.deviceTelemetry = null;
     S.deviceDiagnostics = null;
     S.history = [];
