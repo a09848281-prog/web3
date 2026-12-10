@@ -153,7 +153,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 515/);
-  assert.match(androidBuild, /versionName = "3\.8\.3"/);
+  assert.match(androidBuild, /versionName = "3\.9\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -243,11 +243,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 });
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
-  assert.match(gas, /const version = "3\.8\.3"/);
+  assert.match(gas, /const version = "3\.9\.0"/);
   assert.equal(config.appVersion, "3.9.0");
 });
 
-test("Public client config is v3.8.3 STUN-only and contains no credentials", () => {
+test("Public client config is v3.9.0 STUN-only and contains no credentials", () => {
   assert.equal(config.appVersion, "3.9.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
@@ -386,7 +386,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.8\.3/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.9\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -472,7 +472,7 @@ test("Android network recovery compares the active route and frees old RTC peers
 test("Android pairing card adapts its QR layout to narrow screens", () => {
   assert.match(mainActivity, /screenWidthDp < 390/);
   assert.match(mainActivity, /orientation = if \(compactLayout\) LinearLayout\.VERTICAL else LinearLayout\.HORIZONTAL/);
-  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.8\.3/);
+  assert.match(mainActivity, /P2P MONITORING  ·  WEB3 3\.9\.0/);
 });
 
 test("Bookmarklet clamps to tiny viewports, handles orientation changes and avoids host ID collisions", () => {
@@ -653,7 +653,7 @@ test("GAS API compatibility and web release versions are tracked separately", ()
   assert.equal(config.appVersion, "3.9.0");
   assert.equal(JSON.parse(read("../package.json")).version, "3.9.0");
   assert.match(workflow, /web3-pages-v3-8-3-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
+  assert.match(workflow, /cp -R preview-v3\.9\.0 dist\/preview-v3\.9\.0/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
   assert.match(app, /\$\("videoPane"\)\.addEventListener\("pointerdown", beginViewerPan\)/);
@@ -721,7 +721,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.8.3 starts the schedule service while the Activity is visible", () => {
+test("v3.9.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
