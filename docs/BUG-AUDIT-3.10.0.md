@@ -6,7 +6,7 @@
 
 ## コードから確認して修正した主な問題
 
-1. **APK待機停止後にWeb側のRTC切断イベントが再接続を予約できる問題**：offline通知を受信するとタイマーを解除し、PeerConnectionを片付け、online通知が戻るまで自動再試行を抑止するようにしました。
+1. **APK待機停止後にWeb側のRTC切断イベントが再接続を予約できる問題**：Android停止時に各Viewerへ `hangup`（`reason: android_stopped`）を先に送り、続くoffline通知でもタイマーを解除し、PeerConnectionを片付け、online通知が戻るまで自動再試行を抑止するようにしました。
 2. **オフライン中の再接続ループ**：自動接続開始前と再接続予約時の両方でoffline状態を確認します。
 3. **音声レベル計の更新過多**：requestAnimationFrameによる約60Hz更新をやめ、200ms間隔の約5Hzにしました。
 4. **通常表示時のGPUレイヤー常時確保**：ズームしていない時はvideoのtransformを解除し、ズーム中だけwill-changeを有効にしました。
