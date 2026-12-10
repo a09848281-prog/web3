@@ -657,10 +657,12 @@ class MonitorService : Service() {
 
     private fun closeRtcViewerSession(sessionId: String) {
         lastViewerHeartbeatAtMs.remove(sessionId)
+        var noViewersRemain = false
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
             sessionViewerNames.remove(sessionId)
             val viewersRemain = sessionViewerNames.isNotEmpty()
+            noViewersRemain = !viewersRemain
             prefs.edit().putBoolean("viewerConnected", viewersRemain).apply()
             if (!viewersRemain) broadcastCode("", prefs.getString("deviceId", "") ?: "")
             val engine = rtc ?: return
@@ -675,6 +677,7 @@ class MonitorService : Service() {
         }
         // Re-open the low-resolution motion sampler only after WebRTC has released the camera.
         syncMotionMonitorCamera()
+        if (noViewersRemain) notifyState("Web端末なし・監視待機中")
     }
 
     private fun publishAblyErrorAndClear(sessionId: String, reason: String) {
