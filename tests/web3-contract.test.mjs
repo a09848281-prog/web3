@@ -652,7 +652,7 @@ test("Rejected video sender parameters produce visible state", () => {
 test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.9.0");
   assert.equal(JSON.parse(read("../package.json")).version, "3.9.0");
-  assert.match(workflow, /web3-pages-v3-8-3-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /web3-pages-v3-9-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
