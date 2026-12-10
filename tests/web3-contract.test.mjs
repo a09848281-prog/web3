@@ -859,3 +859,13 @@ test("Web and Android receive multiple public STUN endpoints without enabling TU
   assert.equal(config.networkMode, "stun-only");
   assert.doesNotMatch(gas, /turns?:/i);
 });
+
+test("Trickle ICE candidates are serialized in callback order on Web and Android", () => {
+  assert.match(app, /let icePublishChain = Promise\.resolve\(\)/);
+  assert.match(app, /queueLocalIceCandidate\(candidate\)/);
+  assert.match(rtc, /outgoingIceQueues/);
+  assert.match(rtc, /Channel<JSONObject>\(Channel\.UNLIMITED\)/);
+  assert.match(rtc, /outgoingIceQueue\.trySend\(value\)/);
+  assert.match(rtc, /for \(candidate in outgoingIceQueue\)/);
+  assert.match(rtc, /outgoingIceQueues\.remove\(sessionId\)\?\.close\(\)/);
+});
