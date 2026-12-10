@@ -39,6 +39,7 @@ class AblySignalClient(
     @Volatile private var inputChannel: Channel? = null
     @Volatile private var listener: ChannelBase.MessageListener? = null
     @Volatile private var terminalFailure = false
+    @Volatile private var statusChannel: Channel? = null
     private val outputChannels = ConcurrentHashMap<String, Channel>()
 
     @Synchronized
@@ -75,6 +76,8 @@ class AblySignalClient(
         val inbox = client.channels.get(channelName)
             ?: throw IllegalStateException("Ablyチャンネルを作成できません。")
         inputChannel = inbox
+        statusChannel = client.channels.get("camera:$deviceId:status")
+            ?: throw IllegalStateException("Ably端末状態チャンネルを作成できません。")
 
         val messageListener = ChannelBase.MessageListener { message: Message ->
             try {
@@ -110,6 +113,24 @@ class AblySignalClient(
 
     fun isTerminalFailure(): Boolean = terminalFailure
 
+    /** Publish a short-lived online heartbeat to paired viewers. */
+    fun publishDeviceStatus(online: Boolean) {
+        if (closed.get()) return
+        val channel = statusChannel ?: throw IllegalStateException("Ably端末状態チャンネルがありません。")
+        val now = System.currentTimeMillis()
+        val envelope = JSONObject()
+            .put("protocolVersion", PROTOCOL_VERSION)
+            .put("messageId", UUID.randomUUID().toString())
+            .put("messageType", "device_status")
+            .put("deviceId", deviceId)
+            .put("sessionId", "device-status")
+            .put("senderId", "camera-$deviceId")
+            .put("timestamp", now)
+            .put("expiresAt", now + SIGNAL_TTL_MS)
+            .put("payload", JSONObject().put("online", online))
+        channel.publish("status", envelope.toString())
+    }
+
     fun publish(responseChannel: String, sessionId: String, messageType: String, payload: JSONObject) {
         if (closed.get()) throw IllegalStateException("Ably signalling is closed")
         require(responseChannel.startsWith("camera:$deviceId:to-controller:")) {
@@ -140,6 +161,12 @@ class AblySignalClient(
 
     @Synchronized
     fun close() {
+        if (closed.get()) return
+        try {
+            publishDeviceStatus(false)
+        } catch (error: Exception) {
+            Log.d(TAG, "Could not publish offline status while closing", error)
+        }
         if (!closed.compareAndSet(false, true)) return
         try {
             val inbox = inputChannel
@@ -153,6 +180,7 @@ class AblySignalClient(
         outputChannels.clear()
         inputChannel = null
         listener = null
+        statusChannel = null
         try { realtime?.close() } catch (error: Exception) {
             Log.w(TAG, "Ably client cleanup failed", error)
         }
