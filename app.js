@@ -324,7 +324,8 @@ function updateHistoryPanel() {
   $("historyLiveReturn").disabled = S.historyPlaybackIndex < 0;
   if (!rows.length) {
     seek.disabled = true; seek.min = "0"; seek.max = "3600"; seek.value = "3600";
-    $("historyStart").textContent = "--:--:--"; $("historyEnd").textContent = "保存データなし";
+    $("historyStart").textContent = "開始日時 --"; $("historyEnd").textContent = "最新日時 --";
+    $("historyCurrentLabel").textContent = "日時を選択してください";
     $("historyStatus").textContent = active ? "録画中・最初の区間を保存しています…" : "接続中の映像をこのブラウザー内に保存します。";
     return;
   }
@@ -341,7 +342,7 @@ function updateHistoryPanel() {
   $("historyStatus").textContent =
     (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") +
     " / " + historyDateTime(first.startMs) + " ～ " + historyDateTime(last.endMs) +
-    " / 保存 " + time + " / " + bytesText(size) + "（このiPad/PC内）";
+    " / 保存 " + time + " / " + rows.length + "区間を連続再生 / " + bytesText(size) + "（このiPad/PC内）";
 }
 async function loadHistorySegments(deviceId = S.device?.deviceId) {
   if (!deviceId || !window.RemoteCameraHistoryBuffer) return [];
@@ -572,6 +573,12 @@ function fallbackHistoryPlayback(token, index, timestamp, autoplay) {
   video.onerror = null;
   video.removeAttribute("src");
   video.load();
+  if (S.historyMediaSource && S.historyMediaSource.readyState === "open") {
+    try {
+      if (S.historySourceBuffer && S.historySourceBuffer.updating) S.historySourceBuffer.abort();
+      S.historyMediaSource.endOfStream();
+    } catch (_) {}
+  }
   if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
   S.historyPlaybackUrl = "";
   S.historyMediaSource = null;
