@@ -224,7 +224,7 @@ function updateHistoryPanel() {
   const seconds = Math.max(0, Math.floor((last.endMs - first.startMs) / 1000));
   const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map(v => String(v).padStart(2, "0")).join(":");
   const size = rows.reduce((n, row) => n + (row.sizeBytes || row.blob.size || 0), 0);
-  $("historyStatus").textContent = (active ? "● 録画中" : "録画停止中") + " / 保存範囲 " + time + " / " + bytesText(size) + "（最大1時間・このWeb端末内）";
+  $("historyStatus").textContent = (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") + " / 保存範囲 " + time + " / " + bytesText(size) + "（最大1時間・このWeb端末内）";
 }
 async function loadHistorySegments(deviceId = S.device?.deviceId) {
   if (!deviceId || !window.RemoteCameraHistoryBuffer) return [];
@@ -305,8 +305,14 @@ function setDeviceOnlineState(state) {
     chip.className = "deviceOnline " + S.deviceOnlineState;
     chip.textContent = S.deviceOnlineState === "online" ? "● オンライン" : S.deviceOnlineState === "offline" ? "● オフライン" : "○ 状態確認中";
   }
+  const selectedId = S.device && S.device.deviceId;
   document.querySelectorAll(".deviceOnlineLabel").forEach(label => {
-    label.textContent = S.deviceOnlineState === "online" ? "🟢 オンライン" : S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中";
+    if (label.dataset.deviceId !== selectedId) {
+      label.textContent = "⚪ 未確認";
+      return;
+    }
+    label.textContent = S.deviceOnlineState === "online" ? "🟢 オンライン" :
+      S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中";
   });
 }
 function handleDeviceStatus(raw) {
@@ -1351,6 +1357,7 @@ function renderDevices() {
     strong.textContent = device.deviceName || "Android端末";
     small.textContent = "端末ID: " + device.deviceId.slice(0, 12);
     online.className = "deviceOnlineLabel";
+    online.dataset.deviceId = device.deviceId;
     online.textContent = S.device && S.device.deviceId === device.deviceId
       ? (S.deviceOnlineState === "online" ? "🟢 オンライン" : S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中")
       : "⚪ 未確認";
@@ -1614,14 +1621,18 @@ async function connect(automatic = false) {
             stopMotionDetection("映像が終了しました。");
             if (S.pc === pc && S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(pc, true, 700);
           });
-          track.addEventListener("mute", () => { $("videoState").textContent = "映像一時停止"; });
-          track.addEventListener("unmute", () => { $("videoState").textContent = "映像再開中"; startMotionDetection(); });
-          if (historyBufferAutoEnabled() && !S.historyBuffer) {
-            startHistoryBuffer().catch(error => {
-              console.warn("One-hour history recording unavailable", error);
-              $("historyStatus").textContent = error.message || "履歴録画を開始できません。";
-            });
-          }
+          track.addEventListener("mute", () => {
+            $("videoState").textContent = "映像一時停止";
+            if (S.historyBuffer && S.historyBuffer.active) {
+              S.historyBuffer.pause().then(rows => { S.historySegments = rows; updateHistoryPanel(); })
+                .catch(error => console.warn("Could not pause local history", error));
+            }
+          });
+          track.addEventListener("unmute", () => {
+            $("videoState").textContent = "映像再開中";
+            startMotionDetection();
+            if (S.historyBuffer && S.historyBuffer.active && S.historyBuffer.paused) S.historyBuffer.resume();
+          });
         }
         if (track.kind === "audio" && !S.remoteAudioTracks.some(existing => existing.id === track.id)) {
           track.enabled = !S.pttActive && !S.remoteAudioMuted;
@@ -1632,6 +1643,14 @@ async function connect(automatic = false) {
         }
       });
       $("placeholder").classList.add("hidden");
+      if (historyBufferAutoEnabled() && !S.historyBuffer &&
+          remote.getVideoTracks().some(track => track.readyState === "live" && !track.muted) &&
+          remote.getAudioTracks().length) {
+        startHistoryBuffer().catch(error => {
+          console.warn("One-hour history recording unavailable", error);
+          $("historyStatus").textContent = error.message || "履歴録画を開始できません。";
+        });
+      }
       $("remoteVideo").play().then(() => {
         restoreRemotePlayback();
         startVideoWatchdog(pc);
