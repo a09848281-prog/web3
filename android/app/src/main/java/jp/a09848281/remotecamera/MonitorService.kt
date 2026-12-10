@@ -22,6 +22,7 @@ import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import java.net.NetworkInterface
 import java.util.Collections
 import android.os.Build
@@ -69,6 +70,8 @@ class MonitorService : Service() {
     private val seenAblyMessages = LinkedHashSet<String>()
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
+    private val sessionViewerHeartbeatAt = ConcurrentHashMap<String, Long>()
+    private var viewerHeartbeatWatchdogJob: Job? = null
     private var pollJob: Job? = null
     private var statusHeartbeatJob: Job? = null
     private var runLimitJob: Job? = null
@@ -374,6 +377,7 @@ class MonitorService : Service() {
         ablySignal = null
         updateStreamWakeLock(false)
         sessionViewerNames.clear()
+        sessionViewerHeartbeatAt.clear()
         prefs.edit().putBoolean("monitoringEnabled", false)
             .putBoolean("viewerConnected", false).putBoolean("motionPushEnabled", false)
             .remove("runDeadlineAtMs").apply()
@@ -570,6 +574,9 @@ class MonitorService : Service() {
     private fun onRtcConnectionState(sessionId:String,state:String) {
         when(state) {
             "DATA_CHANNEL_OPEN" -> {
+                sessionViewerNames.putIfAbsent(sessionId, "Web閲覧端末")
+                sessionViewerHeartbeatAt[sessionId] = SystemClock.elapsedRealtime()
+                startViewerHeartbeatWatchdog()
                 updateStreamWakeLock(true)
                 if (trafficBaselineTx < 0L || trafficBaselineRx < 0L) {
                     trafficBaselineTx=TrafficStats.getUidTxBytes(Process.myUid())
@@ -615,7 +622,31 @@ class MonitorService : Service() {
             }
         }
     }
+    private fun startViewerHeartbeatWatchdog() {
+        if (viewerHeartbeatWatchdogJob?.isActive == true) return
+        viewerHeartbeatWatchdogJob = scope.launch {
+            while (isActive) {
+                delay(1000L)
+                val now = SystemClock.elapsedRealtime()
+                val expired = sessionViewerHeartbeatAt.entries
+                    .filter { now - it.value >= 15_000L }
+                    .map { it.key to it.value }
+                for ((sessionId, lastSeen) in expired) {
+                    // compare-and-remove protects a fresh heartbeat racing this timeout
+                    if (!sessionViewerHeartbeatAt.remove(sessionId, lastSeen)) continue
+                    closeRtcViewerSession(sessionId)
+                    if (rtc?.hasPeers() == true) {
+                        notifyState("Web応答なし：対象ビューアーを切断しました（他の接続は継続中）")
+                    } else {
+                        notifyState("待機中：Webから15秒間応答がありませんでした")
+                    }
+                }
+            }
+        }
+    }
+
     private fun closeRtcViewerSession(sessionId: String) {
+        sessionViewerHeartbeatAt.remove(sessionId)
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
             sessionViewerNames.remove(sessionId)
@@ -647,29 +678,46 @@ class MonitorService : Service() {
         }
     }
 
-    private fun handleDataChannelMessage(sessionId:String,raw:String) {
+    private fun handleDataChannelMessage(sessionId: String, raw: String) {
+        val request = try { JSONObject(raw) } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Invalid DataChannel JSON", error)
+            return
+        }
+
+        // This message is intentionally unacknowledged and handled synchronously:
+        // the heartbeat interval is 5s and the viewer is expired 15s after the last
+        // packet received, even when the data channel itself stays half-open.
+        if (request.optString("type") == "viewer_heartbeat") {
+            if (sessionViewerHeartbeatAt.containsKey(sessionId)) {
+                sessionViewerHeartbeatAt[sessionId] = SystemClock.elapsedRealtime()
+            }
+            return
+        }
+
         scope.launch {
-            var requestId=""
+            var requestId = ""
             try {
-                val req=JSONObject(raw)
-                if(req.optString("type")!="command")return@launch
-                requestId=req.optString("requestId")
-                val name=req.optString("command")
-                val payload=req.optJSONObject("payload")?:JSONObject()
-                val result=executeDataChannelCommand(sessionId,name,payload)
-                rtc?.sendControl(sessionId,JSONObject().put("type","ack").put("requestId",requestId).put("ok",true).put("message",result))
+                if (request.optString("type") != "command") return@launch
+                requestId = request.optString("requestId")
+                val name = request.optString("command")
+                val payload = request.optJSONObject("payload") ?: JSONObject()
+                val result = executeDataChannelCommand(sessionId, name, payload)
+                rtc?.sendControl(sessionId, JSONObject().put("type", "ack").put("requestId", requestId).put("ok", true).put("message", result))
                 if (name == "torch" || name == "camera" || name == "camera_stream" || name == "microphone_stream") {
                     sendTelemetry()
                 }
-                if(name=="disconnect"){
+                if (name == "disconnect") {
                     delay(150L)
                     closeRtcViewerSession(sessionId)
                 }
-            } catch(e:Exception) {
-                try{rtc?.sendControl(sessionId,JSONObject().put("type","ack").put("requestId",requestId).put("ok",false).put("message",e.message?:"命令を適用できませんでした"))}catch(_:Exception){}
-                lastNetworkError="DataChannel命令エラー: "+(e.message?:"不明")
-                sendNetworkDiagnostic(sessionId,lastNetworkError)
-                notifyState("DataChannel命令エラー："+(e.message?:"不明"))
+            } catch (error: Exception) {
+                try {
+                    rtc?.sendControl(sessionId, JSONObject().put("type", "ack").put("requestId", requestId).put("ok", false)
+                        .put("message", error.message ?: "命令を適用できませんでした"))
+                } catch (_: Exception) {}
+                lastNetworkError = "DataChannel命令エラー: " + (error.message ?: "不明")
+                sendNetworkDiagnostic(sessionId, lastNetworkError)
+                notifyState("DataChannel命令エラー：" + (error.message ?: "不明"))
             }
         }
     }
@@ -1345,6 +1393,9 @@ class MonitorService : Service() {
         pollJob?.cancel()
         statusHeartbeatJob?.cancel()
         statusHeartbeatJob = null
+        viewerHeartbeatWatchdogJob?.cancel()
+        viewerHeartbeatWatchdogJob = null
+        sessionViewerHeartbeatAt.clear()
         locationJob?.cancel()
         rtc?.dispose()
         rtc = null
