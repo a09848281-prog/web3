@@ -484,6 +484,7 @@ function playHistoryAt(timestamp, autoplay = true) {
       S.historySourceBuffer = sourceBuffer;
       sourceBuffer.addEventListener("updateend", () => {
         if (token !== S.historyPlaybackToken) return;
+        S.historyAppendInFlight = false;
         if (!S.historyPlaybackSeekApplied && video.readyState >= 1) {
           S.historyPlaybackSeekApplied = true;
           const offset = Math.max(0, (value - Number(row.startMs)) / 1000);
@@ -531,7 +532,6 @@ function pumpHistoryMediaAppend(token, force = false) {
     try {
       sourceBuffer.appendBuffer(buffer);
       S.historyPlaybackAppendIndex++;
-      sourceBuffer.addEventListener("updateend", () => { S.historyAppendInFlight = false; }, { once: true });
     } catch (error) {
       S.historyAppendInFlight = false;
       if (error && error.name === "QuotaExceededError") {
@@ -576,6 +576,7 @@ function fallbackHistoryPlayback(token, index, timestamp, autoplay) {
   S.historyPlaybackUrl = "";
   S.historyMediaSource = null;
   S.historySourceBuffer = null;
+  S.historyAppendInFlight = false;
   const target = rows[index] ? Number(timestamp) : Number(rows[0]?.startMs);
   historyFallbackPlay(index, target, autoplay);
   $("historyStatus").textContent = "このブラウザーでは連続再生できないため、区間別再生へ切り替えました。";
