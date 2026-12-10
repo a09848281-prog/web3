@@ -81,8 +81,8 @@ class MonitorService : Service() {
     private var connectedInterval = 30L
     private var idleInterval = 300L
     private var currentQuality = "720"
-    private var currentDataMode = "standard"
-    private var currentFps = 24
+    private var currentDataMode = "auto"
+    private var currentFps = 20
     private var lastDevicePollAt = 0L
     private var lastAblyConnectAttemptAt = 0L
     private var lastLocationAttempt = 0L
