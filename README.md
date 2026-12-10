@@ -1,8 +1,8 @@
-# Remote Camera Web3 3.5.0
+# Remote Camera Web3 3.9.0
 
 Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠隔監視するシステムです。旧 `web2` は変更せず参照用として保持します。
 
-> **開発状態:** v3.5.0は商用化を見据えた安定性改善の検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
+> **開発状態:** v3.9.0は機能追加を含む検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
 
 ## アーキテクチャ
 
@@ -10,7 +10,8 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 - Viewer: HTML / CSS / JavaScript、Web・PWA・ブックマークレット
 - Pairing: QRコードまたは8桁コード。Androidで10分 / 1時間 / 24時間 / 無制限を選択。コードは1回限り
 - Signalling: Ably Pub/Sub（WebSocket transport）
-- Connected controls: WebRTC DataChannel（カメラ・ライト・音量・設定・ACK）
+- Connected controls: WebRTC DataChannel（カメラ・マイクON/OFF・ライト・音量・設定・ACK）
+- Device status: Ably status channel heartbeat（約10秒間隔・Web側約35秒でタイムアウト判定）
 - Media: WebRTC + STUNによる直接ICE接続
 - Management: Google Apps Script + Google Sheets
 - Hosting / build: GitHub Pages / GitHub Actions
@@ -23,7 +24,12 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 4. RTC未接続中は、AndroidがGASへ登録・ペアリング失効状態を確認します。ペアリング待機中は短い間隔、接続中は低頻度の状態確認へ切り替えます。
 5. WebRTCメディアはDTLS-SRTP、DataChannelはDTLSで暗号化します。AblyとGASはTLS / HTTPSを使用します。
 
-## v3.5.0の主な改善
+## v3.9.0の主な改善
+
+- WebからAndroidカメラとAndroidマイクを個別にON/OFFできます。制御はWebRTC DataChannelのACK付きコマンドを使用します。
+- Android Foreground ServiceはAblyの専用ステータスチャンネルへ約10秒ごとに生存通知を送信します。Webは通知を受信してオンライン表示を更新し、約35秒間通知が途切れるとオフラインとして表示します。
+- Webのライブ映像下に過去1時間のタイムラインを追加しました。15秒区間の映像・音声をIndexedDBへ保存し、スライダーで選んで再生できます。
+- 履歴動画は閲覧側のブラウザー内だけに保存され、クラウドへは送信しません。カメラOFF中は録画を一時停止します。
 
 - ライト点灯時に撮影中のカメラIDを優先して失敗しやすかった処理を改善。別の対応背面フラッシュを先に試し、最後に撮影中カメラを試します。
 - ロック画面・生体認証などでカメラが中断された場合、カメラキャプチャを再初期化して復旧を試みます。
@@ -38,7 +44,7 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 
 ## 機能
 
-ライブ映像、画質/FPS/通信量モード、カメラ切替、ライト、ズーム、双方向音声、PTT、Androidスピーカー音量、シンプルなマイク設定、動体検知、位置情報 / 地図 / 履歴、端末診断、通信量統計、自動再接続、最大3ビューアー、ブックマークレット。
+ライブ映像、画質/FPS/通信量モード、カメラ・マイクON/OFF、ライト、ズーム、双方向音声、過去1時間のローカル履歴再生、オンライン/オフライン表示、PTT、Androidスピーカー音量、シンプルなマイク設定、動体検知、位置情報 / 地図 / 履歴、端末診断、通信量統計、自動再接続、最大3ビューアー、ブックマークレット。
 
 Androidアプリでは予約なしで無期限の監視待機を開始できます。時刻予約はピッカーから設定し、通知欄の「監視を停止」からForeground Serviceを停止できます。
 
@@ -57,6 +63,8 @@ Androidアプリでは予約なしで無期限の監視待機を開始できま�
 
 ## 重要な制約・商用公開前の条件
 
+- 1時間履歴はWeb閲覧側がAndroidへ接続している間だけ蓄積されます。接続前・Androidがオフラインだった時間・Web画面を閉じていた時間の映像は復元できません。利用ブラウザーのMediaRecorder対応と保存容量により、実際に保持できる時間は1時間未満になる場合があります。履歴はブラウザーのサイトデータ削除で消えることがあります。
+- オンライン/オフラインはAblyへの生存通知を基準にした状態です。ネットワーク障害やAblyに接続できない場合もオフライン表示になります。
 - PWA Push通知と、Android待機中の動体Push通知は提供しません。動体検知はWeb画面で映像を表示している間のブラウザー内解析です。
 - Androidの強制停止、OSによるForeground Service終了、端末再起動後の自動復帰は保証されません。
 - 一部の端末ではCamera2 HALが撮影中のライト操作を拒否する場合があります。Galaxy A22で撮影中の点灯・消灯を確認してください。
