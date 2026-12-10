@@ -4,9 +4,10 @@
 
 - シグナリング：Ably Pub/Sub。Offer / Answer / ICE候補 / 状態だけを送信します。
 - メディアと操作：WebRTC PeerConnection / DataChannel。映像・音声・操作データをAblyやGASへ中継しません。
-- 経路発見：STUN。現在はGoogleのSTUNエンドポイントを複数設定しています。
+- 経路発見：STUN。GoogleとCloudflareのSTUNエンドポイントを併用し、1事業者の障害・到達制限への依存を抑えます。
 - ICE：Trickle ICE。候補を収集でき次第Ablyで交換し、ICEが直接経路を検査・選択します。
 - IP：OS・ブラウザー・libwebrtcが利用可能なIPv4 / IPv6候補を収集します。アプリ側でIPv4だけに固定したり、IPv6を無理に優先して候補を捨てたりしません。
+- Android：IPv6をWi-Fiで無効化せず、GATHER_CONTINUALLYで経路変更後の候補も収集します。Webはブラウザー標準のICE候補収集とTrickle ICEを使用します。
 - TURN / SFU：使用しません。TURN URLや認証情報を設定に追加せず、Android側もSTUN URLのみを採用します。
 
 ## 接続の流れ
@@ -34,6 +35,12 @@ STUNは相手への映像・音声を中継しません。NATの外側から見�
 - IPv6が片側だけ、またはIPv6ファイアウォールが戻り通信を拒否する環境。
 
 この構成はTURNを使わない代わりに、全ネットワークでの接続保証をしません。上記の制約に当てはまる場合は、再試行を続けても直接経路が生まれないことがあります。アプリは「接続できない理由の診断」を改善し、無限に高速再試行して端末を重くしないようにします。
+
+## v3.10.0での候補収集・軽量化
+
+- STUNはGoogle 2系統とCloudflare 1系統を登録します。STUNサーバーは候補発見専用であり、映像・音声・DataChannelを中継しません。
+- AndroidはWi-Fi上のIPv6候補を無効化せず、GATHER_CONTINUALLYを指定してネットワーク変更後の候補を追加収集します。候補が追加されたら既存のAblyシグナリングでTrickle ICE交換します。
+- Webブラウザーは標準ICEが利用可能なIPv4/IPv6候補を収集し、Trickle ICEで随時交換します。JavaScriptから生のUDPソケットを操作する実装にはしません。
 
 ## v3.10.0での軽量化
 
@@ -64,4 +71,4 @@ libp2p DCUtR、WireGuard / wgrtc、生UDPソケット、TCP同時オープン、
 - RFC 8838 - Trickle ICE: https://www.rfc-editor.org/rfc/rfc8838
 - RFC 8835 - Transports for WebRTC: https://www.rfc-editor.org/rfc/rfc8835
 
-この文書は設計方針です。実際の成功率・IPv6候補選択・モバイル回線の挙動は、Galaxy A22・iPad Safari・Windowsブラウザーを別々の回線へ接続する実機試験で確認してください。
+この文書は設計方針です。STUNを複数登録しても、対称NAT同士やUDP遮断環境で直接接続が保証されるわけではありません。実際の成功率・IPv6候補選択・モバイル回線の挙動は、Galaxy A22・iPad Safari・Windowsブラウザーを別々の回線へ接続する実機試験で確認してください。
