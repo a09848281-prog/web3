@@ -45,6 +45,7 @@ STUNは相手への映像・音声を中継しません。NATの外側から見�
 ## v3.10.0での軽量化
 
 - WebRTCの `iceCandidatePoolSize` を4から1へ減らしました。接続前の候補先行確保による余分なリソースを抑えます。
+- Google STUNに加えてCloudflare STUN（`stun:stun.cloudflare.com:3478`）を設定し、STUN問い合わせ先を複数化します。Cloudflare公式ドキュメントではSTUN over UDPのポート3478が案内されています。
 - Trickle ICEは維持します。Offer発行前の候補はキューに保持し、Offer発行後に順次送信します。
 - 標準の `iceTransportPolicy: "all"` を維持します。`relay` 固定はしません。
 - 初期画質は720p・軽量自動モード・最大20FPS・最大約1.2Mbpsに変更しました。高画質モードは手動選択できます。
