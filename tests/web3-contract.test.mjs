@@ -241,13 +241,13 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
   assert.doesNotMatch(app, /\$\("micNoise"\)|\$\("micSensitivity"\)|\$\("micGain"\)/);
 });
 
-test("Web app release version is separate from backward-compatible GAS API version", () => {
-  assert.match(gas, /const version = "3\.6\.2"/);
-  assert.equal(config.appVersion, "3.6.3");
+test("Web release and GAS API versions are aligned for this deployment", () => {
+  assert.match(gas, /const version = "3\.8\.3"/);
+  assert.equal(config.appVersion, "3.8.3");
 });
 
-test("Public client config is v3.6.3 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.6.3");
+test("Public client config is v3.8.3 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.8.3");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -495,7 +495,7 @@ test("Android speaker slider uses communication volume first and media volume on
 test("PWA visible release branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
   assert.equal(release, "3.8.3");
-  assert.equal(config.appVersion, "3.6.3"); // GAS API compatibility version, not the UI release.
+  assert.equal(config.appVersion, "3.8.3"); // GAS API compatibility version, not the UI release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
@@ -649,7 +649,7 @@ test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
-  assert.equal(config.appVersion, "3.6.3");
+  assert.equal(config.appVersion, "3.8.3");
   assert.equal(JSON.parse(read("../package.json")).version, "3.8.3");
   assert.match(workflow, /web3-pages-v3-8-3-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
