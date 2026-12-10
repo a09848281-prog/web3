@@ -1819,14 +1819,19 @@ async function connect(automatic = false) {
 
     const pendingLocalIce = [];
     let offerPublished = false;
+    const iceSessionId = S.session;
     let icePublishChain = Promise.resolve();
     const queueLocalIceCandidate = candidate => {
-      // Preserve ICE candidate order even when Ably publish promises overlap.
-      icePublishChain = icePublishChain.then(() => publishAblySignal("ice", { candidate }))
-        .catch(error => {
-          console.warn("ICE candidate publish failed", error);
-          toast("ICE候補の送信に失敗しました。");
-        });
+      // Preserve callback order and never let candidates from an old page/session
+      // leak into a newer session after disconnect, device switch, or quick reload.
+      icePublishChain = icePublishChain.then(() => {
+        if (S.pc !== pc || S.session !== iceSessionId ||
+            !S.device || S.device.deviceId !== device.deviceId) return;
+        return publishAblySignal("ice", { candidate });
+      }).catch(error => {
+        console.warn("ICE candidate publish failed", error);
+        toast("ICE候補の送信に失敗しました。");
+      });
       return icePublishChain;
     };
     pc.onicecandidate = event => {
