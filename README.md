@@ -34,6 +34,8 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 - ライト点灯時に撮影中のカメラIDを優先して失敗しやすかった処理を改善。別の対応背面フラッシュを先に試し、最後に撮影中カメラを試します。
 - ロック画面・生体認証などでカメラが中断された場合、カメラキャプチャを再初期化して復旧を試みます。
 - Wi-Fi / モバイル回線の変更をAndroid側でも検出し、AblyでPWAへ通知して再接続を早めます。
+- Bookmarkletの↻でWebページを更新したとき、Android側がRTC DataChannelのCLOSEDを検出し、終了したViewerのPeerConnectionだけを速やかに解放します。
+- TURNなしNAT越えはGoogle 2系統＋CloudflareのSTUN、Trickle ICE、Android側のIPv6候補収集継続を組み合わせます。接続後のメディアは直接P2Pであり、STUN/Ablyはメディア中継をしません。
 - APKを再度開いてもForeground Serviceの状態とRTC接続状態を分けて表示します。
 - Webペアリング成功をAblyですぐAndroidへ通知し、APK側の「未接続」表示が残る問題を軽減します。
 - ペアリングコードの期限を10分 / 1時間 / 24時間 / 無制限から選べます。無制限でもコードは1回限りで、使用または再発行で無効になります。
