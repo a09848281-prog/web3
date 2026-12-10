@@ -13,7 +13,8 @@
 5. **ICE候補の先行確保が多い設定**：candidatePoolSizeを4から1へ減らしました。これはリソース削減の調整であり、接続成功率・速度の改善を実機確認したものではありません。
 6. **初期送信負荷が大きめ**：720pは維持しつつ、標準1.7Mbps/24FPSではなく、軽量自動モード最大約1.2Mbps/20FPSを初期値にしました。
 7. **Trickle ICE候補の送信順序が非同期処理で入れ替わる可能性**：Webでは直列Promiseチェーン、AndroidではセッションごとのFIFO Channelで候補の順序を保つようにしました。
-7. **Bookmarklet更新で古いRTCセッションが残る問題**：Android側がDataChannelのCLOSEDを監視し、同じPeerConnection・同じDataChannelであることを確認して対象セッションだけを即時解放するようにしました。
+8. **Bookmarklet更新で古いRTCセッションが残る問題**：Android側がDataChannelのCLOSEDを監視し、同じPeerConnection・同じDataChannelであることを確認して対象セッションだけを即時解放するようにしました。
+9. **古いPeerConnectionのICE候補が新しいセッションへ混入する可能性**：Web側でPeerConnection・セッションID・端末IDを照合してから待機中候補を送信するようにしました。
 
 AblyのWeb/Android SDK番号が異なる点は不具合として数えていません。Pub/Sub Device SDKはプラットフォームごとにバージョン系列が異なるため、JS 3.xとAndroid 2.xという組合せだけでは不整合を意味しません。
 
