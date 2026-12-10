@@ -187,12 +187,38 @@ function updateRemoteStreamButtons() {
   if (camera) { camera.disabled = !ready; camera.textContent = S.cameraStreamEnabled ? "📷 カメラ OFF" : "📷 カメラ ON"; }
   if (microphone) { microphone.disabled = !ready; microphone.textContent = S.microphoneStreamEnabled ? "🎙 Androidマイク OFF" : "🎙 Androidマイク ON"; }
 }
+function syncHistoryBufferWithCameraState() {
+  const videoTracks = S.remoteVideoStream && S.remoteVideoStream.getVideoTracks
+    ? S.remoteVideoStream.getVideoTracks() : [];
+  const videoReady = S.cameraStreamEnabled && videoTracks.some(track => track.readyState === "live" && !track.muted);
+  const buffer = S.historyBuffer;
+  if (!videoReady) {
+    if (buffer && buffer.active && !buffer.paused) {
+      buffer.pause().then(rows => { S.historySegments = rows; updateHistoryPanel(); })
+        .catch(error => console.warn("Could not pause local history", error));
+    }
+    return;
+  }
+  if (buffer && buffer.active && buffer.paused) {
+    buffer.resume();
+  } else if (historyBufferAutoEnabled() && S.pc && (!buffer || !buffer.active)) {
+    startHistoryBuffer().catch(error => {
+      console.warn("One-hour history recording unavailable", error);
+      $("historyStatus").textContent = error.message || "履歴録画を開始できません。";
+    });
+  }
+}
 async function toggleAndroidStream(kind) {
   const isCamera = kind === "camera";
   const enabled = !(isCamera ? S.cameraStreamEnabled : S.microphoneStreamEnabled);
   try {
     await sendDataChannelCommand(isCamera ? "camera_stream" : "microphone_stream", { enabled });
-    if (isCamera) S.cameraStreamEnabled = enabled; else S.microphoneStreamEnabled = enabled;
+    if (isCamera) {
+      S.cameraStreamEnabled = enabled;
+      syncHistoryBufferWithCameraState();
+    } else {
+      S.microphoneStreamEnabled = enabled;
+    }
     updateRemoteStreamButtons();
     toast(isCamera ? (enabled ? "Androidカメラ ON" : "Androidカメラ OFF") : (enabled ? "Androidマイク ON" : "Androidマイク OFF"));
   } catch (error) { updateRemoteStreamButtons(); toast(error.message); }
@@ -217,7 +243,7 @@ function updateHistoryPanel() {
   }
   const first = rows[0], last = rows[rows.length - 1];
   seek.min = String(first.startMs); seek.max = String(Math.max(first.startMs + 1, last.endMs));
-  if (!seek.dataset.dragging) seek.value = String(last.endMs);
+  if (!seek.dataset.dragging && S.historyPlaybackIndex < 0) seek.value = String(last.endMs);
   seek.disabled = false;
   $("historyStart").textContent = historyClock(first.startMs);
   $("historyEnd").textContent = historyClock(last.endMs);
@@ -250,7 +276,11 @@ async function stopHistoryBuffer() {
   if (!buffer) { updateHistoryPanel(); return S.historySegments; }
   const rows = await buffer.stop();
   if (S.historyBuffer === buffer) S.historyBuffer = null;
-  S.historySegments = rows; updateHistoryPanel(); return rows;
+  if (S.device && S.device.deviceId === buffer.deviceId) {
+    S.historySegments = rows;
+    updateHistoryPanel();
+  }
+  return rows;
 }
 async function toggleHistoryBuffer() {
   if (S.historyBuffer?.active) {
@@ -269,7 +299,14 @@ function playHistoryAt(timestamp, autoplay = true) {
   const rows = S.historySegments || []; if (!rows.length) return;
   const value = Number(timestamp);
   let index = rows.findIndex(row => value >= row.startMs && value <= row.endMs);
-  if (index < 0) index = value < rows[0].startMs ? 0 : rows.length - 1;
+  if (index < 0) {
+    index = rows.reduce((best, row, candidate) => {
+      const distance = value < row.startMs ? row.startMs - value : value - row.endMs;
+      const bestRow = rows[best];
+      const bestDistance = value < bestRow.startMs ? bestRow.startMs - value : value - bestRow.endMs;
+      return distance < bestDistance ? candidate : best;
+    }, 0);
+  }
   const row = rows[index], video = $("historyVideo"), offset = Math.max(0, (value - row.startMs) / 1000);
   if (S.historyPlaybackIndex === index && video.src && video.readyState >= 1) {
     video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
@@ -295,8 +332,14 @@ function returnToLivePlayback() {
 }
 async function clearHistoryBuffer() {
   if (!S.device || !window.RemoteCameraHistoryBuffer || !confirm("このブラウザー内の履歴動画をすべて削除しますか？")) return;
+  const wasRecording = !!(S.historyBuffer && S.historyBuffer.active);
+  if (wasRecording) await stopHistoryBuffer();
   await window.RemoteCameraHistoryBuffer.clear(S.device.deviceId);
-  S.historySegments = []; closeHistoryPlayback(); updateHistoryPanel(); toast("履歴動画を削除しました。");
+  S.historySegments = []; closeHistoryPlayback(); updateHistoryPanel();
+  if (wasRecording && historyBufferAutoEnabled() && S.pc && S.remoteVideoStream) {
+    syncHistoryBufferWithCameraState();
+  }
+  toast("履歴動画を削除しました。");
 }
 function setDeviceOnlineState(state) {
   S.deviceOnlineState = ["online", "offline"].includes(state) ? state : "unknown";
@@ -1623,15 +1666,12 @@ async function connect(automatic = false) {
           });
           track.addEventListener("mute", () => {
             $("videoState").textContent = "映像一時停止";
-            if (S.historyBuffer && S.historyBuffer.active) {
-              S.historyBuffer.pause().then(rows => { S.historySegments = rows; updateHistoryPanel(); })
-                .catch(error => console.warn("Could not pause local history", error));
-            }
+            syncHistoryBufferWithCameraState();
           });
           track.addEventListener("unmute", () => {
             $("videoState").textContent = "映像再開中";
             startMotionDetection();
-            if (S.historyBuffer && S.historyBuffer.active && S.historyBuffer.paused) S.historyBuffer.resume();
+            syncHistoryBufferWithCameraState();
           });
         }
         if (track.kind === "audio" && !S.remoteAudioTracks.some(existing => existing.id === track.id)) {
@@ -1643,13 +1683,8 @@ async function connect(automatic = false) {
         }
       });
       $("placeholder").classList.add("hidden");
-      if (historyBufferAutoEnabled() && !S.historyBuffer &&
-          remote.getVideoTracks().some(track => track.readyState === "live" && !track.muted) &&
-          remote.getAudioTracks().length) {
-        startHistoryBuffer().catch(error => {
-          console.warn("One-hour history recording unavailable", error);
-          $("historyStatus").textContent = error.message || "履歴録画を開始できません。";
-        });
+      if (remote.getVideoTracks().length && remote.getAudioTracks().length) {
+        syncHistoryBufferWithCameraState();
       }
       $("remoteVideo").play().then(() => {
         restoreRemotePlayback();
@@ -2089,6 +2124,7 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
   if (typeof d.cameraEnabled === "boolean") S.cameraStreamEnabled = d.cameraEnabled;
   if (typeof d.microphoneEnabled === "boolean") S.microphoneStreamEnabled = d.microphoneEnabled;
   updateRemoteStreamButtons();
+  syncHistoryBufferWithCameraState();
   const charging=d.batteryCharging===true?"・充電中":"";
   const thermal=d.thermalStatus>=4?"・高温注意":"";
   $("deviceHealth").textContent=(d.deviceModel||"Android")+" / 電池 "+(d.batteryPercent>=0?d.batteryPercent+"%":"--")+charging+" / 温度 "+(d.batteryTempC>=0?d.batteryTempC+"℃":"--")+thermal;
