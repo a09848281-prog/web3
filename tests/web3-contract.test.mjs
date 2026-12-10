@@ -152,7 +152,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 517/);
+  assert.match(androidBuild, /versionCode = 518/);
   assert.match(androidBuild, /versionName = "3\.10\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -166,7 +166,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.10.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.11.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -244,11 +244,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
   assert.match(gas, /const version = "3\.10\.0"/);
-  assert.equal(config.appVersion, "3.10.0");
+  assert.equal(config.appVersion, "3.11.0");
 });
 
 test("Public client config is v3.10.0 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.10.0");
+  assert.equal(config.appVersion, "3.11.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -500,8 +500,8 @@ test("Android speaker slider uses communication volume first and media volume on
 
 test("PWA v3.10.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.10.0");
-  assert.equal(config.appVersion, "3.10.0"); // GAS API compatibility version, not the UI release.
+  assert.equal(release, "3.11.0");
+  assert.equal(config.appVersion, "3.11.0"); // GAS API compatibility version, not the UI release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
@@ -657,9 +657,9 @@ test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
-  assert.equal(config.appVersion, "3.10.0");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.10.0");
-  assert.match(workflow, /web3-pages-v3-10-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(config.appVersion, "3.11.0");
+  assert.equal(JSON.parse(read("../package.json")).version, "3.11.0");
+  assert.match(workflow, /web3-pages-v3-11-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
@@ -728,7 +728,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.10.0 starts the schedule service while the Activity is visible", () => {
+test("v3.11.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
