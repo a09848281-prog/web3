@@ -665,14 +665,16 @@ class MonitorService : Service() {
             noViewersRemain = !viewersRemain
             prefs.edit().putBoolean("viewerConnected", viewersRemain).apply()
             if (!viewersRemain) broadcastCode("", prefs.getString("deviceId", "") ?: "")
-            val engine = rtc ?: return
-            engine.closeSession(sessionId)
-            val hasPeers = engine.hasPeers()
-            updateStreamWakeLock(hasPeers)
-            if (!hasPeers) {
-                engine.dispose()
-                if (rtc === engine) rtc = null
-                updateStreamWakeLock(false)
+            val engine = rtc
+            if (engine != null) {
+                engine.closeSession(sessionId)
+                val hasPeers = engine.hasPeers()
+                updateStreamWakeLock(hasPeers)
+                if (!hasPeers) {
+                    engine.dispose()
+                    if (rtc === engine) rtc = null
+                    updateStreamWakeLock(false)
+                }
             }
         }
         // Re-open the low-resolution motion sampler only after WebRTC has released the camera.
