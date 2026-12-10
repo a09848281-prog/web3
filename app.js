@@ -43,7 +43,7 @@ const S = {
   deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null, deviceStopCleanup: null,
   statusChannelReady: false, statusSubscribedAt: 0, ablyStatusChannel: null,
   historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
-  historyMediaSource: null, historySourceBuffer: null, historyPlaybackRows: [], historyPlaybackAppendIndex: 0, historyPlaybackToken: 0, historyPlaybackBaseMs: 0, historyPlaybackSeekApplied: false,
+  historyMediaSource: null, historySourceBuffer: null, historyPlaybackRows: [], historyPlaybackAppendIndex: 0, historyPlaybackToken: 0, historyPlaybackBaseMs: 0, historyPlaybackSeekApplied: false, historyAppendInFlight: false,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -406,6 +406,7 @@ function closeHistoryPlayback() {
   S.historyPlaybackAppendIndex = 0;
   S.historyPlaybackBaseMs = 0;
   S.historyPlaybackSeekApplied = false;
+  S.historyAppendInFlight = false;
   S.historyPlaybackIndex = -1;
   $("remoteVideo").classList.remove("hidden");
   updateHistoryPanel();
@@ -493,8 +494,6 @@ function playHistoryAt(timestamp, autoplay = true) {
         pumpHistoryMediaAppend(token);
       });
       sourceBuffer.addEventListener("error", () => fallbackHistoryPlayback(token, index, value, autoplay));
-      video.src = S.historyPlaybackUrl;
-      video.load();
       pumpHistoryMediaAppend(token, true);
     } catch (error) {
       console.warn("Could not create continuous history SourceBuffer", error);
@@ -511,7 +510,7 @@ function pumpHistoryMediaAppend(token, force = false) {
   const mediaSource = S.historyMediaSource;
   const sourceBuffer = S.historySourceBuffer;
   const video = $("historyVideo");
-  if (!mediaSource || mediaSource.readyState !== "open" || !sourceBuffer || sourceBuffer.updating) return;
+  if (!mediaSource || mediaSource.readyState !== "open" || !sourceBuffer || sourceBuffer.updating || S.historyAppendInFlight) return;
   const rows = S.historyPlaybackRows;
   if (S.historyPlaybackAppendIndex >= rows.length) {
     try { if (mediaSource.readyState === "open") mediaSource.endOfStream(); } catch (_) {}
@@ -525,23 +524,26 @@ function pumpHistoryMediaAppend(token, force = false) {
 
   const item = rows[S.historyPlaybackAppendIndex];
   const appendIndex = S.historyPlaybackAppendIndex;
+  S.historyAppendInFlight = true;
   item.blob.arrayBuffer().then(buffer => {
     if (token !== S.historyPlaybackToken || sourceBuffer !== S.historySourceBuffer ||
         sourceBuffer.updating || appendIndex !== S.historyPlaybackAppendIndex) return;
     try {
       sourceBuffer.appendBuffer(buffer);
       S.historyPlaybackAppendIndex++;
+      sourceBuffer.addEventListener("updateend", () => { S.historyAppendInFlight = false; }, { once: true });
     } catch (error) {
+      S.historyAppendInFlight = false;
       if (error && error.name === "QuotaExceededError") {
-        // Free old, already-played data. Seeking earlier rebuilds the timeline from that point.
-        pruneHistoryMediaBuffer(token, true);
-        setTimeout(() => pumpHistoryMediaAppend(token, true), 100);
+        // If the browser cannot hold even the rolling MSE window, use the safe single-segment path.
+        fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
       } else {
         console.warn("History segment append failed", error);
         fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
       }
     }
   }).catch(error => {
+    S.historyAppendInFlight = false;
     console.warn("Could not read a saved history segment", error);
     fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
   });
