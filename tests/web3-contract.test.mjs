@@ -963,3 +963,11 @@ test("FPS auto-stabilization can be independently enabled or disabled and persis
   assert.match(monitor, /remove\("adaptiveQuality"\)/);
   assert.match(monitor, /remove\("adaptiveFps"\)/);
 });
+
+
+test("Android standby decision uses active PeerConnections rather than delayed viewer-name metadata", () => {
+  assert.match(monitor, /val engine = rtc\s*if \(engine != null\) engine\.closeSession\(sessionId\)/);
+  assert.match(monitor, /val viewersRemain = engine\?\.hasPeers\(\) == true/);
+  assert.match(monitor, /prefs\.edit\(\)\.putBoolean\("viewerConnected", viewersRemain\)/);
+  assert.match(monitor, /if \(!viewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
+});
