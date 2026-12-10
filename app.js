@@ -1066,6 +1066,7 @@ async function ensureAblyInternal(device) {
     try { S.ably.close(); } catch (_) {}
     S.ably = null; S.ablySendChannel = null; S.ablyReceiveChannel = null; S.ablyStatusChannel = null;
     S.ablyDeviceId = ""; S.ablySubscribed = false;
+    S.statusChannelReady = false; S.statusSubscribedAt = 0;
   }
   if (!S.ably) {
     const sdk=await import("https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.3.0/+esm");
