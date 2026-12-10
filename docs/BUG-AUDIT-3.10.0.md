@@ -12,6 +12,7 @@
 4. **通常表示時のGPUレイヤー常時確保**：ズームしていない時はvideoのtransformを解除し、ズーム中だけwill-changeを有効にしました。
 5. **ICE候補の先行確保が多い設定**：candidatePoolSizeを4から1へ減らしました。これはリソース削減の調整であり、接続成功率・速度の改善を実機確認したものではありません。
 6. **初期送信負荷が大きめ**：720pは維持しつつ、標準1.7Mbps/24FPSではなく、軽量自動モード最大約1.2Mbps/20FPSを初期値にしました。
+7. **Trickle ICE候補の送信順序が非同期処理で入れ替わる可能性**：Webでは直列Promiseチェーン、AndroidではセッションごとのFIFO Channelで候補の順序を保つようにしました。
 7. **Bookmarklet更新で古いRTCセッションが残る問題**：Android側がDataChannelのCLOSEDを監視し、同じPeerConnection・同じDataChannelであることを確認して対象セッションだけを即時解放するようにしました。
 
 AblyのWeb/Android SDK番号が異なる点は不具合として数えていません。Pub/Sub Device SDKはプラットフォームごとにバージョン系列が異なるため、JS 3.xとAndroid 2.xという組合せだけでは不整合を意味しません。
@@ -56,7 +57,7 @@ AblyのWeb/Android SDK番号が異なる点は不具合として数えていま�
 | 034 | Ably・ICE・NAT | 重複messageIdを再処理しない | 実機試験待ち：コード静的確認だけでは保証不可 |
 | 035 | Ably・ICE・NAT | 不正protocolVersionを拒否する | 実機試験待ち：コード静的確認だけでは保証不可 |
 | 036 | Ably・ICE・NAT | Web側がTrickle ICE候補を順次送信する | コード確認済み：候補を順次Ably送信 |
-| 037 | Ably・ICE・NAT | Android側がTrickle ICE候補を順次送信する | 実機試験待ち：コード静的確認だけでは保証不可 |
+| 037 | Ably・ICE・NAT | Android側がTrickle ICE候補を順次送信する | 修正：Web/AndroidでFIFO送信 |
 | 038 | Ably・ICE・NAT | Offer発行前の候補をキューに保持する | コード確認済み：STUNのみ |
 | 039 | Ably・ICE・NAT | STUNのみを使いTURN候補を追加しない | 実機試験待ち：コード静的確認だけでは保証不可 |
 | 040 | Ably・ICE・NAT | IPv4・IPv6の候補をアプリ側で固定排除しない | 設計確認済み：IP候補を手動固定しない |
