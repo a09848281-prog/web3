@@ -454,6 +454,11 @@ class RtcEngine(
             val config = PeerConnection.RTCConfiguration(iceServers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                // Keep IPv6 candidates enabled, including on Wi-Fi when the
+                // device locks its screen. Continue gathering after route
+                // changes so fresh candidates can be trickled to the viewer.
+                disableIPv6OnWifi = false
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
             val answerSent = AtomicBoolean(false)
             lateinit var peer: PeerConnection
@@ -500,7 +505,24 @@ class RtcEngine(
                         channel.registerObserver(object:DataChannel.Observer {
                             override fun onBufferedAmountChange(previousAmount:Long) {}
                             override fun onStateChange() {
-                                if(channel.state()==DataChannel.State.OPEN)onConnectionState(sessionId,"DATA_CHANNEL_OPEN")
+                                when (channel.state()) {
+                                    DataChannel.State.OPEN -> onConnectionState(sessionId, "DATA_CHANNEL_OPEN")
+                                    DataChannel.State.CLOSED -> {
+                                        // A page reload (including the bookmarklet's ↻ button)
+                                        // closes the remote SCTP channel. The peer cannot reopen
+                                        // this channel, so release only this stale viewer now
+                                        // instead of waiting for the 8-second ICE watchdog.
+                                        scope.launch(Dispatchers.IO) {
+                                            if (!disposed.get() &&
+                                                peers[sessionId] === peer &&
+                                                controlChannels[sessionId] === channel &&
+                                                channel.state() == DataChannel.State.CLOSED) {
+                                                failSession(sessionId, peer, "Remote viewer DataChannel closed")
+                                            }
+                                        }
+                                    }
+                                    else -> Unit
+                                }
                             }
                             override fun onMessage(buffer:DataChannel.Buffer) {
                                 if(buffer.binary)return
