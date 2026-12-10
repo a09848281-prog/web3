@@ -29,7 +29,7 @@ const S = {
   deviceDiagnostics: null, control: null, statsTimer: null, reconnectTimer: null, reconnectDueAt: 0, reconnectAttempts: 0, autoReconnectEnabled: false, everConnected: false, torchEnabled: false, reservationTimer: null, fullscreenFallback: false, handshakeTimer: null,
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   motion: { enabled: false, sensitivity: 3, timer: null, previous: null, streak: 0, lastEventAt: 0, sendingDevices: new Set(), retryTimer: null },
-  adaptive: { tier: 2, bad: 0, good: 0, lastChange: 0 },
+  adaptive: { enabled: true, tier: 2, bad: 0, good: 0, lastChange: 0 },
   audioContext: null, remoteGain: null, remoteAudioSource: null, remoteAnalyser: null,
   flashAvailable: false,
   audioMeterFrame: null, receiveVolume: 70, remoteAudioMuted: false,
@@ -38,11 +38,12 @@ const S = {
   videoWatchdogTimer: null, videoFrameCallbackId: null, videoUsesFrameCallback: false,
   zoomPanX: 0, zoomPanY: 0, zoomDrag: null,
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
-  manualDisconnect: false, reconnectResetTimer: null,
+  manualDisconnect: false, reconnectResetTimer: null, viewerHeartbeatTimer: null,
   cameraStreamEnabled: true, microphoneStreamEnabled: true,
   deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null, deviceStopCleanup: null,
   statusChannelReady: false, statusSubscribedAt: 0, ablyStatusChannel: null,
   historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
+  historyMediaSource: null, historySourceBuffer: null, historyPlaybackRows: [], historyPlaybackAppendIndex: 0, historyPlaybackToken: 0, historyPlaybackBaseMs: 0, historyPlaybackSeekApplied: false, historyAppendInFlight: false,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -227,9 +228,93 @@ async function toggleAndroidStream(kind) {
 }
 const HISTORY_ENABLED_KEY = "rc_history_buffer_enabled_v1";
 function historyBufferAutoEnabled() { return storageGet(HISTORY_ENABLED_KEY) !== "false"; }
-function historyClock(ms) {
+function historyDateTime(ms) {
   const date = new Date(Number(ms));
-  return Number.isFinite(date.getTime()) ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "--:--:--";
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString("ja-JP", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+      })
+    : "日時不明";
+}
+function historyClock(ms) {
+  return historyDateTime(ms);
+}
+function historyDurationMs(row) {
+  return Math.max(1, Number(row.endMs) - Number(row.startMs));
+}
+function updateHistoryPlaybackPosition(video = $("historyVideo")) {
+  if (!video || S.historyPlaybackIndex < 0 || !S.historyPlaybackRows.length) return;
+  let remaining = Math.max(0, Number(video.currentTime) || 0) * 1000;
+  let absoluteMs = S.historyPlaybackBaseMs;
+  for (const row of S.historyPlaybackRows) {
+    const duration = historyDurationMs(row);
+    if (remaining <= duration) {
+      absoluteMs = Number(row.startMs) + remaining;
+      break;
+    }
+    remaining -= duration;
+    absoluteMs = Number(row.endMs);
+  }
+  const seek = $("historySeek");
+  if (seek && !seek.dataset.dragging) seek.value = String(Math.max(Number(seek.min), Math.min(Number(seek.max), absoluteMs)));
+  $("historyCurrentLabel").textContent = historyDateTime(absoluteMs);
+}
+function historyFallbackPlay(index, timestamp, autoplay = true) {
+  const rows = S.historySegments || [];
+  const row = rows[index];
+  if (!row) return;
+  const video = $("historyVideo");
+  const token = S.historyPlaybackToken;
+  S.historyPlaybackRows = rows.slice(index);
+  S.historyPlaybackIndex = index;
+  S.historyPlaybackBaseMs = Number(row.startMs);
+  S.historyPlaybackUrl = URL.createObjectURL(row.blob);
+  $("remoteVideo").classList.add("hidden");
+  video.classList.remove("hidden");
+  video.onended = () => {
+    if (token !== S.historyPlaybackToken) return;
+    const next = S.historyPlaybackIndex + 1;
+    if (next < S.historySegments.length) historyFallbackPlay(next, S.historySegments[next].startMs, true);
+    else $("historyStatus").textContent = "保存済み履歴の最後まで再生しました。";
+  };
+  video.onloadedmetadata = () => {
+    if (token !== S.historyPlaybackToken) return;
+    video.currentTime = Math.min(
+      Math.max(0, (Number(timestamp) - Number(row.startMs)) / 1000),
+      Math.max(0, video.duration - 0.1)
+    );
+    $("historyCurrentLabel").textContent = historyDateTime(timestamp);
+    if (autoplay) video.play().catch(() => {});
+  };
+  video.ontimeupdate = () => {
+    if (token === S.historyPlaybackToken) updateHistoryPlaybackPosition(video);
+  };
+  video.onerror = () => {
+    if (token === S.historyPlaybackToken) $("historyStatus").textContent = "この動画形式は連続再生に対応していません。別の保存区間を選択してください。";
+  };
+  video.src = S.historyPlaybackUrl;
+  video.load();
+  updateHistoryPanel();
+}
+function stopViewerHeartbeat() {
+  if (S.viewerHeartbeatTimer) clearInterval(S.viewerHeartbeatTimer);
+  S.viewerHeartbeatTimer = null;
+}
+function startViewerHeartbeat(pc, channel) {
+  stopViewerHeartbeat();
+  const send = () => {
+    if (S.pc !== pc || S.control !== channel || channel.readyState !== "open") return;
+    // Small, unordered-free control frames; no ACK is needed for each heartbeat.
+    if (channel.bufferedAmount > 64 * 1024) return;
+    try {
+      channel.send(JSON.stringify({ type: "heartbeat", sentAtMs: Date.now() }));
+    } catch (error) {
+      console.debug("Viewer heartbeat send failed", error);
+    }
+  };
+  send();
+  S.viewerHeartbeatTimer = setInterval(send, 5000);
 }
 function updateHistoryPanel() {
   const rows = S.historySegments || [], active = !!S.historyBuffer?.active, seek = $("historySeek");
@@ -239,7 +324,8 @@ function updateHistoryPanel() {
   $("historyLiveReturn").disabled = S.historyPlaybackIndex < 0;
   if (!rows.length) {
     seek.disabled = true; seek.min = "0"; seek.max = "3600"; seek.value = "3600";
-    $("historyStart").textContent = "--:--:--"; $("historyEnd").textContent = "保存データなし";
+    $("historyStart").textContent = "開始日時 --"; $("historyEnd").textContent = "最新日時 --";
+    $("historyCurrentLabel").textContent = "日時を選択してください";
     $("historyStatus").textContent = active ? "録画中・最初の区間を保存しています…" : "接続中の映像をこのブラウザー内に保存します。";
     return;
   }
@@ -250,9 +336,13 @@ function updateHistoryPanel() {
   $("historyStart").textContent = historyClock(first.startMs);
   $("historyEnd").textContent = historyClock(last.endMs);
   const seconds = Math.max(0, Math.floor((last.endMs - first.startMs) / 1000));
-  const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map(v => String(v).padStart(2, "0")).join(":");
+  const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
+    .map(v => String(v).padStart(2, "0")).join(":");
   const size = rows.reduce((n, row) => n + (row.sizeBytes || row.blob.size || 0), 0);
-  $("historyStatus").textContent = (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") + " / 保存範囲 " + time + " / " + bytesText(size) + "（最大1時間・このWeb端末内）";
+  $("historyStatus").textContent =
+    (active ? (S.historyBuffer.paused ? "Ⅱ カメラOFF・一時停止中" : "● 録画中") : "録画停止中") +
+    " / " + historyDateTime(first.startMs) + " ～ " + historyDateTime(last.endMs) +
+    " / 保存 " + time + " / " + rows.length + "区間を連続再生 / " + bytesText(size) + "（このiPad/PC内）";
 }
 async function loadHistorySegments(deviceId = S.device?.deviceId) {
   if (!deviceId || !window.RemoteCameraHistoryBuffer) return [];
@@ -293,12 +383,38 @@ async function toggleHistoryBuffer() {
 }
 function closeHistoryPlayback() {
   const video = $("historyVideo");
-  video.pause(); video.onended = null; video.removeAttribute("src"); video.load(); video.classList.add("hidden");
+  ++S.historyPlaybackToken;
+  video.pause();
+  video.onended = null;
+  video.onloadedmetadata = null;
+  video.ontimeupdate = null;
+  video.onwaiting = null;
+  video.onerror = null;
+  video.removeAttribute("src");
+  video.load();
+  video.classList.add("hidden");
+  if (S.historyMediaSource && S.historyMediaSource.readyState === "open") {
+    try {
+      if (S.historySourceBuffer && S.historySourceBuffer.updating) S.historySourceBuffer.abort();
+      S.historyMediaSource.endOfStream();
+    } catch (_) {}
+  }
   if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
-  S.historyPlaybackUrl = ""; S.historyPlaybackIndex = -1; $("remoteVideo").classList.remove("hidden"); updateHistoryPanel();
+  S.historyPlaybackUrl = "";
+  S.historyMediaSource = null;
+  S.historySourceBuffer = null;
+  S.historyPlaybackRows = [];
+  S.historyPlaybackAppendIndex = 0;
+  S.historyPlaybackBaseMs = 0;
+  S.historyPlaybackSeekApplied = false;
+  S.historyAppendInFlight = false;
+  S.historyPlaybackIndex = -1;
+  $("remoteVideo").classList.remove("hidden");
+  updateHistoryPanel();
 }
 function playHistoryAt(timestamp, autoplay = true) {
-  const rows = S.historySegments || []; if (!rows.length) return;
+  const rows = S.historySegments || [];
+  if (!rows.length) return;
   const value = Number(timestamp);
   let index = rows.findIndex(row => value >= row.startMs && value <= row.endMs);
   if (index < 0) {
@@ -309,24 +425,179 @@ function playHistoryAt(timestamp, autoplay = true) {
       return distance < bestDistance ? candidate : best;
     }, 0);
   }
-  const row = rows[index], video = $("historyVideo"), offset = Math.max(0, (value - row.startMs) / 1000);
-  if (S.historyPlaybackIndex === index && video.src && video.readyState >= 1) {
-    video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
-    if (autoplay) video.play().catch(() => {}); return;
+  const row = rows[index];
+  const video = $("historyVideo");
+  if (S.historyPlaybackIndex === index && S.historyMediaSource && video.readyState >= 1) {
+    const elapsed = Math.max(0, (value - Number(row.startMs)) / 1000);
+    let rangeContainsTarget = false;
+    try {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (elapsed >= video.buffered.start(i) - 0.05 && elapsed <= video.buffered.end(i) + 0.05) {
+          rangeContainsTarget = true;
+          break;
+        }
+      }
+    } catch (_) {}
+    if (rangeContainsTarget) {
+      video.currentTime = elapsed;
+      $("historyCurrentLabel").textContent = historyDateTime(value);
+      if (autoplay) video.play().catch(() => {});
+      return;
+    }
+    // The old range may have been evicted to limit memory. Rebuild from the requested time.
+  }
+
+  closeHistoryPlayback();
+  const token = S.historyPlaybackToken;
+  const mime = String(row.mimeType || row.blob.type || "");
+  const canStitch = typeof window.MediaSource === "function" &&
+    typeof window.MediaSource.isTypeSupported === "function" &&
+    mime && window.MediaSource.isTypeSupported(mime) &&
+    rows.slice(index).every(item => String(item.mimeType || item.blob.type || "") === mime);
+
+  if (!canStitch) {
+    $("historyStatus").textContent = "連続再生形式が利用できないため、保存区間ごとに再生します。";
+    historyFallbackPlay(index, value, autoplay);
+    return;
+  }
+
+  S.historyPlaybackRows = rows.slice(index);
+  S.historyPlaybackIndex = index;
+  S.historyPlaybackBaseMs = Number(row.startMs);
+  S.historyPlaybackAppendIndex = 0;
+  S.historyPlaybackSeekApplied = false;
+  const mediaSource = new MediaSource();
+  S.historyMediaSource = mediaSource;
+  S.historyPlaybackUrl = URL.createObjectURL(mediaSource);
+  $("remoteVideo").classList.add("hidden");
+  video.classList.remove("hidden");
+  video.onended = () => {
+    if (token === S.historyPlaybackToken) $("historyStatus").textContent = "保存済み履歴の最後まで再生しました。";
+  };
+  video.ontimeupdate = () => {
+    if (token !== S.historyPlaybackToken) return;
+    updateHistoryPlaybackPosition(video);
+    pumpHistoryMediaAppend(token);
+    pruneHistoryMediaBuffer(token);
+  };
+  video.onwaiting = () => {
+    if (token === S.historyPlaybackToken) pumpHistoryMediaAppend(token, true);
+  };
+  video.onerror = () => {
+    if (token !== S.historyPlaybackToken) return;
+    console.warn("History MediaSource playback failed", video.error);
+    fallbackHistoryPlayback(token, index, value, autoplay);
+  };
+  mediaSource.addEventListener("sourceopen", () => {
+    if (token !== S.historyPlaybackToken || S.historyMediaSource !== mediaSource) return;
+    try {
+      const sourceBuffer = mediaSource.addSourceBuffer(mime);
+      sourceBuffer.mode = "sequence";
+      S.historySourceBuffer = sourceBuffer;
+      sourceBuffer.addEventListener("updateend", () => {
+        if (token !== S.historyPlaybackToken) return;
+        S.historyAppendInFlight = false;
+        if (!S.historyPlaybackSeekApplied && video.readyState >= 1) {
+          S.historyPlaybackSeekApplied = true;
+          const offset = Math.max(0, (value - Number(row.startMs)) / 1000);
+          try { video.currentTime = offset; } catch (_) {}
+          $("historyCurrentLabel").textContent = historyDateTime(value);
+          if (autoplay) video.play().catch(() => {});
+        }
+        pumpHistoryMediaAppend(token);
+      });
+      sourceBuffer.addEventListener("error", () => fallbackHistoryPlayback(token, index, value, autoplay));
+      pumpHistoryMediaAppend(token, true);
+    } catch (error) {
+      console.warn("Could not create continuous history SourceBuffer", error);
+      fallbackHistoryPlayback(token, index, value, autoplay);
+    }
+  }, { once: true });
+  video.src = S.historyPlaybackUrl;
+  video.load();
+  $("historyCurrentLabel").textContent = historyDateTime(value);
+  updateHistoryPanel();
+}
+function pumpHistoryMediaAppend(token, force = false) {
+  if (token !== S.historyPlaybackToken) return;
+  const mediaSource = S.historyMediaSource;
+  const sourceBuffer = S.historySourceBuffer;
+  const video = $("historyVideo");
+  if (!mediaSource || mediaSource.readyState !== "open" || !sourceBuffer || sourceBuffer.updating || S.historyAppendInFlight) return;
+  const rows = S.historyPlaybackRows;
+  if (S.historyPlaybackAppendIndex >= rows.length) {
+    try { if (mediaSource.readyState === "open") mediaSource.endOfStream(); } catch (_) {}
+    return;
+  }
+  let bufferedEnd = 0;
+  try {
+    if (sourceBuffer.buffered.length) bufferedEnd = sourceBuffer.buffered.end(sourceBuffer.buffered.length - 1);
+  } catch (_) {}
+  if (!force && bufferedEnd - (Number(video.currentTime) || 0) > 25) return;
+
+  const item = rows[S.historyPlaybackAppendIndex];
+  const appendIndex = S.historyPlaybackAppendIndex;
+  S.historyAppendInFlight = true;
+  item.blob.arrayBuffer().then(buffer => {
+    if (token !== S.historyPlaybackToken || sourceBuffer !== S.historySourceBuffer ||
+        sourceBuffer.updating || appendIndex !== S.historyPlaybackAppendIndex) return;
+    try {
+      sourceBuffer.appendBuffer(buffer);
+      S.historyPlaybackAppendIndex++;
+    } catch (error) {
+      S.historyAppendInFlight = false;
+      if (error && error.name === "QuotaExceededError") {
+        // If the browser cannot hold even the rolling MSE window, use the safe single-segment path.
+        fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
+      } else {
+        console.warn("History segment append failed", error);
+        fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
+      }
+    }
+  }).catch(error => {
+    S.historyAppendInFlight = false;
+    console.warn("Could not read a saved history segment", error);
+    fallbackHistoryPlayback(token, S.historyPlaybackIndex, S.historyPlaybackBaseMs, true);
+  });
+}
+function pruneHistoryMediaBuffer(token, force = false) {
+  if (token !== S.historyPlaybackToken) return;
+  const sourceBuffer = S.historySourceBuffer;
+  const video = $("historyVideo");
+  if (!sourceBuffer || sourceBuffer.updating || !sourceBuffer.buffered.length) return;
+  const start = sourceBuffer.buffered.start(0);
+  const cutoff = Math.max(start, Number(video.currentTime) - 45);
+  if (cutoff <= start + 1) return;
+  if (!force && Number(video.currentTime) - cutoff < 1) return;
+  try { sourceBuffer.remove(start, cutoff); } catch (_) {}
+}
+function fallbackHistoryPlayback(token, index, timestamp, autoplay) {
+  if (token !== S.historyPlaybackToken) return;
+  const rows = S.historySegments || [];
+  ++S.historyPlaybackToken;
+  const video = $("historyVideo");
+  video.pause();
+  video.onended = null;
+  video.onloadedmetadata = null;
+  video.ontimeupdate = null;
+  video.onwaiting = null;
+  video.onerror = null;
+  video.removeAttribute("src");
+  video.load();
+  if (S.historyMediaSource && S.historyMediaSource.readyState === "open") {
+    try {
+      if (S.historySourceBuffer && S.historySourceBuffer.updating) S.historySourceBuffer.abort();
+      S.historyMediaSource.endOfStream();
+    } catch (_) {}
   }
   if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
-  S.historyPlaybackUrl = URL.createObjectURL(row.blob); S.historyPlaybackIndex = index;
-  $("remoteVideo").classList.add("hidden"); video.classList.remove("hidden");
-  video.onended = () => {
-    const next = S.historyPlaybackIndex + 1;
-    if (next < S.historySegments.length) playHistoryAt(S.historySegments[next].startMs, true);
-    else $("historyStatus").textContent = "保存済み履歴の末尾です。";
-  };
-  video.onloadedmetadata = () => {
-    video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
-    if (autoplay) video.play().catch(() => {});
-  };
-  video.src = S.historyPlaybackUrl; video.load(); updateHistoryPanel();
+  S.historyPlaybackUrl = "";
+  S.historyMediaSource = null;
+  S.historySourceBuffer = null;
+  S.historyAppendInFlight = false;
+  const target = rows[index] ? Number(timestamp) : Number(rows[0]?.startMs);
+  historyFallbackPlay(index, target, autoplay);
+  $("historyStatus").textContent = "このブラウザーでは連続再生できないため、区間別再生へ切り替えました。";
 }
 function returnToLivePlayback() {
   closeHistoryPlayback();
@@ -1698,14 +1969,16 @@ async function connect(automatic = false) {
       updateHistoryPanel();
       status("監視中・DataChannel直接接続", true);
       $("streamState").textContent = "映像・音声・DataChannel接続中";
+      startViewerHeartbeat(pc, control);
       startRtcStats();
       startVideoWatchdog(pc);
       sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
         .catch(error => console.warn("Viewer name could not be sent to Android", error));
-      // A fresh/manual session resets stale saved low-FPS state. Automatic reconnects
-      // preserve the governor tier already chosen by this still-open browser page.
+      // Manual sessions reset stale state. Auto reconnects preserve the current tier
+      // only while FPS stabilization is enabled; when disabled, always restore user FPS.
       if (!automatic) resetAdaptiveQuality();
-      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: !automatic })
+      const resetAdaptive = !automatic || !S.adaptive.enabled;
+      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive })
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
@@ -1723,6 +1996,7 @@ async function connect(automatic = false) {
       S.pttLocked = false;
       $("pttLock").textContent = "送話ロック OFF";
       $("pttLock").classList.remove("active");
+      stopViewerHeartbeat();
       rejectPendingDataChannelCommands("RTC DataChannelが切断されました。");
       stopRtcStats();
       status("制御チャネル切断");
@@ -1975,6 +2249,7 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
     catch(error){console.warn("Ably hangup signal failed",error);}
   }
 
+  stopViewerHeartbeat();
   rejectPendingDataChannelCommands();
   stopRtcStats();
   stopVideoWatchdog();
@@ -2095,6 +2370,9 @@ async function loadSettings() {
   $("nightMode").checked=storageGet(nightViewStorageKey()) === "true";
   applyNightViewFilter();
   $("fps").value=String(settings.fps || 24);
+  const fpsPref = storageGet("rc_fps_stabilize_" + device.deviceId);
+  S.adaptive.enabled = fpsPref === null ? settings.fpsAutoStabilize !== false : fpsPref !== "false";
+  $("fpsAutoStabilize").checked = S.adaptive.enabled;
   updateSliderLabels();
 }
 function queueDeviceSettingsSave(device,settings){
@@ -2150,6 +2428,7 @@ function rejectPendingDataChannelCommands(reason="RTC DataChannelが切断され
 }
 function readLiveSettings(){return {
   quality:$("quality").value,dataMode:$("dataMode").value,fps:Number($("fps").value),
+  fpsAutoStabilize:$("fpsAutoStabilize").checked,
 connectedLocationEnabled:$("connectedLoc").checked,
   idleLocationEnabled:$("idleLoc").checked,connectedInterval:Number($("connectedInterval").value),
   idleInterval:Number($("idleInterval").value),speakerVolume:Number($("androidSpeakerVolume").value),
@@ -2189,6 +2468,7 @@ function updateSliderLabels(){
   $("androidSpeakerVolumeValue").value=$("androidSpeakerVolume").value+"%";
   $("receiveVolumeValue").value=S.receiveVolume+"%";
   $("fpsValue").value=String(Number($("fps").value)||24)+" FPS";
+  if ($("fpsAutoStabilize")) $("fpsAutoStabilize").title = $("fpsAutoStabilize").checked ? "通信状態に合わせてFPSを自動調整します" : "設定したFPSを維持し、自動調整しません";
 }
 function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;}
  if(d.type==="ack"){
@@ -2257,6 +2537,7 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
 }
 function stopRtcStats(){if(S.statsTimer)clearInterval(S.statsTimer);S.statsTimer=null;}
 function maybeAdaptQuality(rttMs, lossPercent, measuredFps) {
+  if (!S.adaptive.enabled) return;
   const selectedQuality = $("quality").value;
   const selectedMode = $("dataMode").value;
   const autoQuality = selectedQuality === "auto";
@@ -2966,6 +3247,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     command("camera", { cameraId: event.target.value, facing: option?.dataset.facing || event.target.value }).catch(error => toast(error.message));
   });
   $("quality").addEventListener("change", () => { resetAdaptiveQuality(); saveSettings().catch(error => toast(error.message)); });
+  $("fpsAutoStabilize").addEventListener("change", async () => {
+    S.adaptive.enabled = $("fpsAutoStabilize").checked;
+    resetAdaptiveQuality();
+    if (S.device) storageSet("rc_fps_stabilize_" + S.device.deviceId, String(S.adaptive.enabled));
+    const settings = { ...readLiveSettings(), resetAdaptive: true };
+    try {
+      if (S.control?.readyState === "open") {
+        await sendDataChannelCommand("settings_update", settings);
+        queueDeviceSettingsSave(S.device, settings).catch(error => console.warn("FPS preference could not be saved to GAS", error));
+      } else if (S.device) {
+        await queueDeviceSettingsSave(S.device, settings);
+      }
+      toast(S.adaptive.enabled ? "FPS自動安定化をONにしました。" : "FPS自動安定化をOFFにし、指定FPSへ戻しました。");
+    } catch (error) {
+      toast("FPS設定の反映に失敗しました: " + error.message);
+    }
+  });
   $("dataMode").addEventListener("change", () => {
     resetAdaptiveQuality(); updateDataModeHelp(); saveSettings().catch(error => toast(error.message));
   });

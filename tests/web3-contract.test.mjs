@@ -152,8 +152,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 517/);
-  assert.match(androidBuild, /versionName = "3\.10\.1"/);
+  assert.match(androidBuild, /versionCode = 518/);
+  assert.match(androidBuild, /versionName = "3\.11\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -166,7 +166,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.10.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.11.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -243,12 +243,12 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 });
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
-  assert.match(gas, /const version = "3\.10\.0"/);
-  assert.equal(config.appVersion, "3.10.0");
+  assert.match(gas, /const version = "3\.11\.0"/);
+  assert.equal(config.appVersion, "3.11.0");
 });
 
-test("Public client config is v3.10.0 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.10.0");
+test("Public client config is v3.11.0 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.11.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -391,7 +391,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.10\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.11\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -498,10 +498,10 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA v3.10.0 visible branding and local asset cache versions use package version", () => {
+test("PWA v3.11.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.10.0");
-  assert.equal(config.appVersion, "3.10.0"); // GAS API compatibility version, not the UI release.
+  assert.equal(release, "3.11.0");
+  assert.equal(config.appVersion, "3.11.0"); // GAS API version is deployed with the same release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
@@ -657,9 +657,9 @@ test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
-  assert.equal(config.appVersion, "3.10.0");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.10.0");
-  assert.match(workflow, /web3-pages-v3-10-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(config.appVersion, "3.11.0");
+  assert.equal(JSON.parse(read("../package.json")).version, "3.11.0");
+  assert.match(workflow, /web3-pages-v3-11-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
@@ -715,7 +715,7 @@ test("Exact schedules require permission and are restored after restart events",
 
 test("Manual reconnect resets stale adaptive FPS state but automatic reconnect preserves it", () => {
   assert.match(app, /if \(!automatic\) resetAdaptiveQuality\(\)/);
-  assert.match(app, /resetAdaptive: !automatic/);
+  assert.match(app, /resetAdaptive = !automatic \|\| !S\.adaptive\.enabled/);
   assert.match(monitor, /settings\.optBoolean\("resetAdaptive", false\)/);
   assert.match(monitor, /val resetAdaptiveState = requestChanged \|\| resetAdaptive/);
   assert.match(monitor, /if \(resetAdaptiveState\) \{/);
@@ -728,7 +728,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.10.0 starts the schedule service while the Activity is visible", () => {
+test("v3.11.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
@@ -889,4 +889,85 @@ test("Viewer diagnostics report selected ICE candidate type and address family w
   assert.match(app, /candidatePairType/);
   assert.match(app, /addressFamily/);
   assert.match(app, /"IPv6" : address\.includes\("\."\) \? "IPv4"/);
+});
+
+
+test("Viewer sends one-way DataChannel heartbeats every five seconds and stops them on close", () => {
+  assert.match(app, /function startViewerHeartbeat\(pc, channel\)/);
+  assert.match(app, /channel\.send\(JSON\.stringify\(\{ type: "heartbeat", sentAtMs: Date\.now\(\) \}\)\)/);
+  assert.match(app, /setInterval\(send, 5000\)/);
+  assert.match(app, /function stopViewerHeartbeat\(\)/);
+  assert.match(app, /stopViewerHeartbeat\(\);\s*rejectPendingDataChannelCommands/);
+  assert.match(app, /startViewerHeartbeat\(pc, control\)/);
+});
+
+test("Android expires an individual Web viewer after 15 seconds without heartbeat and returns to standby when last viewer leaves", () => {
+  assert.match(rtc, /fun hasOpenControlChannel\(sessionId: String\)/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs = ConcurrentHashMap/);
+  assert.match(monitor, /now - it\.value >= 15_000L/);
+  assert.match(monitor, /heartbeat\.optString\("type"\) == "heartbeat"/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs\.remove\(sessionId, observedAt\)/);
+  assert.match(monitor, /closeRtcViewerSession\(sessionId\)/);
+  assert.match(monitor, /映像を解放して監視待機中/);
+  assert.match(monitor, /応答がないWeb端末だけ切断しました/);
+});
+
+test("Viewer liveness timestamps and cleanup are isolated per session for multi-viewer use", () => {
+  assert.match(monitor, /lastViewerHeartbeatAtMs\[sessionId\]/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs\.remove\(sessionId\)/);
+  assert.match(monitor, /engine\.hasOpenControlChannel\(sessionId\)/);
+  assert.match(rtc, /fun peerCount\(\):Int=peers\.size/);
+  assert.match(monitor, /if \(\(rtc\?\.peerCount\(\) \?: 0\) == 0\)/);
+});
+
+test("History clips are stitched into a sequential MediaSource timeline with a rolling decode buffer", () => {
+  assert.match(app, /new MediaSource\(\)/);
+  assert.match(app, /mediaSource\.addSourceBuffer\(mime\)/);
+  assert.match(app, /sourceBuffer\.mode = "sequence"/);
+  assert.match(app, /item\.blob\.arrayBuffer\(\)/);
+  assert.match(app, /sourceBuffer\.appendBuffer\(buffer\)/);
+  assert.match(app, /function pumpHistoryMediaAppend\(/);
+  assert.match(app, /function pruneHistoryMediaBuffer\(/);
+  assert.match(app, /video\.currentTime\) - 45/);
+  assert.match(app, /function fallbackHistoryPlayback\(/);
+});
+
+test("History MediaSource appending is serialized and unsupported formats use a safe fallback", () => {
+  assert.match(app, /historyAppendInFlight/);
+  assert.match(app, /sourceBuffer\.updating \|\| S\.historyAppendInFlight/);
+  assert.match(app, /sourceBuffer\.addEventListener\("updateend"/);
+  assert.match(app, /MediaSource\.isTypeSupported\(mime\)/);
+  assert.match(app, /QuotaExceededError/);
+  assert.match(app, /連続再生できないため、区間別再生へ切り替えました/);
+});
+
+test("History labels identify full calendar date and time for start, end and selected playback position", () => {
+  assert.match(app, /function historyDateTime\(ms\)/);
+  assert.match(app, /year: "numeric", month: "2-digit", day: "2-digit"/);
+  assert.match(app, /historyDateTime\(first\.startMs\)/);
+  assert.match(app, /historyDateTime\(last\.endMs\)/);
+  assert.match(app, /historyCurrentLabel/);
+  assert.match(html, /開始日時/);
+  assert.match(html, /最新日時/);
+  assert.match(html, /選択中:/);
+});
+
+test("FPS auto-stabilization can be independently enabled or disabled and persists per Android device", () => {
+  assert.match(html, /id="fpsAutoStabilize" type="checkbox" checked/);
+  assert.match(app, /fpsAutoStabilize/);
+  assert.match(app, /rc_fps_stabilize_/);
+  assert.match(app, /S\.adaptive\.enabled = \$\("fpsAutoStabilize"\)\.checked/);
+  assert.match(app, /if \(!S\.adaptive\.enabled\) return/);
+  assert.match(app, /resetAdaptive: true/);
+  assert.match(monitor, /settings\.optBoolean\("resetAdaptive", false\)/);
+  assert.match(monitor, /remove\("adaptiveQuality"\)/);
+  assert.match(monitor, /remove\("adaptiveFps"\)/);
+});
+
+
+test("Android standby decision uses active PeerConnections rather than delayed viewer-name metadata", () => {
+  assert.match(monitor, /val engine = rtc\s*if \(engine != null\) engine\.closeSession\(sessionId\)/);
+  assert.match(monitor, /val viewersRemain = engine\?\.hasPeers\(\) == true/);
+  assert.match(monitor, /prefs\.edit\(\)\.putBoolean\("viewerConnected", viewersRemain\)/);
+  assert.match(monitor, /if \(noViewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
 });

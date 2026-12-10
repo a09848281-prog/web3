@@ -443,3 +443,17 @@ body.fullscreen-open #liveControlDock{visibility:visible}
  .historyTimeline{grid-template-columns:auto minmax(70px,1fr) auto;gap:6px}
  .historyTimelineMeta{display:block}
 }
+
+
+/* v3.11.0: clearer one-hour timeline and FPS auto-stabilization toggle */
+.historyTimeline time{min-width:132px;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;color:#52647d}
+.historyTimelineMeta{align-items:center}
+.historyTimelineMeta b{font-size:11px}
+.fpsAutoToggle{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:7px 10px;border:1px solid #d8e1ec;border-radius:9px;background:#f7f9fc;color:#30435c;font-size:12px;font-weight:700;white-space:nowrap}
+.fpsAutoToggle input{width:18px;height:18px;margin:0;accent-color:#2865d6}
+.fpsAutoToggle:has(input:not(:checked)){background:#fff7ed;border-color:#ead5b5;color:#80521a}
+@media(max-width:600px){
+ .historyTimeline time{min-width:88px;font-size:9px}
+ .historyTimelineMeta{gap:6px}
+ .fpsAutoToggle{font-size:11px;padding:6px 8px}
+}

@@ -8,19 +8,19 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>Remote Camera Web3 · 3.10.0</title>
-<link rel="stylesheet" href="./app.css?v=3.10.0">
+<title>Remote Camera Web3 · 3.11.0</title>
+<link rel="stylesheet" href="./app.css?v=3.11.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
-<script defer src="./motion-core.js?v=3.10.0"></script>
-<script defer src="./audio-utils.js?v=3.10.0"></script>
-<script defer src="./history-buffer.js?v=3.10.0"></script>
+<script defer src="./motion-core.js?v=3.11.0"></script>
+<script defer src="./audio-utils.js?v=3.11.0"></script>
+<script defer src="./history-buffer.js?v=3.11.0"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script defer src="./app.js?v=3.10.0"></script>
+<script defer src="./app.js?v=3.11.0"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.10.0</small></div></div>
+  <div class="brand"><span class="brandMark" aria-hidden="true">RC</span><div><b>Remote Camera</b><small>Web3 · 3.11.0</small></div></div>
   <div class="topStatus"><span id="status" class="pill">未接続</span><span id="sessionDuration" class="sessionDuration">未接続</span></div>
 </header>
 <main class="app">
@@ -157,11 +157,11 @@
           </div>
         </div>
         <div class="historyTimeline">
-          <time id="historyStart">--:--:--</time>
+          <time id="historyStart">開始日時 --</time>
           <input id="historySeek" type="range" min="0" max="3600" value="3600" step="1000" disabled aria-label="過去1時間の再生位置">
-          <time id="historyEnd">LIVE</time>
+          <time id="historyEnd">最新日時 --</time>
         </div>
-        <div class="historyTimelineMeta"><span>選択位置: <b id="historyCurrentLabel">--:--:--</b></span><span>このWeb端末内だけに保存・クラウド送信なし</span></div>
+        <div class="historyTimelineMeta"><span>選択中: <b id="historyCurrentLabel">日時を選択してください</b></span><span>保存場所: このiPad/PC内（クラウド送信なし）</span></div>
       </section>
       <section id="liveControlDock" class="liveControlDock" aria-label="ライブ画面の操作">
         <div class="liveControlHead">
@@ -175,9 +175,10 @@
               <label class="liveRange">ズーム <output id="zoomValue">100%</output>
                 <input id="zoom" type="range" min="100" max="300" step="5" value="100" aria-label="映像ズーム">
               </label>
-              <label class="liveRange">FPS <output id="fpsValue">24 FPS</output>
+              <label class="liveRange">FPS <output id="fpsValue">20 FPS</output>
                 <input id="fps" type="range" min="10" max="60" step="1" value="20" aria-label="送信FPS">
               </label>
+              <label class="fpsAutoToggle"><input id="fpsAutoStabilize" type="checkbox" checked> FPS自動安定化</label>
               <label class="liveRange">受信音量 <output id="receiveVolumeValue">70%</output>
                 <input id="receiveVolume" type="range" min="0" max="200" step="5" value="70" aria-label="Androidマイク受信音量">
               </label>
@@ -206,7 +207,7 @@
   <div id="map"></div>
   <p id="locationInfo">位置情報はありません。</p>
 </div>
-    <p class="footer">過去1時間の映像・音声は、接続中にこのWeb端末のブラウザー内へ一時保存します。Web画面を閉じた時間・接続前・Androidがオフラインだった時間の映像は録画されません。</p>
+    <p class="footer">過去1時間の映像・音声は、接続中にこのWeb端末のブラウザー内へ保存します。区間はタイムライン上で連続再生します。画面を閉じた時間・接続前・Androidがオフラインだった時間は録画されません。</p>
   </section>
 </main>
 <dialog id="pairDialog">
