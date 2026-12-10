@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.9.0
+ * Remote Camera GAS API v3.10.0
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
@@ -31,7 +31,7 @@ function doGet() {
 }
 
 function health_() {
-  const version = "3.9.0";
+  const version = "3.10.0";
   const spreadsheetId = PropertiesService.getScriptProperties().getProperty("DB_SPREADSHEET_ID");
   if (!spreadsheetId) {
     return {
@@ -860,10 +860,12 @@ function deleteMotionEvents_(r) {
 }
 
 function iceServers_() {
-  // TURN is disabled. STUN discovers public candidates; no media relay is used.
+  // STUN only: these endpoints discover candidates and never relay media.
+  // Separate providers reduce dependence on one public STUN service.
   return [
     { urls: ["stun:stun.l.google.com:19302"] },
-    { urls: ["stun:stun1.l.google.com:19302"] }
+    { urls: ["stun:stun1.l.google.com:19302"] },
+    { urls: ["stun:stun.cloudflare.com:3478"] }
   ];
 }
 

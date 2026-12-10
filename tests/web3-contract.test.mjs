@@ -152,8 +152,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 515/);
-  assert.match(androidBuild, /versionName = "3\.9\.0"/);
+  assert.match(androidBuild, /versionCode = 516/);
+  assert.match(androidBuild, /versionName = "3\.10\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -166,7 +166,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.9.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.10.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -180,7 +180,7 @@ test("ICE is STUN-only: no TURN relay URLs or credentials are configured", () =>
   assert.ok(rtc.includes('urls.filter { it.startsWith("stun:", true) }'));
   assert.doesNotMatch(rtc, /startsWith\("turns?:/);
   assert.match(app, /stun:/i);
-  assert.match(app, /iceCandidatePoolSize:\s*4/);
+  assert.match(app, /iceCandidatePoolSize:\s*1/);
 });
 
 test("Ably client initialization is serialized to avoid duplicate clients", () => {
@@ -243,12 +243,12 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 });
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
-  assert.match(gas, /const version = "3\.9\.0"/);
-  assert.equal(config.appVersion, "3.9.0");
+  assert.match(gas, /const version = "3\.10\.0"/);
+  assert.equal(config.appVersion, "3.10.0");
 });
 
-test("Public client config is v3.9.0 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.9.0");
+test("Public client config is v3.10.0 STUN-only and contains no credentials", () => {
+  assert.equal(config.appVersion, "3.10.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -263,7 +263,7 @@ test("Public client config is v3.9.0 STUN-only and contains no credentials", () 
 test("Every PWA RTC connect uses local STUN config instead of a GAS ICE fetch", () => {
   assert.match(app, /S\.cfg\.stunUrls/);
   assert.doesNotMatch(app, /api\(["']get_ice_config["']/);
-  assert.match(app, /iceCandidatePoolSize:\s*4/);
+  assert.match(app, /iceCandidatePoolSize:\s*1/);
   assert.equal(config.networkMode, "stun-only");
 });
 
@@ -386,7 +386,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.9\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.10\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -493,10 +493,10 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA v3.9.0 visible branding and local asset cache versions use package version", () => {
+test("PWA v3.10.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.9.0");
-  assert.equal(config.appVersion, "3.9.0"); // GAS API compatibility version, not the UI release.
+  assert.equal(release, "3.10.0");
+  assert.equal(config.appVersion, "3.10.0"); // GAS API compatibility version, not the UI release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
@@ -650,9 +650,9 @@ test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
-  assert.equal(config.appVersion, "3.9.0");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.9.0");
-  assert.match(workflow, /web3-pages-v3-9-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(config.appVersion, "3.10.0");
+  assert.equal(JSON.parse(read("../package.json")).version, "3.10.0");
+  assert.match(workflow, /web3-pages-v3-10-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
@@ -721,7 +721,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.9.0 starts the schedule service while the Activity is visible", () => {
+test("v3.10.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
@@ -794,4 +794,92 @@ test("Android online/offline status is published through a least-privilege Ably 
   assert.match(app, /function handleDeviceStatus\(/);
   assert.match(app, /Date\.now\(\) - reference > 35000/);
   assert.match(html, /id="deviceOnlineStatus"/);
+});
+
+test("Android offline presence stops RTC retry loops and resumes only after online returns", () => {
+  const stateStart = app.indexOf("function setDeviceOnlineState(state)");
+  const stateEnd = app.indexOf("\nfunction handleDeviceStatus", stateStart);
+  const stateBody = app.slice(stateStart, stateEnd);
+  assert.ok(stateStart >= 0 && stateEnd > stateStart);
+  assert.match(stateBody, /if \(offline\)/);
+  assert.match(stateBody, /disconnect\(false, false, false\)/);
+  assert.match(app, /payload\.reason === "android_stopped"/);
+  assert.match(monitor, /JSONObject\(\)\.put\("reason", "android_stopped"\)/);
+  assert.match(stateBody, /S\.deviceStopCleanup/);
+  assert.match(stateBody, /scheduleReconnect\(null, false, 700\)/);
+  const retryStart = app.indexOf("function scheduleReconnect(");
+  const retryEnd = app.indexOf("\nasync function disconnect", retryStart);
+  const retryBody = app.slice(retryStart, retryEnd);
+  assert.match(retryBody, /S\.deviceOnlineState === "offline" \|\| S\.deviceStopCleanup/);
+  assert.match(app, /Androidがオフラインです。監視待機とネットワーク状態を確認してください。/);
+});
+
+test("Audio meter and zoom renderer avoid unnecessary work", () => {
+  const meterStart = app.indexOf("function startAudioMeter()");
+  const meterEnd = app.indexOf("\nfunction stopAudioMeter()", meterStart);
+  const meterBody = app.slice(meterStart, meterEnd);
+  assert.match(meterBody, /setTimeout\(tick, 200\)/);
+  assert.doesNotMatch(meterBody, /requestAnimationFrame\(tick\)/);
+  assert.match(app, /zoom > 100 \? .* : "none"/);
+  assert.match(read("../app.css"), /\.videoPane\.zoomActive video\{will-change:transform\}/);
+});
+
+test("New installations use a lighter 720p streaming preset", () => {
+  assert.match(html, /option value="auto" selected>軽量・自動/);
+  assert.match(html, /id="fps"[^>]*value="20"/);
+  assert.match(monitor, /currentDataMode = "auto"/);
+  assert.match(rtc, /currentDataMode = "auto"/);
+  assert.match(monitor, /if \(resetAdaptiveState\) "auto"/);
+  assert.match(monitor, /currentFps = 20/);
+  assert.match(rtc, /currentFps = 20/);
+});
+
+test("Android releases stale RTC viewer sessions when a browser page closes its DataChannel", () => {
+  assert.match(rtc, /DataChannel\.State\.CLOSED/);
+  assert.match(rtc, /Remote viewer DataChannel closed/);
+  assert.match(rtc, /peers\[sessionId\] === peer/);
+  assert.match(rtc, /controlChannels\[sessionId\] === channel/);
+  assert.match(rtc, /failSession\(sessionId, peer, "Remote viewer DataChannel closed"\)/);
+  assert.match(monitor, /"SESSION_FAILED" -> scope\.launch/);
+});
+
+test("Android RTC keeps IPv6 available and gathers new candidates after route changes", () => {
+  assert.match(rtc, /disableIPv6OnWifi = false/);
+  assert.match(rtc, /GATHER_CONTINUALLY/);
+  assert.match(rtc, /onIceCandidate\(candidate: IceCandidate\)/);
+  assert.match(rtc, /onSignal\(sessionId, "ice"/);
+});
+
+test("Web and Android receive multiple public STUN endpoints without enabling TURN", () => {
+  assert.ok(config.stunUrls.includes("stun:stun.cloudflare.com:3478"));
+  const ice = gas.match(/function iceServers_\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.match(ice, /stun:stun\.l\.google\.com:19302/);
+  assert.match(ice, /stun:stun1\.l\.google\.com:19302/);
+  assert.match(ice, /stun:stun\.cloudflare\.com:3478/);
+  assert.equal(config.turnEnabled, false);
+  assert.equal(config.networkMode, "stun-only");
+  assert.doesNotMatch(gas, /turns?:/i);
+});
+
+test("Trickle ICE candidates are serialized in callback order on Web and Android", () => {
+  assert.match(app, /let icePublishChain = Promise\.resolve\(\)/);
+  assert.match(app, /queueLocalIceCandidate\(candidate\)/);
+  assert.match(rtc, /outgoingIceQueues/);
+  assert.match(rtc, /Channel<JSONObject>\(Channel\.UNLIMITED\)/);
+  assert.match(rtc, /outgoingIceQueue\.trySend\(value\)/);
+  assert.match(rtc, /for \(candidate in outgoingIceQueue\)/);
+  assert.match(rtc, /outgoingIceQueues\.remove\(sessionId\)\?\.close\(\)/);
+});
+
+test("Queued Web ICE candidates cannot leak into a replacement device or session", () => {
+  assert.match(app, /const iceSessionId = S\.session/);
+  assert.match(app, /S\.pc !== pc \|\| S\.session !== iceSessionId/);
+  assert.match(app, /S\.device\.deviceId !== device\.deviceId/);
+});
+
+test("Viewer diagnostics report selected ICE candidate type and address family without exposing IP addresses", () => {
+  assert.match(app, /selectedCandidatePair = item/);
+  assert.match(app, /candidatePairType/);
+  assert.match(app, /addressFamily/);
+  assert.match(app, /"IPv6" : address\.includes\("\."\) \? "IPv4"/);
 });

@@ -40,7 +40,7 @@ const S = {
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
   manualDisconnect: false, reconnectResetTimer: null,
   cameraStreamEnabled: true, microphoneStreamEnabled: true,
-  deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null,
+  deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null, deviceStopCleanup: null,
   statusChannelReady: false, statusSubscribedAt: 0, ablyStatusChannel: null,
   historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
   settingsSaveQueue: Promise.resolve()
@@ -130,13 +130,15 @@ function startAudioMeter() {
     const rms = AudioUtils.rmsFromTimeDomain(data);
     $("audioLevel").value = String(AudioUtils.meterLevel(rms));
     $("audioLevelText").textContent = AudioUtils.meterLabel(rms);
-    S.audioMeterFrame = requestAnimationFrame(tick);
+    // A level indicator does not need 60Hz updates. Five samples per second
+    // reduce wakeups and DOM work while keeping the meter responsive.
+    S.audioMeterFrame = setTimeout(tick, 200);
   };
-  S.audioMeterFrame = requestAnimationFrame(tick);
+  S.audioMeterFrame = setTimeout(tick, 200);
 }
 
 function stopAudioMeter() {
-  if (S.audioMeterFrame !== null) cancelAnimationFrame(S.audioMeterFrame);
+  if (S.audioMeterFrame !== null) clearTimeout(S.audioMeterFrame);
   S.audioMeterFrame = null;
   $("audioLevel").value = "0";
   $("audioLevelText").textContent = "待機中";
@@ -342,11 +344,14 @@ async function clearHistoryBuffer() {
   toast("履歴動画を削除しました。");
 }
 function setDeviceOnlineState(state) {
+  const previous = S.deviceOnlineState;
   S.deviceOnlineState = ["online", "offline"].includes(state) ? state : "unknown";
+  const offline = S.deviceOnlineState === "offline";
   const chip = $("deviceOnlineStatus");
   if (chip) {
     chip.className = "deviceOnline " + S.deviceOnlineState;
-    chip.textContent = S.deviceOnlineState === "online" ? "● オンライン" : S.deviceOnlineState === "offline" ? "● オフライン" : "○ 状態確認中";
+    chip.textContent = S.deviceOnlineState === "online" ? "● オンライン" :
+      offline ? "● オフライン" : "○ 状態確認中";
   }
   const selectedId = S.device && S.device.deviceId;
   document.querySelectorAll(".deviceOnlineLabel").forEach(label => {
@@ -355,8 +360,50 @@ function setDeviceOnlineState(state) {
       return;
     }
     label.textContent = S.deviceOnlineState === "online" ? "🟢 オンライン" :
-      S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中";
+      offline ? "🔴 オフライン" : "⚪ 状態確認中";
   });
+
+  if (offline) {
+    // Stop retry loops while Android is stopped or unreachable.
+    if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
+    S.reconnectTimer = null;
+    S.reconnectDueAt = 0;
+    if (!S.pc && !S.connecting) {
+      $("connect").disabled = true;
+      status("Androidオフライン・復帰待ち");
+      $("streamState").textContent = "Androidがオンラインに戻ると自動接続します。";
+    }
+    if (previous !== "offline" && S.pc && !S.deviceStopCleanup) {
+      const deviceId = selectedId;
+      const cleanup = disconnect(false, false, false);
+      S.deviceStopCleanup = cleanup;
+      cleanup.catch(error => console.warn("RTC cleanup after Android offline failed", error))
+        .finally(() => {
+          if (S.deviceStopCleanup === cleanup) S.deviceStopCleanup = null;
+          if (!S.device || S.device.deviceId !== deviceId) return;
+          if (S.deviceOnlineState === "offline") {
+            $("connect").disabled = true;
+            status("Androidオフライン・復帰待ち");
+            $("streamState").textContent = "Androidがオンラインに戻ると接続できます。";
+          } else {
+            $("connect").disabled = !!S.pc || S.connecting;
+            if (S.deviceOnlineState === "online" && S.autoReconnectEnabled && !S.manualDisconnect) {
+              scheduleReconnect(null, false, 700);
+            }
+          }
+        });
+    }
+    return;
+  }
+
+  if (S.device && !S.pc && !S.connecting && !S.deviceStopCleanup) {
+    $("connect").disabled = false;
+    if (S.deviceOnlineState === "online") status("Androidオンライン・接続待ち");
+  }
+  if (S.deviceOnlineState === "online" && previous === "offline" &&
+      S.autoReconnectEnabled && !S.manualDisconnect && !S.deviceStopCleanup) {
+    scheduleReconnect(null, false, 700);
+  }
 }
 function handleDeviceStatus(raw) {
   let message = raw;
@@ -835,7 +882,7 @@ function applyViewerZoom() {
   }
   $("zoomValue").value = zoom + "%";
   $("videoPane").classList.toggle("zoomActive", zoom > 100);
-  $("remoteVideo").style.transform = "translate3d(" + S.zoomPanX + "px," + S.zoomPanY + "px,0) scale(" + scale + ")";
+  $("remoteVideo").style.transform = zoom > 100 ? "translate3d(" + S.zoomPanX + "px," + S.zoomPanY + "px,0) scale(" + scale + ")" : "none";
   $("remoteVideo").style.cursor = zoom > 100 ? "grab" : "default";
 }
 function beginViewerPan(event) {
@@ -1204,7 +1251,17 @@ async function handleAblySignal(data) {
       $("viewerCapacity").classList.add("blocked");
     }
   }
-  else if (message.messageType === "hangup") { toast("Androidから切断されました。"); await disconnect(false, false, false); }
+  else if (message.messageType === "hangup") {
+    if (payload.reason === "android_stopped") {
+      setDeviceOnlineState("offline");
+      if (S.deviceStopCleanup) await S.deviceStopCleanup;
+      else await disconnect(false, false, false);
+      toast("Androidの監視待機が停止しました。自動再接続を一時停止します。");
+    } else {
+      toast("Androidから切断されました。");
+      await disconnect(false, false, false);
+    }
+  }
 }
 
 function decodePairQrUrl(value) {
@@ -1557,6 +1614,11 @@ async function claimDevice() {
 async function connect(automatic = false) {
   automatic = automatic === true;
   if (!S.device) return toast("先にAndroidをペアリングしてください。");
+  if (S.deviceOnlineState === "offline") {
+    toast("Androidがオフラインです。監視待機とネットワーク状態を確認してください。");
+    return false;
+  }
+  if (automatic && S.deviceStopCleanup) return false;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return toast("このブラウザではマイクを利用できません。SafariのHTTPS接続を確認してください。");
   }
@@ -1607,6 +1669,11 @@ async function connect(automatic = false) {
     S.pendingRemoteIce = [];
     S.hasReceivedVideoFrame = false;
     await ensureAbly(device);
+    if (automatic && S.deviceOnlineState === "offline") {
+      const offlineError = Error("Androidがオフラインです。");
+      offlineError.code = "ANDROID_OFFLINE";
+      throw offlineError;
+    }
 
     if (!Array.isArray(S.iceServers) || !S.iceServers.length) {
       S.iceServers = [
@@ -1616,7 +1683,7 @@ async function connect(automatic = false) {
     }
     const pc = new RTCPeerConnection({
       iceServers: S.iceServers,
-      iceCandidatePoolSize: 4,
+      iceCandidatePoolSize: 1,
       iceTransportPolicy: "all"
     });
     S.pc = pc;
@@ -1752,6 +1819,21 @@ async function connect(automatic = false) {
 
     const pendingLocalIce = [];
     let offerPublished = false;
+    const iceSessionId = S.session;
+    let icePublishChain = Promise.resolve();
+    const queueLocalIceCandidate = candidate => {
+      // Preserve callback order and never let candidates from an old page/session
+      // leak into a newer session after disconnect, device switch, or quick reload.
+      icePublishChain = icePublishChain.then(() => {
+        if (S.pc !== pc || S.session !== iceSessionId ||
+            !S.device || S.device.deviceId !== device.deviceId) return;
+        return publishAblySignal("ice", { candidate });
+      }).catch(error => {
+        console.warn("ICE candidate publish failed", error);
+        toast("ICE候補の送信に失敗しました。");
+      });
+      return icePublishChain;
+    };
     pc.onicecandidate = event => {
       if (!event.candidate || S.pc !== pc) return;
       const candidate = event.candidate.toJSON
@@ -1765,10 +1847,7 @@ async function connect(automatic = false) {
         if (pendingLocalIce.length < 128) pendingLocalIce.push(candidate);
         return;
       }
-      publishAblySignal("ice", { candidate }).catch(error => {
-        console.warn("ICE candidate publish failed", error);
-        toast("ICE候補の送信に失敗しました。");
-      });
+      queueLocalIceCandidate(candidate);
     };
 
     const offer = await pc.createOffer();
@@ -1778,8 +1857,9 @@ async function connect(automatic = false) {
     }
     await publishAblySignal("offer", { description: { type: "offer", sdp: pc.localDescription.sdp } });
     offerPublished = true;
+    // Enqueue all candidates gathered before the Offer first, in callback order.
     for (const candidate of pendingLocalIce.splice(0)) {
-      await publishAblySignal("ice", { candidate });
+      queueLocalIceCandidate(candidate);
     }
 
     $("connect").disabled = true;
@@ -1807,13 +1887,15 @@ async function connect(automatic = false) {
     const fatalPermission = ["NotAllowedError", "PermissionDeniedError", "SecurityError",
       "NotFoundError", "NotSupportedError", "OverconstrainedError"].includes(error.name);
     if (fatalPermission) S.autoReconnectEnabled = false;
-    await disconnect(false, automatic && !fatalPermission, false);
-    toast("接続開始失敗: " + (error.message || "不明なエラー"));
+    await disconnect(false, automatic && !fatalPermission && S.deviceOnlineState !== "offline", false);
+    if (error.code !== "ANDROID_OFFLINE") {
+      toast("接続開始失敗: " + (error.message || "不明なエラー"));
+    }
     if (S.autoReconnectEnabled && !S.manualDisconnect) scheduleReconnect(null, false);
     return false;
   } finally {
     S.connecting = false;
-    $("connect").disabled = !S.device || !!S.pc;
+    $("connect").disabled = !S.device || !!S.pc || S.deviceOnlineState === "offline" || !!S.deviceStopCleanup;
   }
 }
 function detectViewerDeviceName() {
@@ -1828,6 +1910,7 @@ function detectViewerDeviceName() {
 
 function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = null) {
   if (!S.autoReconnectEnabled || S.manualDisconnect || !S.device) return;
+  if (S.deviceOnlineState === "offline" || S.deviceStopCleanup) return;
   if (expectedPc && S.pc !== expectedPc) return;
 
   const waits = [600, 1200, 2500, 5000, 10000, 20000, 30000, 45000];
@@ -1938,7 +2021,7 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   $("remoteVideo").srcObject = null;
   $("remoteVideo").muted = false;
   $("placeholder").classList.remove("hidden");
-  $("connect").disabled = !S.device || S.connecting;
+  $("connect").disabled = !S.device || S.connecting || S.deviceOnlineState === "offline" || !!S.deviceStopCleanup;
   $("disconnect").disabled = true;
   $("camera").disabled = true;
   $("torch").disabled = true;
@@ -1962,7 +2045,10 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   $("remoteMute").classList.toggle("active", S.remoteAudioMuted);
 
   stopLocationRefresh();
-  if (S.device) status("ペアリング済み");
+  if (S.deviceOnlineState === "offline") {
+    status("Androidオフライン・復帰待ち");
+    $("streamState").textContent = "Androidがオンラインに戻ると接続できます。";
+  } else if (S.device) status("ペアリング済み・接続待ち");
   else status("未ペアリング");
   $("pttLock").disabled = !S.device;
   $("keepAwake").disabled = !S.device;
@@ -2227,7 +2313,7 @@ function startRtcStats() {
     try {
       const stats = await peer.getStats();
       if (peer !== S.pc) return;
-      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null, framesDecoded = 0;
+      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null, framesDecoded = 0, selectedCandidatePair = null;
       stats.forEach(item => {
         if (item.type === "outbound-rtp" && !item.isRemote && item.kind === "video") sent += Number(item.bytesSent || 0);
         if (item.type === "inbound-rtp" && !item.isRemote) {
@@ -2241,7 +2327,10 @@ function startRtcStats() {
           }
         }
         if (item.type === "candidate-pair" && item.state === "succeeded" && item.nominated &&
-            Number.isFinite(item.currentRoundTripTime)) rtt = item.currentRoundTripTime;
+            Number.isFinite(item.currentRoundTripTime)) {
+          rtt = item.currentRoundTripTime;
+          selectedCandidatePair = item;
+        }
       });
       const now = performance.now();
       let bitrateKbps = null;
@@ -2271,6 +2360,23 @@ function startRtcStats() {
         " / RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms") +
         " / 損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%");
       const metricParts = [];
+      if (selectedCandidatePair && typeof stats.get === "function") {
+        const local = stats.get(selectedCandidatePair.localCandidateId);
+        const remote = stats.get(selectedCandidatePair.remoteCandidateId);
+        if (local && remote) {
+          const addressFamily = value => {
+            const address = String(value || "");
+            return address.includes(":") ? "IPv6" : address.includes(".") ? "IPv4" : "";
+          };
+          const family = addressFamily(local.address || local.ip) ||
+            addressFamily(remote.address || remote.ip);
+          const protocol = String(local.protocol || remote.protocol || "").toUpperCase();
+          const candidatePairType = String(local.candidateType || "?") + "↔" +
+            String(remote.candidateType || "?");
+          metricParts.push("経路 " + candidatePairType +
+            (protocol ? " / " + protocol : "") + (family ? " / " + family : ""));
+        }
+      }
       metricParts.push("受信FPS " + (fps === null ? "--" : fps.toFixed(0)));
       const targetFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoTargetFps);
       const captureFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoCaptureFps);

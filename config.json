@@ -1,5 +1,5 @@
 {
-  "appVersion": "3.9.0",
+  "appVersion": "3.10.0",
   "gasUrl": "https://script.google.com/macros/s/AKfycbzwUJQI5pDACEaJVYjoqtXnlqKwShkpElpcDvLrX08dr5NKF4JWZqx0cVTkeFyzQcbP_A/exec",
   "pairingTokenTtlSeconds": 0,
   "pairingCodeTtlOptionsMinutes": [
@@ -13,7 +13,8 @@
   "ablyDeviceSdk": "@ably/pubsub-device@3.3.0",
   "stunUrls": [
     "stun:stun.l.google.com:19302",
-    "stun:stun1.l.google.com:19302"
+    "stun:stun1.l.google.com:19302",
+    "stun:stun.cloudflare.com:3478"
   ],
   "networkMode": "stun-only",
   "turnEnabled": false,

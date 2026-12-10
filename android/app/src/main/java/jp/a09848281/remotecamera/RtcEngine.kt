@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.*
@@ -54,6 +55,7 @@ class RtcEngine(
     private val videoSenders = ConcurrentHashMap<String, RtpSender>()
     private val controlChannels = ConcurrentHashMap<String, DataChannel>()
     private val pendingRemoteIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
+    private val outgoingIceQueues = ConcurrentHashMap<String, Channel<JSONObject>>()
     private val remoteDescriptionReady = ConcurrentHashMap.newKeySet<String>()
     private val disposed = AtomicBoolean(false)
     private val cameraRecoveryInProgress = AtomicBoolean(false)
@@ -73,8 +75,8 @@ class RtcEngine(
     private var frontCamera = false
     private var selectedCameraId = ""
     private var currentQuality = "720"
-    private var currentDataMode = "standard"
-    private var currentFps = 24
+    private var currentDataMode = "auto"
+    private var currentFps = 20
     private var captureWidth = 1280
     private var captureHeight = 720
     private var captureFps = 24
@@ -439,6 +441,7 @@ class RtcEngine(
 
     fun handleOffer(sessionId: String, sdp: String) {
         try {
+            outgoingIceQueues.remove(sessionId)?.close()
             peers.remove(sessionId)?.let { oldPeer ->
                 try { controlChannels.remove(sessionId)?.dispose() } catch (_: Exception) {}
                 try { oldPeer.close() } catch (_: Exception) {}
@@ -454,8 +457,15 @@ class RtcEngine(
             val config = PeerConnection.RTCConfiguration(iceServers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                // Keep IPv6 candidates enabled, including on Wi-Fi when the
+                // device locks its screen. Continue gathering after route
+                // changes so fresh candidates can be trickled to the viewer.
+                disableIPv6OnWifi = false
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
             val answerSent = AtomicBoolean(false)
+            val outgoingIceQueue = Channel<JSONObject>(Channel.UNLIMITED)
+            outgoingIceQueues[sessionId] = outgoingIceQueue
             lateinit var peer: PeerConnection
             val observer = object : PeerConnection.Observer {
                 override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -483,12 +493,10 @@ class RtcEngine(
                         .put("candidate", candidate.sdp)
                         .put("sdpMid", candidate.sdpMid ?: JSONObject.NULL)
                         .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            onSignal(sessionId, "ice", JSONObject().put("candidate", value))
-                        } catch (error: Exception) {
-                            onState("ICE候補送信失敗: " + (error.message ?: "通信エラー"))
-                        }
+                    // PeerConnection callbacks arrive in candidate order. Feed one
+                    // per-session FIFO so asynchronous Ably publishes cannot overtake.
+                    if (outgoingIceQueue.trySend(value).isFailure) {
+                        onState("ICE候補キューが閉じています。接続を作り直してください。")
                     }
                 }
                 override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
@@ -500,7 +508,24 @@ class RtcEngine(
                         channel.registerObserver(object:DataChannel.Observer {
                             override fun onBufferedAmountChange(previousAmount:Long) {}
                             override fun onStateChange() {
-                                if(channel.state()==DataChannel.State.OPEN)onConnectionState(sessionId,"DATA_CHANNEL_OPEN")
+                                when (channel.state()) {
+                                    DataChannel.State.OPEN -> onConnectionState(sessionId, "DATA_CHANNEL_OPEN")
+                                    DataChannel.State.CLOSED -> {
+                                        // A page reload (including the bookmarklet's ↻ button)
+                                        // closes the remote SCTP channel. The peer cannot reopen
+                                        // this channel, so release only this stale viewer now
+                                        // instead of waiting for the 8-second ICE watchdog.
+                                        scope.launch(Dispatchers.IO) {
+                                            if (!disposed.get() &&
+                                                peers[sessionId] === peer &&
+                                                controlChannels[sessionId] === channel &&
+                                                channel.state() == DataChannel.State.CLOSED) {
+                                                failSession(sessionId, peer, "Remote viewer DataChannel closed")
+                                            }
+                                        }
+                                    }
+                                    else -> Unit
+                                }
                             }
                             override fun onMessage(buffer:DataChannel.Buffer) {
                                 if(buffer.binary)return
@@ -519,6 +544,16 @@ class RtcEngine(
             peer = factory!!.createPeerConnection(config, observer)
                 ?: error("PeerConnectionを作成できません。")
             peers[sessionId] = peer
+            scope.launch(Dispatchers.IO) {
+                for (candidate in outgoingIceQueue) {
+                    if (peers[sessionId] !== peer) break
+                    try {
+                        onSignal(sessionId, "ice", JSONObject().put("candidate", candidate))
+                    } catch (error: Exception) {
+                        onState("ICE候補送信失敗: " + (error.message ?: "通信エラー"))
+                    }
+                }
+            }
             videoSenders[sessionId] = peer.addTrack(videoTrack, listOf("remote-camera"))
             peer.addTrack(audioTrack, listOf("remote-camera"))
             peer.setRemoteDescription(object : SdpObserver {
@@ -571,6 +606,7 @@ class RtcEngine(
             }, SessionDescription(SessionDescription.Type.OFFER, sdp))
         } catch (e: Exception) {
             Log.e("RemoteCameraRTC", "Offer processing failed; cleaning partial RTC state", e)
+            outgoingIceQueues.remove(sessionId)?.close()
             try {
                 peers.remove(sessionId)?.let { failedPeer ->
                     remoteDescriptionReady.remove(sessionId)
@@ -616,6 +652,7 @@ class RtcEngine(
     private fun failSession(sessionId: String, peer: PeerConnection, reason: String) {
         if (peers[sessionId] !== peer) return
         peers.remove(sessionId, peer)
+        outgoingIceQueues.remove(sessionId)?.close()
         remoteDescriptionReady.remove(sessionId)
         pendingRemoteIce.remove(sessionId)
         videoSenders.remove(sessionId)
@@ -634,6 +671,7 @@ class RtcEngine(
     @Synchronized
     fun closeSession(sessionId: String) {
         val peer=peers.remove(sessionId)
+        outgoingIceQueues.remove(sessionId)?.close()
         remoteDescriptionReady.remove(sessionId)
         pendingRemoteIce.remove(sessionId)
         videoSenders.remove(sessionId)
@@ -842,6 +880,8 @@ class RtcEngine(
 
     fun dispose(){
         if(!disposed.compareAndSet(false,true))return
+        outgoingIceQueues.values.forEach { try { it.close() } catch (_: Exception) {} }
+        outgoingIceQueues.clear()
         controlChannels.values.forEach{try{it.dispose()}catch(_:Exception){}}
         controlChannels.clear()
         peers.values.forEach{try{it.close()}catch(_:Exception){};try{it.dispose()}catch(_:Exception){}}

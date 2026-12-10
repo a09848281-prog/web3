@@ -1,4 +1,4 @@
-name: Web3 validation and Pages deployment
+name: Web3 3.10.0 validation and Pages deployment
 on:
   push:
     branches: ["main", "feature/**"]
@@ -83,10 +83,10 @@ jobs:
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          name: web3-pages-v3-9-0-${{ github.run_id }}-${{ github.run_attempt }}
+          name: web3-pages-v3-10-0-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
         with:
-          artifact_name: web3-pages-v3-9-0-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact_name: web3-pages-v3-10-0-${{ github.run_id }}-${{ github.run_attempt }}

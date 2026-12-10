@@ -81,8 +81,8 @@ class MonitorService : Service() {
     private var connectedInterval = 30L
     private var idleInterval = 300L
     private var currentQuality = "720"
-    private var currentDataMode = "standard"
-    private var currentFps = 24
+    private var currentDataMode = "auto"
+    private var currentFps = 20
     private var lastDevicePollAt = 0L
     private var lastAblyConnectAttemptAt = 0L
     private var lastLocationAttempt = 0L
@@ -353,6 +353,19 @@ class MonitorService : Service() {
         pollJob = null
         locationJob?.cancel()
         locationJob = null
+        // Send an explicit stop reason to every active viewer before closing
+        // Ably. This prevents the viewer interpreting an intentional service
+        // stop as a transient ICE failure and starting an automatic retry loop.
+        sessionReplyChannels.toMap().forEach { (sessionId, replyChannel) ->
+            try {
+                ablySignal?.publish(
+                    replyChannel, sessionId, "hangup",
+                    JSONObject().put("reason", "android_stopped")
+                )
+            } catch (error: Exception) {
+                Log.w("RemoteCameraService", "Could not notify viewer about Android stop", error)
+            }
+        }
         rtc?.dispose()
         rtc = null
         releaseMotionMonitorCamera()
@@ -1051,10 +1064,10 @@ class MonitorService : Service() {
             "quality", prefs.getString("requestedQuality", "720") ?: "720"
         )
         val requestedDataMode = settings.optString(
-            "dataMode", prefs.getString("requestedDataMode", "standard") ?: "standard"
+            "dataMode", prefs.getString("requestedDataMode", "auto") ?: "auto"
         )
         val previousQuality = prefs.getString("requestedQuality", "720") ?: "720"
-        val previousDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
+        val previousDataMode = prefs.getString("requestedDataMode", "auto") ?: "auto"
         val previousFps = prefs.getInt("fps", 24).coerceIn(10, 60)
         val requestedFps = settings.optInt("fps", previousFps).coerceIn(10, 60)
         val requestChanged = requestedQuality != previousQuality || requestedDataMode != previousDataMode || requestedFps != previousFps
@@ -1074,7 +1087,7 @@ class MonitorService : Service() {
             if (resetAdaptiveState) "720" else prefs.getString("adaptiveQuality", "720") ?: "720"
         } else requestedQuality
         currentDataMode = if (requestedDataMode == "auto") {
-            if (resetAdaptiveState) "standard" else prefs.getString("adaptiveDataMode", "standard") ?: "standard"
+            if (resetAdaptiveState) "auto" else prefs.getString("adaptiveDataMode", "auto") ?: "auto"
         } else requestedDataMode
         val automatic = requestedQuality == "auto" || requestedDataMode == "auto"
         currentFps = if (automatic && !resetAdaptiveState) {
@@ -1091,7 +1104,7 @@ class MonitorService : Service() {
     private fun applyAdaptiveQuality(payload: JSONObject) {
         if (powerSaveActive) return
         val requestedQuality = prefs.getString("requestedQuality", "720") ?: "720"
-        val requestedDataMode = prefs.getString("requestedDataMode", "standard") ?: "standard"
+        val requestedDataMode = prefs.getString("requestedDataMode", "auto") ?: "auto"
         val autoQuality = requestedQuality == "auto"
         val autoDataMode = requestedDataMode == "auto"
 
