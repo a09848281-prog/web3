@@ -890,3 +890,76 @@ test("Viewer diagnostics report selected ICE candidate type and address family w
   assert.match(app, /addressFamily/);
   assert.match(app, /"IPv6" : address\.includes\("\."\) \? "IPv4"/);
 });
+
+
+test("Viewer sends one-way DataChannel heartbeats every five seconds and stops them on close", () => {
+  assert.match(app, /function startViewerHeartbeat\(pc, channel\)/);
+  assert.match(app, /channel\.send\(JSON\.stringify\(\{ type: "heartbeat", sentAtMs: Date\.now\(\) \}\)\)/);
+  assert.match(app, /setInterval\(send, 5000\)/);
+  assert.match(app, /function stopViewerHeartbeat\(\)/);
+  assert.match(app, /stopViewerHeartbeat\(\);\s*rejectPendingDataChannelCommands/);
+  assert.match(app, /startViewerHeartbeat\(pc, control\)/);
+});
+
+test("Android expires an individual Web viewer after 15 seconds without heartbeat and returns to standby when last viewer leaves", () => {
+  assert.match(rtc, /fun hasOpenControlChannel\(sessionId: String\)/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs = ConcurrentHashMap/);
+  assert.match(monitor, /now - it\.value >= 15_000L/);
+  assert.match(monitor, /heartbeat\.optString\("type"\) == "heartbeat"/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs\.remove\(sessionId, observedAt\)/);
+  assert.match(monitor, /closeRtcViewerSession\(sessionId\)/);
+  assert.match(monitor, /映像を解放して監視待機中/);
+  assert.match(monitor, /応答がないWeb端末だけ切断しました/);
+});
+
+test("Viewer liveness timestamps and cleanup are isolated per session for multi-viewer use", () => {
+  assert.match(monitor, /lastViewerHeartbeatAtMs\[sessionId\]/);
+  assert.match(monitor, /lastViewerHeartbeatAtMs\.remove\(sessionId\)/);
+  assert.match(monitor, /engine\.hasOpenControlChannel\(sessionId\)/);
+  assert.match(rtc, /fun peerCount\(\):Int=peers\.size/);
+  assert.match(monitor, /if \(\(rtc\?\.peerCount\(\) \?: 0\) == 0\)/);
+});
+
+test("History clips are stitched into a sequential MediaSource timeline with a rolling decode buffer", () => {
+  assert.match(app, /new MediaSource\(\)/);
+  assert.match(app, /mediaSource\.addSourceBuffer\(mime\)/);
+  assert.match(app, /sourceBuffer\.mode = "sequence"/);
+  assert.match(app, /item\.blob\.arrayBuffer\(\)/);
+  assert.match(app, /sourceBuffer\.appendBuffer\(buffer\)/);
+  assert.match(app, /function pumpHistoryMediaAppend\(/);
+  assert.match(app, /function pruneHistoryMediaBuffer\(/);
+  assert.match(app, /video\.currentTime\) - 45/);
+  assert.match(app, /function fallbackHistoryPlayback\(/);
+});
+
+test("History MediaSource appending is serialized and unsupported formats use a safe fallback", () => {
+  assert.match(app, /historyAppendInFlight/);
+  assert.match(app, /sourceBuffer\.updating \|\| S\.historyAppendInFlight/);
+  assert.match(app, /sourceBuffer\.addEventListener\("updateend"/);
+  assert.match(app, /MediaSource\.isTypeSupported\(mime\)/);
+  assert.match(app, /QuotaExceededError/);
+  assert.match(app, /連続再生できないため、区間別再生へ切り替えました/);
+});
+
+test("History labels identify full calendar date and time for start, end and selected playback position", () => {
+  assert.match(app, /function historyDateTime\(ms\)/);
+  assert.match(app, /year: "numeric", month: "2-digit", day: "2-digit"/);
+  assert.match(app, /historyDateTime\(first\.startMs\)/);
+  assert.match(app, /historyDateTime\(last\.endMs\)/);
+  assert.match(app, /historyCurrentLabel/);
+  assert.match(html, /開始日時/);
+  assert.match(html, /最新日時/);
+  assert.match(html, /選択中:/);
+});
+
+test("FPS auto-stabilization can be independently enabled or disabled and persists per Android device", () => {
+  assert.match(html, /id="fpsAutoStabilize" type="checkbox" checked/);
+  assert.match(app, /fpsAutoStabilize/);
+  assert.match(app, /rc_fps_stabilize_/);
+  assert.match(app, /S\.adaptive\.enabled = \$\("fpsAutoStabilize"\)\.checked/);
+  assert.match(app, /if \(!S\.adaptive\.enabled\) return/);
+  assert.match(app, /resetAdaptive: true/);
+  assert.match(monitor, /settings\.optBoolean\("resetAdaptive", false\)/);
+  assert.match(monitor, /remove\("adaptiveQuality"\)/);
+  assert.match(monitor, /remove\("adaptiveFps"\)/);
+});
