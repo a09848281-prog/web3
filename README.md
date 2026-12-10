@@ -1,8 +1,8 @@
-# Remote Camera Web3 3.9.0
+# Remote Camera Web3 3.10.0
 
 Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠隔監視するシステムです。旧 `web2` は変更せず参照用として保持します。
 
-> **開発状態:** v3.9.0は機能追加を含む検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
+> **開発状態:** v3.10.0は機能追加を含む検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
 
 ## アーキテクチャ
 
@@ -24,7 +24,7 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 4. RTC未接続中は、AndroidがGASへ登録・ペアリング失効状態を確認します。ペアリング待機中は短い間隔、接続中は低頻度の状態確認へ切り替えます。
 5. WebRTCメディアはDTLS-SRTP、DataChannelはDTLSで暗号化します。AblyとGASはTLS / HTTPSを使用します。
 
-## v3.9.0の主な改善
+## v3.10.0の主な改善
 
 - WebからAndroidカメラとAndroidマイクを個別にON/OFFできます。制御はWebRTC DataChannelのACK付きコマンドを使用します。
 - Android Foreground ServiceはAblyの専用ステータスチャンネルへ約10秒ごとに生存通知を送信します。Webは通知を受信してオンライン表示を更新し、約35秒間通知が途切れるとオフラインとして表示します。
@@ -48,11 +48,34 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 
 Androidアプリでは予約なしで無期限の監視待機を開始できます。時刻予約はピッカーから設定し、通知欄の「監視を停止」からForeground Serviceを停止できます。
 
-## セットアップ
+## 最短セットアップ
 
-- [セットアップ手順](docs/SETUP.md)
-- [10項目の不具合監査・リリースゲート](docs/BUG-AUDIT-3.5.0.md)
+| 順番 | 作業場所 | やること |
+|---|---|---|
+| 1 | **GitHub** | Actions が成功し、Pages が公開されていることを確認 |
+| 2 | **GAS** | `gas/Code.gs` を Apps Script に貼り付け、デプロイを「新しいバージョン」で更新 |
+| 3 | **Ably** | Pub/Sub アプリの API キーを GAS のスクリプトプロパティ `ABLY_API_KEY` に設定 |
+| 4 | **APK** | Actions の `remote-camera-web3-debug-apk` をダウンロードして Android にインストール |
+| 5 | **Web / PWA** | 公開ページを開き、APKに表示されたQRコードを読み取って接続 |
+
+### よく使うリンク
+
+- Webアプリ: https://a09848281-prog.github.io/web3/
+- GitHubリポジトリ: https://github.com/a09848281-prog/web3
+- GitHub Actions: https://github.com/a09848281-prog/web3/actions
+- GASコード: https://github.com/a09848281-prog/web3/blob/main/gas/Code.gs
+- [詳しいセットアップ](docs/SETUP.md)
+- [100項目の監査記録](docs/BUG-AUDIT-3.10.0.md)
+- [TURNなしNAT越えの設計](docs/NAT-TRAVERSAL.md)
 - [通信プロトコル](docs/PROTOCOL.md)
+
+### 画質の初期設定
+
+初期値は **720p・軽量自動モード・最大20FPS・最大約1.2Mbps** です。通信状態に応じて送信量を抑えます。画質を優先するときは「標準」または「高画質」へ変更できます。「節約」は最大15FPS・約650kbpsです。
+
+### 更新の確認方法
+
+GitHub Actions の `web-check` と `android-build` が両方成功していることを確認します。Web公開は `deploy-pages` の成功後に反映されます。GASはGitHub更新だけでは自動反映されないため、Apps Scriptへ `gas/Code.gs` を反映し、新しいバージョンで再デプロイしてください。APKはActionsの実行ごとに生成される成果物を使います。
 
 ## ネットワーク制約
 
