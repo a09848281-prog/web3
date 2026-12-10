@@ -5,7 +5,8 @@
   const STORE_NAME = "segments";
   const DB_VERSION = 1;
   const WINDOW_MS = 60 * 60 * 1000;
-  const SEGMENT_MS = 15000;
+  // Longer standalone clips mean far fewer decoder reloads; the Web viewer preloads the next clip.
+  const SEGMENT_MS = 60000;
   const MAX_BYTES = 300 * 1024 * 1024;
   const MIN_BUDGET_BYTES = 12 * 1024 * 1024;
   let databasePromise = null;
