@@ -43,6 +43,8 @@ const S = {
   deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null, deviceStopCleanup: null,
   statusChannelReady: false, statusSubscribedAt: 0, ablyStatusChannel: null,
   historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
+  historyPlaybackVideo: null, historyPreloadUrl: "", historyPreloadedIndex: -1,
+  viewerHeartbeatTimer: null, viewerHeartbeatSession: "", autoFpsStabilityEnabled: true,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -229,7 +231,122 @@ const HISTORY_ENABLED_KEY = "rc_history_buffer_enabled_v1";
 function historyBufferAutoEnabled() { return storageGet(HISTORY_ENABLED_KEY) !== "false"; }
 function historyClock(ms) {
   const date = new Date(Number(ms));
-  return Number.isFinite(date.getTime()) ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "--:--:--";
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString("ja-JP", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+      })
+    : "--:--:--";
+}
+function currentHistoryVideo() {
+  return S.historyPlaybackVideo || $("historyVideo");
+}
+function otherHistoryVideo(video = currentHistoryVideo()) {
+  return video === $("historyVideo") ? $("historyPreloadVideo") : $("historyVideo");
+}
+function revokeHistoryUrl(url) {
+  if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
+}
+function clearHistoryPreload() {
+  const preload = otherHistoryVideo();
+  preload.pause();
+  preload.oncanplay = null;
+  preload.onerror = null;
+  preload.onended = null;
+  preload.ontimeupdate = null;
+  preload.removeAttribute("src");
+  preload.load();
+  preload.classList.add("hidden");
+  preload.muted = true;
+  revokeHistoryUrl(S.historyPreloadUrl);
+  S.historyPreloadUrl = "";
+  S.historyPreloadedIndex = -1;
+}
+async function prepareNextHistoryClip() {
+  const rows = S.historySegments || [];
+  const nextIndex = S.historyPlaybackIndex + 1;
+  if (nextIndex < 0 || nextIndex >= rows.length) {
+    clearHistoryPreload();
+    return false;
+  }
+  const active = currentHistoryVideo();
+  const preload = otherHistoryVideo(active);
+  if (S.historyPreloadedIndex === nextIndex && preload.src) return preload.readyState >= 2;
+  clearHistoryPreload();
+  const row = rows[nextIndex];
+  S.historyPreloadUrl = URL.createObjectURL(row.blob);
+  S.historyPreloadedIndex = nextIndex;
+  preload.muted = true;
+  preload.controls = true;
+  preload.preload = "auto";
+  preload.src = S.historyPreloadUrl;
+  preload.load();
+  return new Promise(resolve => {
+    let finished = false;
+    const done = ready => {
+      if (finished) return;
+      finished = true;
+      preload.oncanplay = null;
+      preload.onerror = null;
+      resolve(ready);
+    };
+    preload.oncanplay = () => done(true);
+    preload.onerror = () => done(false);
+    if (preload.readyState >= 3) done(true);
+    setTimeout(() => done(preload.readyState >= 2), 2500);
+  });
+}
+function updateHistoryPlaybackPosition(video, index) {
+  if (currentHistoryVideo() !== video || S.historyPlaybackIndex !== index) return;
+  const row = (S.historySegments || [])[index];
+  if (!row) return;
+  const selectedAt = Math.min(Number(row.endMs), Number(row.startMs) + Math.max(0, video.currentTime) * 1000);
+  const seek = $("historySeek");
+  if (seek && !seek.dataset.dragging) seek.value = String(selectedAt);
+  $("historyCurrentLabel").textContent = historyClock(selectedAt);
+}
+function bindHistoryPlayback(video, index) {
+  video.onended = () => advanceHistoryPlayback(video, index).catch(error => {
+    console.warn("History playlist transition failed", error);
+    $("historyStatus").textContent = "次の動画へ切り替えられませんでした。スライダーで再試行してください。";
+  });
+  video.ontimeupdate = () => updateHistoryPlaybackPosition(video, index);
+}
+async function advanceHistoryPlayback(video, index) {
+  if (currentHistoryVideo() !== video || S.historyPlaybackIndex !== index) return;
+  const rows = S.historySegments || [];
+  const nextIndex = index + 1;
+  if (nextIndex >= rows.length) {
+    $("historyStatus").textContent = "保存済み履歴の最後です。新しい映像が保存されると続きが追加されます。";
+    return;
+  }
+  let ready = S.historyPreloadedIndex === nextIndex && otherHistoryVideo(video).readyState >= 2;
+  if (!ready) ready = await prepareNextHistoryClip();
+  if (currentHistoryVideo() !== video || S.historyPlaybackIndex !== index) return;
+  const nextVideo = otherHistoryVideo(video);
+  if (S.historyPreloadedIndex !== nextIndex || nextVideo.readyState < 2) {
+    playHistoryAt(rows[nextIndex].startMs, true);
+    return;
+  }
+  const oldUrl = S.historyPlaybackUrl;
+  video.pause();
+  video.onended = null;
+  video.ontimeupdate = null;
+  video.classList.add("hidden");
+  nextVideo.classList.remove("hidden");
+  nextVideo.muted = false;
+  S.historyPlaybackVideo = nextVideo;
+  S.historyPlaybackIndex = nextIndex;
+  S.historyPlaybackUrl = S.historyPreloadUrl;
+  S.historyPreloadUrl = "";
+  S.historyPreloadedIndex = -1;
+  revokeHistoryUrl(oldUrl);
+  bindHistoryPlayback(nextVideo, nextIndex);
+  $("historySeek").value = String(rows[nextIndex].startMs);
+  $("historyCurrentLabel").textContent = historyClock(rows[nextIndex].startMs);
+  try { await nextVideo.play(); }
+  catch (_) { $("historyStatus").textContent = "次の動画は読み込み済みです。再生ボタンを押してください。"; }
+  prepareNextHistoryClip().catch(error => console.warn("Could not preload next history clip", error));
 }
 function updateHistoryPanel() {
   const rows = S.historySegments || [], active = !!S.historyBuffer?.active, seek = $("historySeek");
@@ -247,8 +364,8 @@ function updateHistoryPanel() {
   seek.min = String(first.startMs); seek.max = String(Math.max(first.startMs + 1, last.endMs));
   if (!seek.dataset.dragging && S.historyPlaybackIndex < 0) seek.value = String(last.endMs);
   seek.disabled = false;
-  $("historyStart").textContent = historyClock(first.startMs);
-  $("historyEnd").textContent = historyClock(last.endMs);
+  $("historyStart").textContent = "開始 " + historyClock(first.startMs);
+  $("historyEnd").textContent = "終了 " + historyClock(last.endMs);
   const seconds = Math.max(0, Math.floor((last.endMs - first.startMs) / 1000));
   const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map(v => String(v).padStart(2, "0")).join(":");
   const size = rows.reduce((n, row) => n + (row.sizeBytes || row.blob.size || 0), 0);
@@ -292,10 +409,16 @@ async function toggleHistoryBuffer() {
   }
 }
 function closeHistoryPlayback() {
-  const video = $("historyVideo");
-  video.pause(); video.onended = null; video.removeAttribute("src"); video.load(); video.classList.add("hidden");
-  if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
-  S.historyPlaybackUrl = ""; S.historyPlaybackIndex = -1; $("remoteVideo").classList.remove("hidden"); updateHistoryPanel();
+  const videos = [$("historyVideo"), $("historyPreloadVideo")];
+  videos.forEach(video => {
+    video.pause();
+    video.onended = null; video.ontimeupdate = null; video.oncanplay = null; video.onerror = null;
+    video.removeAttribute("src"); video.load(); video.classList.add("hidden");
+  });
+  revokeHistoryUrl(S.historyPlaybackUrl); revokeHistoryUrl(S.historyPreloadUrl);
+  S.historyPlaybackUrl = ""; S.historyPreloadUrl = ""; S.historyPreloadedIndex = -1;
+  S.historyPlaybackIndex = -1; S.historyPlaybackVideo = null;
+  $("remoteVideo").classList.remove("hidden"); updateHistoryPanel();
 }
 function playHistoryAt(timestamp, autoplay = true) {
   const rows = S.historySegments || []; if (!rows.length) return;
@@ -309,22 +432,31 @@ function playHistoryAt(timestamp, autoplay = true) {
       return distance < bestDistance ? candidate : best;
     }, 0);
   }
-  const row = rows[index], video = $("historyVideo"), offset = Math.max(0, (value - row.startMs) / 1000);
+  const row = rows[index], video = currentHistoryVideo();
+  const offset = Math.max(0, (value - row.startMs) / 1000);
   if (S.historyPlaybackIndex === index && video.src && video.readyState >= 1) {
     video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
-    if (autoplay) video.play().catch(() => {}); return;
+    $("historyCurrentLabel").textContent = historyClock(value);
+    if (autoplay) video.play().catch(() => {});
+    prepareNextHistoryClip().catch(error => console.warn("Could not preload next history clip", error));
+    return;
   }
-  if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
-  S.historyPlaybackUrl = URL.createObjectURL(row.blob); S.historyPlaybackIndex = index;
+  clearHistoryPreload();
+  video.pause(); video.onended = null; video.ontimeupdate = null;
+  video.removeAttribute("src"); video.load();
+  revokeHistoryUrl(S.historyPlaybackUrl);
+  S.historyPlaybackUrl = URL.createObjectURL(row.blob);
+  S.historyPlaybackIndex = index; S.historyPlaybackVideo = video;
   $("remoteVideo").classList.add("hidden"); video.classList.remove("hidden");
-  video.onended = () => {
-    const next = S.historyPlaybackIndex + 1;
-    if (next < S.historySegments.length) playHistoryAt(S.historySegments[next].startMs, true);
-    else $("historyStatus").textContent = "保存済み履歴の末尾です。";
-  };
+  bindHistoryPlayback(video, index);
   video.onloadedmetadata = () => {
     video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
-    if (autoplay) video.play().catch(() => {});
+    $("historySeek").value = String(value);
+    $("historyCurrentLabel").textContent = historyClock(value);
+    if (autoplay) video.play().catch(() => {
+      $("historyStatus").textContent = "再生ボタンを押すと履歴動画を再生します。";
+    });
+    prepareNextHistoryClip().catch(error => console.warn("Could not preload next history clip", error));
   };
   video.src = S.historyPlaybackUrl; video.load(); updateHistoryPanel();
 }
@@ -1692,6 +1824,7 @@ async function connect(automatic = false) {
 
     control.onopen = () => {
       if (S.pc !== pc) return;
+      startViewerHeartbeat(pc, control, S.session);
       $("diagnostics").disabled = false;
       $("torch").disabled = !S.flashAvailable;
       updateRemoteStreamButtons();
@@ -1713,6 +1846,7 @@ async function connect(automatic = false) {
       if (S.keepAwakeWanted && !S.wakeLock) enableScreenWakeLock().catch(() => {});
     };
     control.onclose = () => {
+      stopViewerHeartbeat();
       if (S.pc !== pc) return;
       $("diagnostics").disabled = true;
       $("torch").disabled = true;
@@ -1949,6 +2083,7 @@ function scheduleReconnect(expectedPc, forceReconnect = false, initialWait = nul
   }, requestedWait);
 }
 async function disconnect(sendCommand = true, preserveMic = false, notifyRemote = sendCommand) {
+  stopViewerHeartbeat();
   if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
   S.reconnectTimer = null;
   S.reconnectDueAt = 0;
@@ -2056,6 +2191,25 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
 function resetAdaptiveQuality() {
   S.adaptive.tier = 2; S.adaptive.bad = 0; S.adaptive.good = 0; S.adaptive.lastChange = 0;
 }
+async function setAutoFpsStabilityEnabled(enabled) {
+  S.autoFpsStabilityEnabled = !!enabled;
+  storageSet("rc_auto_fps_stability_v1", String(S.autoFpsStabilityEnabled));
+  resetAdaptiveQuality();
+  if (!S.autoFpsStabilityEnabled && S.control?.readyState === "open") {
+    try {
+      await sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: true });
+      $("networkSummary").textContent = "FPS自動安定化 OFF・指定FPSへ戻しました";
+      toast("FPS自動安定化をOFFにし、指定FPSへ戻しました。");
+    } catch (error) {
+      toast("OFFにしましたが、Androidへの設定復元に失敗しました: " + error.message);
+    }
+  } else {
+    $("networkSummary").textContent = S.autoFpsStabilityEnabled
+      ? "FPS自動安定化 ON・通信状態を監視中"
+      : "FPS自動安定化 OFF";
+    toast(S.autoFpsStabilityEnabled ? "FPS自動安定化をONにしました。" : "FPS自動安定化をOFFにしました。");
+  }
+}
 function updateDataModeHelp() {
   const hints = {
     auto: "通信状態に合わせて画質・FPSを自動調整。映像ビットレート上限は約1.2Mbps・20FPSです。",
@@ -2129,6 +2283,29 @@ async function saveSettings(){
     toast("ブラウザー内には保存しましたが、サーバー保存に失敗しました: "+error.message);
   }
 }
+function startViewerHeartbeat(peer, control, sessionId) {
+  stopViewerHeartbeat();
+  S.viewerHeartbeatSession = sessionId;
+  const send = () => {
+    if (S.pc !== peer || S.control !== control || S.session !== sessionId || control.readyState !== "open") {
+      stopViewerHeartbeat();
+      return;
+    }
+    try { control.send(JSON.stringify({ type: "viewer_heartbeat", sentAt: Date.now() })); }
+    catch (error) {
+      console.warn("Viewer heartbeat send failed", error);
+      stopViewerHeartbeat();
+    }
+  };
+  send();
+  S.viewerHeartbeatTimer = setInterval(send, 5000);
+}
+function stopViewerHeartbeat() {
+  if (S.viewerHeartbeatTimer) clearInterval(S.viewerHeartbeatTimer);
+  S.viewerHeartbeatTimer = null;
+  S.viewerHeartbeatSession = "";
+}
+
 function sendControl(name,payload={},requestId=rid()){
   if(!S.control||S.control.readyState!=="open")return false;
   try{S.control.send(JSON.stringify({type:"command",command:name,requestId,payload}));return requestId;}
@@ -2257,6 +2434,7 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
 }
 function stopRtcStats(){if(S.statsTimer)clearInterval(S.statsTimer);S.statsTimer=null;}
 function maybeAdaptQuality(rttMs, lossPercent, measuredFps) {
+  if (!S.autoFpsStabilityEnabled) return;
   const selectedQuality = $("quality").value;
   const selectedMode = $("dataMode").value;
   const autoQuality = selectedQuality === "auto";
@@ -2899,6 +3077,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (S.pc) startVideoWatchdog(S.pc);
     }
+  });
+  const storedFpsStability = storageGet("rc_auto_fps_stability_v1");
+  S.autoFpsStabilityEnabled = storedFpsStability !== "false";
+  $("adaptiveFpsStability").checked = S.autoFpsStabilityEnabled;
+  $("adaptiveFpsStability").addEventListener("change", event => {
+    setAutoFpsStabilityEnabled(event.target.checked);
   });
   $("fps").addEventListener("input", updateSliderLabels);
   $("fps").addEventListener("change", () => {
