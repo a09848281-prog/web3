@@ -102,9 +102,7 @@ class MonitorService : Service() {
     private var networkRecoveryJob: Job? = null
     @Volatile private var networkRecoveryPending = false
     @Volatile private var lastNetworkSignature = ""
-    private var torchCameraId: String? = null
     @Volatile private var pairingAwaiting = true
-    private var torchEnabled = false
     @Volatile private var flashAvailableCache: Boolean? = null
 
     override fun onCreate() {
@@ -366,12 +364,14 @@ class MonitorService : Service() {
                 Log.w("RemoteCameraService", "Could not notify viewer about Android stop", error)
             }
         }
+        try { rtc?.setTorchEnabled(false) } catch (error: Exception) {
+            Log.w("RemoteCameraService", "Torch will be released when the camera session closes", error)
+        }
         rtc?.dispose()
         rtc = null
         releaseMotionMonitorCamera()
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
-        try { setTorch(false) } catch (_: Exception) {}
         updateStreamWakeLock(false)
         sessionViewerNames.clear()
         prefs.edit().putBoolean("monitoringEnabled", false)
@@ -629,9 +629,6 @@ class MonitorService : Service() {
             if (!hasPeers) {
                 engine.dispose()
                 if (rtc === engine) rtc = null
-                try { setTorch(false) } catch (error: Exception) {
-                    Log.w("RemoteCameraService", "Could not switch off flashlight after final viewer disconnected", error)
-                }
                 updateStreamWakeLock(false)
             }
         }
@@ -661,7 +658,7 @@ class MonitorService : Service() {
                 val payload=req.optJSONObject("payload")?:JSONObject()
                 val result=executeDataChannelCommand(sessionId,name,payload)
                 rtc?.sendControl(sessionId,JSONObject().put("type","ack").put("requestId",requestId).put("ok",true).put("message",result))
-                if (name == "torch" || name == "camera_stream" || name == "microphone_stream") {
+                if (name == "torch" || name == "camera" || name == "camera_stream" || name == "microphone_stream") {
                     sendTelemetry()
                 }
                 if(name=="disconnect"){
@@ -880,24 +877,9 @@ class MonitorService : Service() {
     }
 
     @Synchronized
-    private fun setTorch(enabled:Boolean): String {
-        val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-        // Match Web2: choose the first rear-facing camera that advertises a flash.
-        if (!enabled && !torchEnabled && torchCameraId == null) return "ライトはOFFです。"
-        val targetId = if (!enabled) torchCameraId ?: return "ライトはOFFです。" else
-            manager.cameraIdList.firstOrNull { id ->
-                try {
-                    val chars = manager.getCameraCharacteristics(id)
-                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
-                        chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                } catch (error: Exception) {
-                    Log.w("RemoteCameraService", "Could not inspect rear flash camera $id", error); false
-                }
-            } ?: error("ライト対応の背面カメラが見つかりません。")
-        manager.setTorchMode(targetId, enabled)
-        torchEnabled = enabled
-        torchCameraId = if (enabled) targetId else null
-        return if (enabled) "ライトをONにしました。" else "ライトをOFFにしました。"
+    private fun setTorch(enabled: Boolean): String {
+        val engine = rtc ?: error("先にAndroidカメラを起動してWebRTC接続してください。")
+        return engine.setTorchEnabled(enabled)
     }
 
     private fun sendNetworkDiagnostic(sessionId:String,reason:String=lastNetworkError) {
@@ -990,7 +972,7 @@ class MonitorService : Service() {
             .put("cameraId",rtc?.currentCameraId() ?: "")
             .put("cameraEnabled",rtc?.isCameraEnabled() == true)
             .put("microphoneEnabled",rtc?.isMicrophoneEnabled() == true)
-            .put("flashAvailable",flashAvailable).put("flashEnabled",torchEnabled)
+            .put("flashAvailable",flashAvailable).put("flashEnabled",rtc?.isTorchEnabled() == true)
             .put("videoTargetFps",rtc?.currentTargetFps() ?: -1)
             .put("videoCaptureFps",rtc?.currentCaptureFps() ?: -1)
             .put("videoCaptureSize",rtc?.currentCaptureSize() ?: "")
