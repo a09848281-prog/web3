@@ -829,6 +829,7 @@ test("New installations use a lighter 720p streaming preset", () => {
   assert.match(html, /id="fps"[^>]*value="20"/);
   assert.match(monitor, /currentDataMode = "auto"/);
   assert.match(rtc, /currentDataMode = "auto"/);
+  assert.match(monitor, /if \(resetAdaptiveState\) "auto"/);
   assert.match(monitor, /currentFps = 20/);
   assert.match(rtc, /currentFps = 20/);
 });
