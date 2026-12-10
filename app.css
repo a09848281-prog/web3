@@ -15,7 +15,7 @@
 .telemetry span{font-variant-numeric:tabular-nums}
 
 /* v1.1 motion controls and viewer-only zoom */
-.videoPane video{transform-origin:center center;will-change:transform;transition:transform .12s ease-out}
+.videoPane video{transform-origin:center center;transition:transform .12s ease-out}.videoPane.zoomActive video{will-change:transform}
 .motionRows{max-height:55vh;overflow:auto}
 #motionStatus{min-height:2.8em;overflow-wrap:anywhere}
 #zoom{accent-color:#2865d6}
