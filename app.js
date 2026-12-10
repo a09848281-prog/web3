@@ -1974,10 +1974,11 @@ async function connect(automatic = false) {
       startVideoWatchdog(pc);
       sendDataChannelCommand("viewer_info", { name: detectViewerDeviceName() })
         .catch(error => console.warn("Viewer name could not be sent to Android", error));
-      // A fresh/manual session resets stale saved low-FPS state. Automatic reconnects
-      // preserve the governor tier already chosen by this still-open browser page.
+      // Manual sessions reset stale state. Auto reconnects preserve the current tier
+      // only while FPS stabilization is enabled; when disabled, always restore user FPS.
       if (!automatic) resetAdaptiveQuality();
-      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive: !automatic })
+      const resetAdaptive = !automatic || !S.adaptive.enabled;
+      sendDataChannelCommand("settings_update", { ...readLiveSettings(), resetAdaptive })
         .catch(error => console.warn("Initial Android settings could not be applied", error));
       $("remoteMute").disabled = false;
       $("pttLock").disabled = false;
