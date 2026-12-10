@@ -860,10 +860,12 @@ function deleteMotionEvents_(r) {
 }
 
 function iceServers_() {
-  // TURN is disabled. STUN discovers public candidates; no media relay is used.
+  // STUN only: these endpoints discover candidates and never relay media.
+  // Separate providers reduce dependence on one public STUN service.
   return [
     { urls: ["stun:stun.l.google.com:19302"] },
-    { urls: ["stun:stun1.l.google.com:19302"] }
+    { urls: ["stun:stun1.l.google.com:19302"] },
+    { urls: ["stun:stun.cloudflare.com:3478"] }
   ];
 }
 
