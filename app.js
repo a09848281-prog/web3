@@ -130,13 +130,15 @@ function startAudioMeter() {
     const rms = AudioUtils.rmsFromTimeDomain(data);
     $("audioLevel").value = String(AudioUtils.meterLevel(rms));
     $("audioLevelText").textContent = AudioUtils.meterLabel(rms);
-    S.audioMeterFrame = requestAnimationFrame(tick);
+    // A level indicator does not need 60Hz updates. Five samples per second
+    // reduce wakeups and DOM work while keeping the meter responsive.
+    S.audioMeterFrame = setTimeout(tick, 200);
   };
-  S.audioMeterFrame = requestAnimationFrame(tick);
+  S.audioMeterFrame = setTimeout(tick, 200);
 }
 
 function stopAudioMeter() {
-  if (S.audioMeterFrame !== null) cancelAnimationFrame(S.audioMeterFrame);
+  if (S.audioMeterFrame !== null) clearTimeout(S.audioMeterFrame);
   S.audioMeterFrame = null;
   $("audioLevel").value = "0";
   $("audioLevelText").textContent = "待機中";
@@ -876,7 +878,7 @@ function applyViewerZoom() {
   }
   $("zoomValue").value = zoom + "%";
   $("videoPane").classList.toggle("zoomActive", zoom > 100);
-  $("remoteVideo").style.transform = "translate3d(" + S.zoomPanX + "px," + S.zoomPanY + "px,0) scale(" + scale + ")";
+  $("remoteVideo").style.transform = zoom > 100 ? "translate3d(" + S.zoomPanX + "px," + S.zoomPanY + "px,0) scale(" + scale + ")" : "none";
   $("remoteVideo").style.cursor = zoom > 100 ? "grab" : "default";
 }
 function beginViewerPan(event) {
