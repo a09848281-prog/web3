@@ -1819,6 +1819,16 @@ async function connect(automatic = false) {
 
     const pendingLocalIce = [];
     let offerPublished = false;
+    let icePublishChain = Promise.resolve();
+    const queueLocalIceCandidate = candidate => {
+      // Preserve ICE candidate order even when Ably publish promises overlap.
+      icePublishChain = icePublishChain.then(() => publishAblySignal("ice", { candidate }))
+        .catch(error => {
+          console.warn("ICE candidate publish failed", error);
+          toast("ICE候補の送信に失敗しました。");
+        });
+      return icePublishChain;
+    };
     pc.onicecandidate = event => {
       if (!event.candidate || S.pc !== pc) return;
       const candidate = event.candidate.toJSON
@@ -1832,10 +1842,7 @@ async function connect(automatic = false) {
         if (pendingLocalIce.length < 128) pendingLocalIce.push(candidate);
         return;
       }
-      publishAblySignal("ice", { candidate }).catch(error => {
-        console.warn("ICE candidate publish failed", error);
-        toast("ICE候補の送信に失敗しました。");
-      });
+      queueLocalIceCandidate(candidate);
     };
 
     const offer = await pc.createOffer();
@@ -1845,8 +1852,9 @@ async function connect(automatic = false) {
     }
     await publishAblySignal("offer", { description: { type: "offer", sdp: pc.localDescription.sdp } });
     offerPublished = true;
+    // Enqueue all candidates gathered before the Offer first, in callback order.
     for (const candidate of pendingLocalIce.splice(0)) {
-      await publishAblySignal("ice", { candidate });
+      queueLocalIceCandidate(candidate);
     }
 
     $("connect").disabled = true;
