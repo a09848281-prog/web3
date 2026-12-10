@@ -885,6 +885,7 @@ class RtcEngine(
     @Synchronized fun currentCaptureFps(): Int = if (capturer != null && cameraEnabled) captureFps else -1
     @Synchronized fun currentCaptureSize(): String = if (capturer != null && cameraEnabled) "${captureWidth}x${captureHeight}" else ""
     fun hasOpenControlChannel():Boolean=controlChannels.values.any{it.state()==DataChannel.State.OPEN}
+    fun hasOpenControlChannel(sessionId: String): Boolean = controlChannels[sessionId]?.state() == DataChannel.State.OPEN
     fun sendControl(sessionId:String,message:JSONObject):Boolean {
         val channel=controlChannels[sessionId]?:return false
         return try{if(channel.state()!=DataChannel.State.OPEN)return false
