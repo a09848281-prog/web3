@@ -1251,7 +1251,17 @@ async function handleAblySignal(data) {
       $("viewerCapacity").classList.add("blocked");
     }
   }
-  else if (message.messageType === "hangup") { toast("Androidから切断されました。"); await disconnect(false, false, false); }
+  else if (message.messageType === "hangup") {
+    if (payload.reason === "android_stopped") {
+      setDeviceOnlineState("offline");
+      if (S.deviceStopCleanup) await S.deviceStopCleanup;
+      else await disconnect(false, false, false);
+      toast("Androidの監視待機が停止しました。自動再接続を一時停止します。");
+    } else {
+      toast("Androidから切断されました。");
+      await disconnect(false, false, false);
+    }
+  }
 }
 
 function decodePairQrUrl(value) {
