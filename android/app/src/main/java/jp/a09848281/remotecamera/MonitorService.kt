@@ -651,10 +651,6 @@ class MonitorService : Service() {
                         notifyState("応答がないWeb端末だけ切断しました。他のWeb端末は接続を継続します。")
                     }
                 }
-                if (lastViewerHeartbeatAtMs.isEmpty()) {
-                    viewerHeartbeatWatchdogJob = null
-                    return@launch
-                }
             }
         }
     }
