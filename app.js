@@ -39,6 +39,10 @@ const S = {
   zoomPanX: 0, zoomPanY: 0, zoomDrag: null,
   hasReceivedVideoFrame: false, lastVideoFrameAt: 0, connectedAt: 0, sessionTimer: null,
   manualDisconnect: false, reconnectResetTimer: null,
+  cameraStreamEnabled: true, microphoneStreamEnabled: true,
+  deviceOnlineState: "unknown", lastDeviceHeartbeatAt: 0, deviceSelectedAt: 0, deviceStatusTimer: null,
+  ablyStatusChannel: null,
+  historyBuffer: null, historySegments: [], historyPlaybackUrl: "", historyPlaybackIndex: -1,
   settingsSaveQueue: Promise.resolve()
 };
 
@@ -174,6 +178,155 @@ function setRemoteAudioMuted(muted) {
   } else if (S.remoteAudioTracks.some(track => track.readyState === "live")) {
     attachRemoteAudio();
   }
+}
+
+
+function updateRemoteStreamButtons() {
+  const ready = !!S.pc && !!S.control && S.control.readyState === "open";
+  const camera = $("liveCameraStream"), microphone = $("liveMicrophoneStream");
+  if (camera) { camera.disabled = !ready; camera.textContent = S.cameraStreamEnabled ? "📷 カメラ OFF" : "📷 カメラ ON"; }
+  if (microphone) { microphone.disabled = !ready; microphone.textContent = S.microphoneStreamEnabled ? "🎙 Androidマイク OFF" : "🎙 Androidマイク ON"; }
+}
+async function toggleAndroidStream(kind) {
+  const isCamera = kind === "camera";
+  const enabled = !(isCamera ? S.cameraStreamEnabled : S.microphoneStreamEnabled);
+  try {
+    await sendDataChannelCommand(isCamera ? "camera_stream" : "microphone_stream", { enabled });
+    if (isCamera) S.cameraStreamEnabled = enabled; else S.microphoneStreamEnabled = enabled;
+    updateRemoteStreamButtons();
+    toast(isCamera ? (enabled ? "Androidカメラ ON" : "Androidカメラ OFF") : (enabled ? "Androidマイク ON" : "Androidマイク OFF"));
+  } catch (error) { updateRemoteStreamButtons(); toast(error.message); }
+}
+const HISTORY_ENABLED_KEY = "rc_history_buffer_enabled_v1";
+function historyBufferAutoEnabled() { return storageGet(HISTORY_ENABLED_KEY) !== "false"; }
+function historyClock(ms) {
+  const date = new Date(Number(ms));
+  return Number.isFinite(date.getTime()) ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "--:--:--";
+}
+function updateHistoryPanel() {
+  const rows = S.historySegments || [], active = !!S.historyBuffer?.active, seek = $("historySeek");
+  $("historyRecordToggle").textContent = active ? "録画停止" : "録画開始";
+  $("historyRecordToggle").disabled = !active && (!S.pc || !S.remoteVideoStream);
+  $("historyClear").disabled = !rows.length;
+  $("historyLiveReturn").disabled = S.historyPlaybackIndex < 0;
+  if (!rows.length) {
+    seek.disabled = true; seek.min = "0"; seek.max = "3600"; seek.value = "3600";
+    $("historyStart").textContent = "--:--:--"; $("historyEnd").textContent = "保存データなし";
+    $("historyStatus").textContent = active ? "録画中・最初の区間を保存しています…" : "接続中の映像をこのブラウザー内に保存します。";
+    return;
+  }
+  const first = rows[0], last = rows[rows.length - 1];
+  seek.min = String(first.startMs); seek.max = String(Math.max(first.startMs + 1, last.endMs));
+  if (!seek.dataset.dragging) seek.value = String(last.endMs);
+  seek.disabled = false;
+  $("historyStart").textContent = historyClock(first.startMs);
+  $("historyEnd").textContent = historyClock(last.endMs);
+  const seconds = Math.max(0, Math.floor((last.endMs - first.startMs) / 1000));
+  const time = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60].map(v => String(v).padStart(2, "0")).join(":");
+  const size = rows.reduce((n, row) => n + (row.sizeBytes || row.blob.size || 0), 0);
+  $("historyStatus").textContent = (active ? "● 録画中" : "録画停止中") + " / 保存範囲 " + time + " / " + bytesText(size) + "（最大1時間・このWeb端末内）";
+}
+async function loadHistorySegments(deviceId = S.device?.deviceId) {
+  if (!deviceId || !window.RemoteCameraHistoryBuffer) return [];
+  const rows = await window.RemoteCameraHistoryBuffer.list(deviceId);
+  if (S.device?.deviceId === deviceId) { S.historySegments = rows; updateHistoryPanel(); }
+  return rows;
+}
+async function startHistoryBuffer() {
+  if (!S.pc || !S.remoteVideoStream || !S.device) throw Error("Androidに接続して映像を受信してください。");
+  if (S.historyBuffer?.active) return S.historySegments;
+  const deviceId = S.device.deviceId;
+  const buffer = window.RemoteCameraHistoryBuffer.create({
+    deviceId,
+    onUpdate: rows => { if (S.device?.deviceId === deviceId) { S.historySegments = rows; updateHistoryPanel(); } },
+    onError: error => { $("historyStatus").textContent = "録画停止: " + error.message; updateHistoryPanel(); }
+  });
+  S.historyBuffer = buffer;
+  try { S.historySegments = await buffer.start(S.remoteVideoStream); updateHistoryPanel(); return S.historySegments; }
+  catch (error) { S.historyBuffer = null; updateHistoryPanel(); throw error; }
+}
+async function stopHistoryBuffer() {
+  const buffer = S.historyBuffer;
+  if (!buffer) { updateHistoryPanel(); return S.historySegments; }
+  const rows = await buffer.stop();
+  if (S.historyBuffer === buffer) S.historyBuffer = null;
+  S.historySegments = rows; updateHistoryPanel(); return rows;
+}
+async function toggleHistoryBuffer() {
+  if (S.historyBuffer?.active) {
+    storageSet(HISTORY_ENABLED_KEY, "false"); await stopHistoryBuffer(); toast("履歴録画を停止しました。");
+  } else {
+    storageSet(HISTORY_ENABLED_KEY, "true"); await startHistoryBuffer(); toast("履歴録画を開始しました。");
+  }
+}
+function closeHistoryPlayback() {
+  const video = $("historyVideo");
+  video.pause(); video.onended = null; video.removeAttribute("src"); video.load(); video.classList.add("hidden");
+  if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
+  S.historyPlaybackUrl = ""; S.historyPlaybackIndex = -1; $("remoteVideo").classList.remove("hidden"); updateHistoryPanel();
+}
+function playHistoryAt(timestamp, autoplay = true) {
+  const rows = S.historySegments || []; if (!rows.length) return;
+  const value = Number(timestamp);
+  let index = rows.findIndex(row => value >= row.startMs && value <= row.endMs);
+  if (index < 0) index = value < rows[0].startMs ? 0 : rows.length - 1;
+  const row = rows[index], video = $("historyVideo"), offset = Math.max(0, (value - row.startMs) / 1000);
+  if (S.historyPlaybackIndex === index && video.src && video.readyState >= 1) {
+    video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
+    if (autoplay) video.play().catch(() => {}); return;
+  }
+  if (S.historyPlaybackUrl) URL.revokeObjectURL(S.historyPlaybackUrl);
+  S.historyPlaybackUrl = URL.createObjectURL(row.blob); S.historyPlaybackIndex = index;
+  $("remoteVideo").classList.add("hidden"); video.classList.remove("hidden");
+  video.onended = () => {
+    const next = S.historyPlaybackIndex + 1;
+    if (next < S.historySegments.length) playHistoryAt(S.historySegments[next].startMs, true);
+    else $("historyStatus").textContent = "保存済み履歴の末尾です。";
+  };
+  video.onloadedmetadata = () => {
+    video.currentTime = Math.min(offset, Math.max(0, video.duration - 0.1));
+    if (autoplay) video.play().catch(() => {});
+  };
+  video.src = S.historyPlaybackUrl; video.load(); updateHistoryPanel();
+}
+function returnToLivePlayback() {
+  closeHistoryPlayback();
+  if (S.pc && S.remoteVideoStream) { $("remoteVideo").srcObject = S.remoteVideoStream; $("remoteVideo").play().catch(() => {}); }
+}
+async function clearHistoryBuffer() {
+  if (!S.device || !window.RemoteCameraHistoryBuffer || !confirm("このブラウザー内の履歴動画をすべて削除しますか？")) return;
+  await window.RemoteCameraHistoryBuffer.clear(S.device.deviceId);
+  S.historySegments = []; closeHistoryPlayback(); updateHistoryPanel(); toast("履歴動画を削除しました。");
+}
+function setDeviceOnlineState(state) {
+  S.deviceOnlineState = ["online", "offline"].includes(state) ? state : "unknown";
+  const chip = $("deviceOnlineStatus");
+  if (chip) {
+    chip.className = "deviceOnline " + S.deviceOnlineState;
+    chip.textContent = S.deviceOnlineState === "online" ? "● オンライン" : S.deviceOnlineState === "offline" ? "● オフライン" : "○ 状態確認中";
+  }
+  document.querySelectorAll(".deviceOnlineLabel").forEach(label => {
+    label.textContent = S.deviceOnlineState === "online" ? "🟢 オンライン" : S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中";
+  });
+}
+function handleDeviceStatus(raw) {
+  let message = raw;
+  if (typeof message === "string") { try { message = JSON.parse(message); } catch (_) { return; } }
+  if (!message || !S.device || message.protocolVersion !== 3 || message.deviceId !== S.device.deviceId ||
+      message.senderId !== "camera-" + S.device.deviceId || message.messageType !== "device_status") return;
+  const now = Date.now(), issued = Number(message.timestamp), expires = Number(message.expiresAt);
+  if (!Number.isFinite(issued) || issued > now + 30000 || now - issued > 60000 ||
+      !Number.isFinite(expires) || expires <= now || expires - issued > 30000) return;
+  S.lastDeviceHeartbeatAt = issued;
+  setDeviceOnlineState(message.payload?.online === true ? "online" : "offline");
+}
+function startDeviceStatusWatchdog() {
+  if (S.deviceStatusTimer) clearInterval(S.deviceStatusTimer);
+  S.deviceStatusTimer = setInterval(() => {
+    if (!S.device) { setDeviceOnlineState("unknown"); return; }
+    const reference = S.lastDeviceHeartbeatAt || S.deviceSelectedAt;
+    if (reference && Date.now() - reference > 35000) setDeviceOnlineState("offline");
+  }, 5000);
 }
 
 function stopPttSafetyTimer() {
@@ -1192,9 +1345,14 @@ function renderDevices() {
     button.className = "deviceitem" + (S.device && S.device.deviceId === device.deviceId ? " selected" : "");
     const strong = document.createElement("b");
     const small = document.createElement("small");
+    const online = document.createElement("small");
     strong.textContent = device.deviceName || "Android端末";
     small.textContent = "端末ID: " + device.deviceId.slice(0, 12);
-    button.append(strong, small);
+    online.className = "deviceOnlineLabel";
+    online.textContent = S.device && S.device.deviceId === device.deviceId
+      ? (S.deviceOnlineState === "online" ? "🟢 オンライン" : S.deviceOnlineState === "offline" ? "🔴 オフライン" : "⚪ 状態確認中")
+      : "⚪ 未確認";
+    button.append(strong, small, online);
     button.addEventListener("click", () => selectDevice(device));
     box.appendChild(button);
   });
@@ -1216,6 +1374,8 @@ function setControlsEnabled(enabled) {
   $("remoteMute").disabled = !enabled || !S.pc || !S.control || S.control.readyState !== "open";
   $("pttLock").disabled = !enabled || !S.pc || !S.mic;
   $("keepAwake").disabled = !enabled || !S.pc;
+  updateRemoteStreamButtons();
+  updateHistoryPanel();
 }
 function selectDevice(device) {
   if ((S.pc || S.connecting) && S.device && S.device.deviceId !== device.deviceId) {
@@ -1225,8 +1385,14 @@ function selectDevice(device) {
   const mapWasVisible = !$("mapPane").classList.contains("hidden");
   stopLocationRefresh();
   const previousId = S.device && S.device.deviceId;
+  if (previousId && previousId !== device.deviceId) {
+    stopHistoryBuffer().catch(error => console.warn("Could not stop previous history buffer", error));
+    closeHistoryPlayback(); S.historySegments = [];
+  }
   S.device = device;
   if (previousId !== device.deviceId) {
+    S.lastDeviceHeartbeatAt = 0; S.deviceSelectedAt = Date.now(); setDeviceOnlineState("unknown");
+    S.cameraStreamEnabled = true; S.microphoneStreamEnabled = true;
     S.history = [];
     S.lastLocation = null;
     S.followMap = true;
@@ -1249,6 +1415,9 @@ function selectDevice(device) {
   refreshViewerCapacity();
   renderDevices();
   setControlsEnabled(true);
+  startDeviceStatusWatchdog();
+  ensureAbly(device).catch(error => console.warn("Device status subscription could not start", error));
+  loadHistorySegments(device.deviceId).catch(error => console.warn("Could not load local history", error));
   refreshReservationUi();
   status("ペアリング済み");
   loadSettings().catch(error => toast(error.message));
@@ -1275,7 +1444,10 @@ function refreshDeviceList() {
     selectDevice(S.devices.find(x => x.deviceId === id) || S.devices[0]);
   } else if (!S.devices.length) {
     stopLocationRefresh();
-    S.device = null;
+    if (S.deviceStatusTimer) clearInterval(S.deviceStatusTimer);
+    S.deviceStatusTimer = null;
+    stopHistoryBuffer().catch(() => {}); closeHistoryPlayback();
+    S.device = null; S.lastDeviceHeartbeatAt = 0; setDeviceOnlineState("unknown");
     S.deviceTelemetry = null;
     S.deviceDiagnostics = null;
     S.history = [];
