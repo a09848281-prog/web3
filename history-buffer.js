@@ -52,8 +52,18 @@
       request.onerror = () => reject(request.error || new Error("録画履歴を読み込めませんでした。"));
     });
     await done;
-    return rows.filter(row => row && row.blob instanceof Blob)
-      .sort((a, b) => Number(a.startMs) - Number(b.startMs));
+    const cutoff = Date.now() - WINDOW_MS;
+    const fresh = rows.filter(row => row && row.blob instanceof Blob && Number(row.endMs) >= cutoff);
+    const staleIds = rows.filter(row => !row || !(row.blob instanceof Blob) || Number(row.endMs) < cutoff)
+      .map(row => row && row.id).filter(Boolean);
+    if (staleIds.length) {
+      const cleanup = db.transaction(STORE_NAME, "readwrite");
+      const cleanupDone = transactionDone(cleanup);
+      const store = cleanup.objectStore(STORE_NAME);
+      for (const id of staleIds) store.delete(id);
+      await cleanupDone;
+    }
+    return fresh.sort((a, b) => Number(a.startMs) - Number(b.startMs));
   }
 
   async function clear(deviceId) {
