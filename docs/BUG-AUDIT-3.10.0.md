@@ -11,7 +11,7 @@
 3. **音声レベル計の更新過多**：requestAnimationFrameによる約60Hz更新をやめ、200ms間隔の約5Hzにしました。
 4. **通常表示時のGPUレイヤー常時確保**：ズームしていない時はvideoのtransformを解除し、ズーム中だけwill-changeを有効にしました。
 5. **ICE候補の先行確保が多い設定**：candidatePoolSizeを4から1へ減らしました。これはリソース削減の調整であり、接続成功率・速度の改善を実機確認したものではありません。
-6. **初期送信負荷が大きめ**：720pは維持しつつ、標準1.7Mbps/24FPSではなく、軽量自動モード最大約1.2Mbps/20FPSを初期値にしました。
+6. **初期送信負荷が大きめ**：720pは維持しつつ、標準1.7Mbps/24FPSではなく、軽量自動モード最大約1.2Mbps/20FPSを初期値にしました。Android内部も自動モードを標準モードへ一時置換しないよう修正し、接続開始直後から上限を適用します。
 7. **Trickle ICE候補の送信順序が非同期処理で入れ替わる可能性**：Webでは直列Promiseチェーン、AndroidではセッションごとのFIFO Channelで候補の順序を保つようにしました。
 8. **Bookmarklet更新で古いRTCセッションが残る問題**：Android側がDataChannelのCLOSEDを監視し、同じPeerConnection・同じDataChannelであることを確認して対象セッションだけを即時解放するようにしました。
 9. **古いPeerConnectionのICE候補が新しいセッションへ混入する可能性**：Web側でPeerConnection・セッションID・端末IDを照合してから待機中候補を送信するようにしました。
