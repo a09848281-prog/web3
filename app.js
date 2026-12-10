@@ -428,12 +428,23 @@ function playHistoryAt(timestamp, autoplay = true) {
   const row = rows[index];
   const video = $("historyVideo");
   if (S.historyPlaybackIndex === index && S.historyMediaSource && video.readyState >= 1) {
-    let elapsed = (value - Number(row.startMs)) / 1000;
-    for (let i = 0; i < index - S.historyPlaybackIndex; i++) elapsed += historyDurationMs(rows[S.historyPlaybackIndex + i]) / 1000;
-    video.currentTime = Math.max(0, elapsed);
-    $("historyCurrentLabel").textContent = historyDateTime(value);
-    if (autoplay) video.play().catch(() => {});
-    return;
+    const elapsed = Math.max(0, (value - Number(row.startMs)) / 1000);
+    let rangeContainsTarget = false;
+    try {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (elapsed >= video.buffered.start(i) - 0.05 && elapsed <= video.buffered.end(i) + 0.05) {
+          rangeContainsTarget = true;
+          break;
+        }
+      }
+    } catch (_) {}
+    if (rangeContainsTarget) {
+      video.currentTime = elapsed;
+      $("historyCurrentLabel").textContent = historyDateTime(value);
+      if (autoplay) video.play().catch(() => {});
+      return;
+    }
+    // The old range may have been evicted to limit memory. Rebuild from the requested time.
   }
 
   closeHistoryPlayback();
