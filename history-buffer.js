@@ -45,12 +45,13 @@
     if (!deviceId) return [];
     const db = await openDatabase();
     const tx = db.transaction(STORE_NAME, "readonly");
+    const done = transactionDone(tx);
     const request = tx.objectStore(STORE_NAME).index("deviceId").getAll(root.IDBKeyRange.only(String(deviceId)));
     const rows = await new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result || []);
       request.onerror = () => reject(request.error || new Error("録画履歴を読み込めませんでした。"));
     });
-    await transactionDone(tx);
+    await done;
     return rows.filter(row => row && row.blob instanceof Blob)
       .sort((a, b) => Number(a.startMs) - Number(b.startMs));
   }
@@ -137,6 +138,7 @@
       this.onUpdate = typeof opts.onUpdate === "function" ? opts.onUpdate : function () {};
       this.onError = typeof opts.onError === "function" ? opts.onError : function () {};
       this.active = false;
+      this.paused = false;
       this.stream = null;
       this.recorder = null;
       this.stopTimer = null;
@@ -153,8 +155,8 @@
       if (!root.MediaRecorder || !root.MediaStream) {
         throw new Error("このブラウザーは映像履歴の録画に対応していません。");
       }
-      if (!stream || !stream.getVideoTracks || !stream.getVideoTracks().some(track => track.readyState === "live")) {
-        throw new Error("録画できる映像トラックがありません。Androidカメラの状態を確認してください。");
+      if (!stream || !stream.getVideoTracks || !stream.getVideoTracks().some(track => track.readyState === "live" && !track.muted)) {
+        throw new Error("録画できる映像がありません。AndroidカメラをONにしてください。");
       }
 
       await openDatabase();
@@ -167,12 +169,13 @@
       this.stream = new root.MediaStream(tracks);
       this.mimeType = chooseMimeType();
       this.active = true;
+      this.paused = false;
       this.beginSegment();
       return list(this.deviceId);
     }
 
     beginSegment() {
-      if (!this.active || !this.stream) return;
+      if (!this.active || this.paused || !this.stream) return;
       this.segmentStartMs = Date.now();
       this.chunks = [];
       let recorder;
@@ -207,7 +210,7 @@
         const endMs = Math.max(startMs + 1, Date.now());
         const mime = recorder.mimeType || this.mimeType || (chunks[0] && chunks[0].type) || "video/webm";
         const blob = new Blob(chunks, { type: mime });
-        if (this.active) this.beginSegment();
+        if (this.active && !this.paused) this.beginSegment();
         if (!blob.size) return;
         const record = {
           id: this.deviceId + ":" + String(startMs),
@@ -244,8 +247,34 @@
       }
     }
 
+    async pause() {
+      if (!this.active || this.paused) return list(this.deviceId);
+      this.paused = true;
+      if (this.stopTimer) clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+      const recorder = this.recorder;
+      if (recorder && recorder.state !== "inactive") {
+        await new Promise(resolve => {
+          recorder.addEventListener("stop", resolve, { once: true });
+          try { recorder.stop(); } catch (_) { resolve(); }
+        });
+      }
+      await Promise.allSettled([...this.pendingSaves]);
+      return list(this.deviceId);
+    }
+
+    resume() {
+      if (!this.active || !this.paused) return false;
+      const videoTracks = this.stream && this.stream.getVideoTracks ? this.stream.getVideoTracks() : [];
+      if (!videoTracks.some(track => track.readyState === "live" && !track.muted)) return false;
+      this.paused = false;
+      this.beginSegment();
+      return true;
+    }
+
     async stop() {
       this.active = false;
+      this.paused = false;
       if (this.stopTimer) clearTimeout(this.stopTimer);
       this.stopTimer = null;
       const recorder = this.recorder;
