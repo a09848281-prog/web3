@@ -1011,7 +1011,7 @@ async function ensureAblyInternal(device) {
   if (S.ably && (S.ablyDeviceId !== device.deviceId ||
       oldAblyState === "failed" || oldAblyState === "closed" || !S.ablySubscribed)) {
     try { S.ably.close(); } catch (_) {}
-    S.ably = null; S.ablySendChannel = null; S.ablyReceiveChannel = null;
+    S.ably = null; S.ablySendChannel = null; S.ablyReceiveChannel = null; S.ablyStatusChannel = null;
     S.ablyDeviceId = ""; S.ablySubscribed = false;
   }
   if (!S.ably) {
@@ -1045,7 +1045,8 @@ async function ensureAblyInternal(device) {
     S.ably.connection.on("failed", state => { console.error("Ably connection failed", state.reason || state); });
     S.ablySendChannel = S.ably.channels.get(device.sendChannel);
     S.ablyReceiveChannel = S.ably.channels.get(device.receiveChannel);
-    if (!S.ablySendChannel || !S.ablyReceiveChannel) throw Error("Ablyチャンネルを作成できません。");
+    S.ablyStatusChannel = S.ably.channels.get("camera:" + device.deviceId + ":status");
+    if (!S.ablySendChannel || !S.ablyReceiveChannel || !S.ablyStatusChannel) throw Error("Ablyチャンネルを作成できません。");
     try {
       await S.ablyReceiveChannel.subscribe("signal", message => {
         handleAblySignal(message.data).catch(error => {
@@ -1053,11 +1054,12 @@ async function ensureAblyInternal(device) {
           toast("シグナリング処理に失敗しました: " + error.message);
         });
       });
+      await S.ablyStatusChannel.subscribe("status", message => handleDeviceStatus(message.data));
       S.ablySubscribed = true;
     } catch (error) {
       try { S.ably.close(); } catch (_) {}
       S.ably = null; S.ablyDeviceId = ""; S.ablySendChannel = null;
-      S.ablyReceiveChannel = null; S.ablySubscribed = false;
+      S.ablyReceiveChannel = null; S.ablyStatusChannel = null; S.ablySubscribed = false;
       throw error;
     }
   }
@@ -1555,6 +1557,8 @@ async function connect(automatic = false) {
       if (S.pc !== pc) return;
       $("diagnostics").disabled = false;
       $("torch").disabled = !S.flashAvailable;
+      updateRemoteStreamButtons();
+      updateHistoryPanel();
       status("監視中・DataChannel直接接続", true);
       $("streamState").textContent = "映像・音声・DataChannel接続中";
       startRtcStats();
@@ -1575,6 +1579,7 @@ async function connect(automatic = false) {
       if (S.pc !== pc) return;
       $("diagnostics").disabled = true;
       $("torch").disabled = true;
+      updateRemoteStreamButtons();
       $("remoteMute").disabled = true;
       $("pttLock").disabled = true;
       if (S.pttActive) ptt(false);
@@ -1611,6 +1616,12 @@ async function connect(automatic = false) {
           });
           track.addEventListener("mute", () => { $("videoState").textContent = "映像一時停止"; });
           track.addEventListener("unmute", () => { $("videoState").textContent = "映像再開中"; startMotionDetection(); });
+          if (historyBufferAutoEnabled() && !S.historyBuffer) {
+            startHistoryBuffer().catch(error => {
+              console.warn("One-hour history recording unavailable", error);
+              $("historyStatus").textContent = error.message || "履歴録画を開始できません。";
+            });
+          }
         }
         if (track.kind === "audio" && !S.remoteAudioTracks.some(existing => existing.id === track.id)) {
           track.enabled = !S.pttActive && !S.remoteAudioMuted;
@@ -1810,6 +1821,7 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   rejectPendingDataChannelCommands();
   stopRtcStats();
   stopVideoWatchdog();
+  await stopHistoryBuffer().catch(error => console.warn("History buffer stop failed", error));
   stopSessionClock();
   stopMotionDetection("動体検知：映像未接続");
   stopPttSafetyTimer();
@@ -1858,6 +1870,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
   $("torch").disabled = true;
   $("diagnostics").disabled = true;
   $("remoteMute").disabled = true;
+  updateRemoteStreamButtons();
+  updateHistoryPanel();
   $("ptt").disabled = true;
   $("pttLock").disabled = true;
   $("keepAwake").disabled = true;
@@ -2053,6 +2067,9 @@ function handleControlMessage(raw){let d;try{d=JSON.parse(raw);}catch(_){return;
    const monthTotal=Number(d.monthlyTotalBytes);
    $("monthDataUsage").textContent="今月 "+(monthTotal<0||!Number.isFinite(monthTotal)?"取得不可":bytesText(monthTotal));
    $("monthDataUsage").title="送信 "+bytesText(Number(d.monthlyTxBytes)||0)+" / 受信 "+bytesText(Number(d.monthlyRxBytes)||0)+(d.monthId?" / "+d.monthId:"");
+  if (typeof d.cameraEnabled === "boolean") S.cameraStreamEnabled = d.cameraEnabled;
+  if (typeof d.microphoneEnabled === "boolean") S.microphoneStreamEnabled = d.microphoneEnabled;
+  updateRemoteStreamButtons();
   const charging=d.batteryCharging===true?"・充電中":"";
   const thermal=d.thermalStatus>=4?"・高温注意":"";
   $("deviceHealth").textContent=(d.deviceModel||"Android")+" / 電池 "+(d.batteryPercent>=0?d.batteryPercent+"%":"--")+charging+" / 温度 "+(d.batteryTempC>=0?d.batteryTempC+"℃":"--")+thermal;
@@ -2547,6 +2564,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("livePtt").addEventListener(name, () => { if (!S.pttLocked) ptt(false); });
   });
   $("liveTorch").addEventListener("click", () => $("torch").click());
+  $("liveCameraStream").addEventListener("click", () => toggleAndroidStream("camera"));
+  $("liveMicrophoneStream").addEventListener("click", () => toggleAndroidStream("microphone"));
+  $("historyRecordToggle").addEventListener("click", () => toggleHistoryBuffer().catch(error => toast(error.message)));
+  $("historyLiveReturn").addEventListener("click", returnToLivePlayback);
+  $("historyClear").addEventListener("click", () => clearHistoryBuffer().catch(error => toast(error.message)));
+  $("historySeek").addEventListener("input", event => {
+    $("historyCurrentLabel").textContent = historyClock(Number(event.target.value));
+    event.target.dataset.dragging = "true";
+  });
+  $("historySeek").addEventListener("change", event => {
+    delete event.target.dataset.dragging;
+    playHistoryAt(Number(event.target.value), true);
+    updateHistoryPanel();
+  });
   $("pttLock").addEventListener("click", togglePttLock);
   $("remoteMute").addEventListener("click", () => setRemoteAudioMuted(!S.remoteAudioMuted));
   $("keepAwake").addEventListener("click", toggleScreenWakeLock);
@@ -2740,6 +2771,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   updateSliderLabels();
   $("pttLock").disabled = true;
   $("remoteMute").disabled = true;
+  updateRemoteStreamButtons();
+  updateHistoryPanel();
+  setDeviceOnlineState("unknown");
   $("keepAwake").disabled = true;
   $("sessionDuration").textContent = "未接続";
   updateFullscreenButton();
