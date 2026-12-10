@@ -73,8 +73,8 @@ class RtcEngine(
     private var frontCamera = false
     private var selectedCameraId = ""
     private var currentQuality = "720"
-    private var currentDataMode = "standard"
-    private var currentFps = 24
+    private var currentDataMode = "auto"
+    private var currentFps = 20
     private var captureWidth = 1280
     private var captureHeight = 720
     private var captureFps = 24
