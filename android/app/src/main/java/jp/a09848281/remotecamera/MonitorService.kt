@@ -661,16 +661,17 @@ class MonitorService : Service() {
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
             sessionViewerNames.remove(sessionId)
-            val viewersRemain = sessionViewerNames.isNotEmpty()
+            val engine = rtc
+            if (engine != null) engine.closeSession(sessionId)
+            // PeerConnection state is authoritative; the viewer-name message may
+            // arrive later than DATA_CHANNEL_OPEN on a newly joined second viewer.
+            val viewersRemain = engine?.hasPeers() == true
             noViewersRemain = !viewersRemain
             prefs.edit().putBoolean("viewerConnected", viewersRemain).apply()
             if (!viewersRemain) broadcastCode("", prefs.getString("deviceId", "") ?: "")
-            val engine = rtc
             if (engine != null) {
-                engine.closeSession(sessionId)
-                val hasPeers = engine.hasPeers()
-                updateStreamWakeLock(hasPeers)
-                if (!hasPeers) {
+                updateStreamWakeLock(viewersRemain)
+                if (!viewersRemain) {
                     engine.dispose()
                     if (rtc === engine) rtc = null
                     updateStreamWakeLock(false)
