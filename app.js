@@ -2313,7 +2313,7 @@ function startRtcStats() {
     try {
       const stats = await peer.getStats();
       if (peer !== S.pc) return;
-      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null, framesDecoded = 0;
+      let sent = 0, received = 0, rtt = null, lost = 0, packets = 0, fps = null, framesDecoded = 0, selectedCandidatePair = null;
       stats.forEach(item => {
         if (item.type === "outbound-rtp" && !item.isRemote && item.kind === "video") sent += Number(item.bytesSent || 0);
         if (item.type === "inbound-rtp" && !item.isRemote) {
@@ -2327,7 +2327,10 @@ function startRtcStats() {
           }
         }
         if (item.type === "candidate-pair" && item.state === "succeeded" && item.nominated &&
-            Number.isFinite(item.currentRoundTripTime)) rtt = item.currentRoundTripTime;
+            Number.isFinite(item.currentRoundTripTime)) {
+          rtt = item.currentRoundTripTime;
+          selectedCandidatePair = item;
+        }
       });
       const now = performance.now();
       let bitrateKbps = null;
@@ -2357,6 +2360,23 @@ function startRtcStats() {
         " / RTT " + (rtt === null ? "--" : Math.round(rtt * 1000) + "ms") +
         " / 損失 " + (lossPercent === null ? "--" : lossPercent.toFixed(1) + "%");
       const metricParts = [];
+      if (selectedCandidatePair && typeof stats.get === "function") {
+        const local = stats.get(selectedCandidatePair.localCandidateId);
+        const remote = stats.get(selectedCandidatePair.remoteCandidateId);
+        if (local && remote) {
+          const addressFamily = value => {
+            const address = String(value || "");
+            return address.includes(":") ? "IPv6" : address.includes(".") ? "IPv4" : "";
+          };
+          const family = addressFamily(local.address || local.ip) ||
+            addressFamily(remote.address || remote.ip);
+          const protocol = String(local.protocol || remote.protocol || "").toUpperCase();
+          const candidatePairType = String(local.candidateType || "?") + "↔" +
+            String(remote.candidateType || "?");
+          metricParts.push("経路 " + candidatePairType +
+            (protocol ? " / " + protocol : "") + (family ? " / " + family : ""));
+        }
+      }
       metricParts.push("受信FPS " + (fps === null ? "--" : fps.toFixed(0)));
       const targetFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoTargetFps);
       const captureFps = Number(S.deviceTelemetry && S.deviceTelemetry.videoCaptureFps);
