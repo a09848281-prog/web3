@@ -19,6 +19,7 @@ const workflow = read("../.github/workflows/ci.yml");
 const androidConfig = read("../android/app/src/main/java/jp/a09848281/remotecamera/Config.kt");
 const mainActivity = read("../android/app/src/main/java/jp/a09848281/remotecamera/MainActivity.kt");
 const serviceWorker = read("../sw.js");
+const historyBuffer = read("../history-buffer.js");
 const audioUtilsSource = read("../audio-utils.js");
 
 test("Web viewer uses Ably for pairing/signalling and DataChannel for RTC controls", () => {
@@ -151,7 +152,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 514/);
+  assert.match(androidBuild, /versionCode = 515/);
   assert.match(androidBuild, /versionName = "3\.8\.3"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
@@ -165,7 +166,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.8.3"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.9.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -243,11 +244,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
   assert.match(gas, /const version = "3\.8\.3"/);
-  assert.equal(config.appVersion, "3.8.3");
+  assert.equal(config.appVersion, "3.9.0");
 });
 
 test("Public client config is v3.8.3 STUN-only and contains no credentials", () => {
-  assert.equal(config.appVersion, "3.8.3");
+  assert.equal(config.appVersion, "3.9.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
   assert.deepEqual(config.pairingCodeTtlOptionsMinutes, [10, 60, 1440, 0]);
@@ -492,13 +493,13 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA visible release branding and local asset cache versions use package version", () => {
+test("PWA v3.9.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.8.3");
-  assert.equal(config.appVersion, "3.8.3"); // GAS API compatibility version, not the UI release.
+  assert.equal(release, "3.9.0");
+  assert.equal(config.appVersion, "3.9.0"); // GAS API compatibility version, not the UI release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
-  for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "app.js"]) {
+  for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
     assert.ok(html.includes(`./${asset}?v=${release}`), `${asset} must use the current release for cache busting`);
   }
   assert.ok(serviceWorker.includes(`remote-camera-web3-shell-v${release}`));
@@ -649,8 +650,8 @@ test("Rejected video sender parameters produce visible state", () => {
   assert.match(rtc, /映像エンコード設定を受け付けませんでした/);
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
-  assert.equal(config.appVersion, "3.8.3");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.8.3");
+  assert.equal(config.appVersion, "3.9.0");
+  assert.equal(JSON.parse(read("../package.json")).version, "3.9.0");
   assert.match(workflow, /web3-pages-v3-8-3-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
@@ -746,4 +747,51 @@ test("Full-screen view includes the scrollable control dock", () => {
   assert.match(app, /const stage=\$\("liveStage"\)/);
   assert.match(app, /stage\.requestFullscreen\(\)/);
   assert.match(read("../app.css"), /\.liveStage:fullscreen/);
+});
+
+
+test("Android camera and microphone stream toggles are wired through acknowledged RTC DataChannel commands", () => {
+  assert.match(html, /id="liveCameraStream"/);
+  assert.match(html, /id="liveMicrophoneStream"/);
+  assert.match(app, /toggleAndroidStream\("camera"\)/);
+  assert.match(app, /toggleAndroidStream\("microphone"\)/);
+  assert.match(app, /sendDataChannelCommand\(isCamera \? "camera_stream" : "microphone_stream"/);
+  assert.match(monitor, /"camera_stream" ->/);
+  assert.match(monitor, /"microphone_stream" ->/);
+  assert.match(monitor, /"cameraEnabled"/);
+  assert.match(monitor, /"microphoneEnabled"/);
+  assert.match(rtc, /fun setCameraEnabled\(enabled: Boolean\)/);
+  assert.match(rtc, /fun setMicrophoneEnabled\(enabled: Boolean\)/);
+});
+
+test("One-hour history buffer is local, rolling, segmented and connected to a seekable Web timeline", () => {
+  assert.match(historyBuffer, /indexedDB\.open/);
+  assert.match(historyBuffer, /const WINDOW_MS = 60 \* 60 \* 1000/);
+  assert.match(historyBuffer, /const SEGMENT_MS = 15000/);
+  assert.match(historyBuffer, /MAX_BYTES = 300 \* 1024 \* 1024/);
+  assert.match(historyBuffer, /storeSegment\(record, this\.maxBytes\)/);
+  assert.match(historyBuffer, /async pause\(\)/);
+  assert.match(historyBuffer, /resume\(\)/);
+  assert.match(html, /id="historySeek" type="range"/);
+  assert.match(html, /id="historyVideo"/);
+  assert.match(app, /function playHistoryAt\(/);
+  assert.match(app, /function startHistoryBuffer\(/);
+  assert.match(app, /historyBufferAutoEnabled\(\)/);
+  assert.match(app, /RemoteCameraHistoryBuffer\.clear/);
+  assert.match(workflow, /history-buffer\.js config\.json/);
+  assert.match(serviceWorker, /history-buffer\.js/);
+});
+
+test("Android online/offline status is published through a least-privilege Ably status channel", () => {
+  assert.match(gas, /capability\[namespace \+ ":status"\] = \["publish"\]/);
+  assert.match(gas, /capability\[namespace \+ ":status"\] = \["subscribe"\]/);
+  assert.match(ably, /camera:\$deviceId:status/);
+  assert.match(ably, /publishDeviceStatus\(online: Boolean\)/);
+  assert.match(monitor, /startStatusHeartbeat\(\)/);
+  assert.match(monitor, /publishDeviceStatus\(true\)/);
+  assert.match(monitor, /statusHeartbeatJob\?\.cancel\(\)/);
+  assert.match(app, /S\.ablyStatusChannel\.subscribe\("status"/);
+  assert.match(app, /function handleDeviceStatus\(/);
+  assert.match(app, /Date\.now\(\) - reference > 35000/);
+  assert.match(html, /id="deviceOnlineStatus"/);
 });
