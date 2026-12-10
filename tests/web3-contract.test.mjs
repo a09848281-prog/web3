@@ -152,8 +152,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 516/);
-  assert.match(androidBuild, /versionName = "3\.10\.0"/);
+  assert.match(androidBuild, /versionCode = 517/);
+  assert.match(androidBuild, /versionName = "3\.10\.1"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -290,11 +290,16 @@ test("Android defaults to the widest rear camera using measured horizontal field
   assert.match(rtc, /背面・最広角/);
 });
 
-test("Flashlight follows the Web2 rear flash camera selection and tracks its state", () => {
-  assert.match(monitor, /first rear-facing camera/);
-  assert.match(monitor, /manager\.setTorchMode\(targetId, enabled\)/);
-  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
-  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+test("Flashlight follows the active WebRTC Camera2 session and reports its state", () => {
+  assert.match(rtc, /fun setTorchEnabled\(enabled: Boolean\)/);
+  assert.match(rtc, /CaptureRequest\.FLASH_MODE_TORCH/);
+  assert.match(rtc, /CaptureRequest\.FLASH_MODE_OFF/);
+  assert.match(rtc, /captureSession\.setRepeatingRequest/);
+  assert.match(rtc, /CameraCharacteristics\.LENS_FACING_BACK/);
+  assert.match(rtc, /CameraCharacteristics\.FLASH_INFO_AVAILABLE\) == true/);
+  assert.match(monitor, /engine\.setTorchEnabled\(enabled\)/);
+  assert.match(monitor, /rtc\?\.isTorchEnabled\(\) == true/);
+  assert.doesNotMatch(monitor, /manager\.setTorchMode|torchCameraId/);
 });
 
 test("Mobile network changes trigger automatic connection recovery", () => {
@@ -582,10 +587,12 @@ test("Viewer zoom supports bounded drag panning and reset", () => {
   assert.match(app, /function beginViewerPan\(/);
   assert.match(app, /function moveViewerPan\(/);
 });
-test("Rear torch selection follows Web2 first rear flash camera", () => {
-  assert.match(monitor, /Match Web2: choose the first rear-facing camera/);
-  assert.match(monitor, /torchCameraId = if \(enabled\) targetId else null/);
-  assert.doesNotMatch(monitor, /compatibleIds\.filter \{ it != activeCameraId/);
+test("Rear torch control uses the already selected rear capture session", () => {
+  assert.match(rtc, /check\(!frontCamera\)/);
+  assert.match(rtc, /readCameraField\(activeCapturer, "currentSession"\)/);
+  assert.match(rtc, /CameraCaptureSession/);
+  assert.match(rtc, /FLASH_MODE_TORCH/);
+  assert.doesNotMatch(monitor, /setTorchMode|torchCameraId/);
 });
 test("Adaptive quality does not treat missing RTC stats as good network", () => {
   assert.match(app, /const hasRtt = Number\.isFinite\(rttMs\)/);
