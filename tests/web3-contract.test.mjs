@@ -869,3 +869,16 @@ test("Trickle ICE candidates are serialized in callback order on Web and Android
   assert.match(rtc, /for \(candidate in outgoingIceQueue\)/);
   assert.match(rtc, /outgoingIceQueues\.remove\(sessionId\)\?\.close\(\)/);
 });
+
+test("Queued Web ICE candidates cannot leak into a replacement device or session", () => {
+  assert.match(app, /const iceSessionId = S\.session/);
+  assert.match(app, /S\.pc !== pc \|\| S\.session !== iceSessionId/);
+  assert.match(app, /S\.device\.deviceId !== device\.deviceId/);
+});
+
+test("Viewer diagnostics report selected ICE candidate type and address family without exposing IP addresses", () => {
+  assert.match(app, /selectedCandidatePair = item/);
+  assert.match(app, /candidatePairType/);
+  assert.match(app, /addressFamily/);
+  assert.match(app, /"IPv6" : address\.includes\("\."\) \? "IPv4"/);
+});
