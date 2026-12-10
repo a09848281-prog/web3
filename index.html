@@ -143,6 +143,7 @@
       <div id="videoPane" class="videoPane">
         <video id="remoteVideo" autoplay playsinline></video>
         <video id="historyVideo" class="historyPlayback hidden" controls playsinline preload="metadata"></video>
+        <video id="historyPreloadVideo" class="historyPlayback historyPreloader hidden" controls playsinline preload="auto" muted></video>
         <button id="fullscreenExit" class="fullscreenExit hidden" type="button">× 通常表示に戻る</button>
         <div id="placeholder"><b>映像はまだありません</b><small>Androidで監視待機を開始してから接続してください。</small></div>
         <footer><span id="streamState">待機中</span><span id="iceState">ICE: --</span></footer>
@@ -175,8 +176,12 @@
               <label class="liveRange">ズーム <output id="zoomValue">100%</output>
                 <input id="zoom" type="range" min="100" max="300" step="5" value="100" aria-label="映像ズーム">
               </label>
-              <label class="liveRange">FPS <output id="fpsValue">24 FPS</output>
+              <label class="liveRange">FPS <output id="fpsValue">20 FPS</output>
                 <input id="fps" type="range" min="10" max="60" step="1" value="20" aria-label="送信FPS">
+              </label>
+              <label class="adaptiveFpsControl check">
+                <input id="adaptiveFpsStability" type="checkbox" checked>
+                <span><b>FPS自動安定化</b><small>通信状態に合わせてFPS・画質を自動調整</small></span>
               </label>
               <label class="liveRange">受信音量 <output id="receiveVolumeValue">70%</output>
                 <input id="receiveVolume" type="range" min="0" max="200" step="5" value="70" aria-label="Androidマイク受信音量">
