@@ -715,7 +715,7 @@ test("Exact schedules require permission and are restored after restart events",
 
 test("Manual reconnect resets stale adaptive FPS state but automatic reconnect preserves it", () => {
   assert.match(app, /if \(!automatic\) resetAdaptiveQuality\(\)/);
-  assert.match(app, /resetAdaptive: !automatic/);
+  assert.match(app, /resetAdaptive = !automatic \|\| !S\.adaptive\.enabled/);
   assert.match(monitor, /settings\.optBoolean\("resetAdaptive", false\)/);
   assert.match(monitor, /val resetAdaptiveState = requestChanged \|\| resetAdaptive/);
   assert.match(monitor, /if \(resetAdaptiveState\) \{/);
