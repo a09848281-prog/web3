@@ -153,7 +153,7 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
   assert.match(androidBuild, /versionCode = 518/);
-  assert.match(androidBuild, /versionName = "3\.10\.1"/);
+  assert.match(androidBuild, /versionName = "3\.11\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -243,11 +243,11 @@ test("PWA exposes a simple microphone preset instead of advanced controls", () =
 });
 
 test("Web release and GAS API versions are aligned for this deployment", () => {
-  assert.match(gas, /const version = "3\.10\.0"/);
+  assert.match(gas, /const version = "3\.11\.0"/);
   assert.equal(config.appVersion, "3.11.0");
 });
 
-test("Public client config is v3.10.0 STUN-only and contains no credentials", () => {
+test("Public client config is v3.11.0 STUN-only and contains no credentials", () => {
   assert.equal(config.appVersion, "3.11.0");
   assert.ok(Array.isArray(config.stunUrls) && config.stunUrls.every(url => url.startsWith("stun:")));
   assert.equal(config.pairingTokenTtlSeconds, 0);
@@ -391,7 +391,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.10\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.11\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -498,10 +498,10 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA v3.10.0 visible branding and local asset cache versions use package version", () => {
+test("PWA v3.11.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
   assert.equal(release, "3.11.0");
-  assert.equal(config.appVersion, "3.11.0"); // GAS API compatibility version, not the UI release.
+  assert.equal(config.appVersion, "3.11.0"); // GAS API version is deployed with the same release.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
