@@ -351,7 +351,7 @@ function setDeviceOnlineState(state) {
   if (chip) {
     chip.className = "deviceOnline " + S.deviceOnlineState;
     chip.textContent = S.deviceOnlineState === "online" ? "● オンライン" :
-      offline ? "● オフライン・待機停止" : "○ 状態確認中";
+      offline ? "● オフライン" : "○ 状態確認中";
   }
   const selectedId = S.device && S.device.deviceId;
   document.querySelectorAll(".deviceOnlineLabel").forEach(label => {
@@ -360,7 +360,7 @@ function setDeviceOnlineState(state) {
       return;
     }
     label.textContent = S.deviceOnlineState === "online" ? "🟢 オンライン" :
-      offline ? "🔴 オフライン・待機停止" : "⚪ 状態確認中";
+      offline ? "🔴 オフライン" : "⚪ 状態確認中";
   });
 
   if (offline) {
@@ -370,8 +370,8 @@ function setDeviceOnlineState(state) {
     S.reconnectDueAt = 0;
     if (!S.pc && !S.connecting) {
       $("connect").disabled = true;
-      status("Androidオフライン・再開待ち");
-      $("streamState").textContent = "APKで監視待機を再開すると自動接続します。";
+      status("Androidオフライン・復帰待ち");
+      $("streamState").textContent = "Androidがオンラインに戻ると自動接続します。";
     }
     if (previous !== "offline" && S.pc && !S.deviceStopCleanup) {
       const deviceId = selectedId;
@@ -383,10 +383,13 @@ function setDeviceOnlineState(state) {
           if (!S.device || S.device.deviceId !== deviceId) return;
           if (S.deviceOnlineState === "offline") {
             $("connect").disabled = true;
-            status("Androidオフライン・再開待ち");
-            $("streamState").textContent = "APKで監視待機を再開すると自動接続します。";
-          } else if (S.deviceOnlineState === "online" && S.autoReconnectEnabled && !S.manualDisconnect) {
-            scheduleReconnect(null, false, 700);
+            status("Androidオフライン・復帰待ち");
+            $("streamState").textContent = "Androidがオンラインに戻ると接続できます。";
+          } else {
+            $("connect").disabled = !!S.pc || S.connecting;
+            if (S.deviceOnlineState === "online" && S.autoReconnectEnabled && !S.manualDisconnect) {
+              scheduleReconnect(null, false, 700);
+            }
           }
         });
     }
@@ -395,6 +398,7 @@ function setDeviceOnlineState(state) {
 
   if (S.device && !S.pc && !S.connecting && !S.deviceStopCleanup) {
     $("connect").disabled = false;
+    if (S.deviceOnlineState === "online") status("Androidオンライン・接続待ち");
   }
   if (S.deviceOnlineState === "online" && previous === "offline" &&
       S.autoReconnectEnabled && !S.manualDisconnect && !S.deviceStopCleanup) {
@@ -1601,7 +1605,7 @@ async function connect(automatic = false) {
   automatic = automatic === true;
   if (!S.device) return toast("先にAndroidをペアリングしてください。");
   if (S.deviceOnlineState === "offline") {
-    toast("Androidがオフラインです。APKで監視待機を開始してください。");
+    toast("Androidがオフラインです。監視待機とネットワーク状態を確認してください。");
     return false;
   }
   if (automatic && S.deviceStopCleanup) return false;
@@ -2019,8 +2023,8 @@ async function disconnect(sendCommand = true, preserveMic = false, notifyRemote 
 
   stopLocationRefresh();
   if (S.deviceOnlineState === "offline") {
-    status("Androidオフライン・再開待ち");
-    $("streamState").textContent = "APKで監視待機を再開すると自動接続します。";
+    status("Androidオフライン・復帰待ち");
+    $("streamState").textContent = "Androidがオンラインに戻ると接続できます。";
   } else if (S.device) status("ペアリング済み・接続待ち");
   else status("未ペアリング");
   $("pttLock").disabled = !S.device;
