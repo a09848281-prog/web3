@@ -832,3 +832,30 @@ test("New installations use a lighter 720p streaming preset", () => {
   assert.match(monitor, /currentFps = 20/);
   assert.match(rtc, /currentFps = 20/);
 });
+
+test("Android releases stale RTC viewer sessions when a browser page closes its DataChannel", () => {
+  assert.match(rtc, /DataChannel\.State\.CLOSED/);
+  assert.match(rtc, /Remote viewer DataChannel closed/);
+  assert.match(rtc, /peers\[sessionId\] === peer/);
+  assert.match(rtc, /controlChannels\[sessionId\] === channel/);
+  assert.match(rtc, /failSession\(sessionId, peer, "Remote viewer DataChannel closed"\)/);
+  assert.match(monitor, /"SESSION_FAILED" -> scope\.launch/);
+});
+
+test("Android RTC keeps IPv6 available and gathers new candidates after route changes", () => {
+  assert.match(rtc, /disableIPv6OnWifi = false/);
+  assert.match(rtc, /GATHER_CONTINUALLY/);
+  assert.match(rtc, /onIceCandidate\(candidate: IceCandidate\)/);
+  assert.match(rtc, /onSignal\(sessionId, "ice"/);
+});
+
+test("Web and Android receive multiple public STUN endpoints without enabling TURN", () => {
+  assert.ok(config.stunUrls.includes("stun:stun.cloudflare.com:3478"));
+  const ice = gas.match(/function iceServers_\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.match(ice, /stun:stun\.l\.google\.com:19302/);
+  assert.match(ice, /stun:stun1\.l\.google\.com:19302/);
+  assert.match(ice, /stun:stun\.cloudflare\.com:3478/);
+  assert.equal(config.turnEnabled, false);
+  assert.equal(config.networkMode, "stun-only");
+  assert.doesNotMatch(gas, /turns?:/i);
+});
