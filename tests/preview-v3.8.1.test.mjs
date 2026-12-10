@@ -126,13 +126,14 @@ test("29 Connection reservation no longer requests microphone permission", () =>
   assert.ok(start >= 0 && end > start);
   assert.doesNotMatch(app.slice(start, end), /getUserMedia|requestViewerMicrophone/);
 });
-test("30 Flashlight selects a rear camera with flash and turns off the same camera", () => {
-  const start = monitor.indexOf("private fun setTorch(enabled:Boolean)");
-  const body = monitor.slice(start, monitor.indexOf("\n    private fun sendNetworkDiagnostic", start));
-  assert.match(body, /LENS_FACING_BACK/);
-  assert.match(body, /FLASH_INFO_AVAILABLE\) == true/);
-  assert.match(body, /manager\.setTorchMode\(targetId, enabled\)/);
-  assert.match(body, /torchCameraId = if \(enabled\) targetId else null/);
+test("30 Flashlight updates the active rear WebRTC camera capture session without opening a second camera", () => {
+  assert.match(rtc, /fun setTorchEnabled\(enabled: Boolean\)/);
+  assert.match(rtc, /readCameraField\(activeCapturer, "currentSession"\)/);
+  assert.match(rtc, /CameraCharacteristics\.LENS_FACING_BACK/);
+  assert.match(rtc, /CameraCharacteristics\.FLASH_INFO_AVAILABLE\) == true/);
+  assert.match(rtc, /CaptureRequest\.FLASH_MODE_TORCH/);
+  assert.match(rtc, /captureSession\.setRepeatingRequest/);
+  assert.doesNotMatch(monitor, /manager\.setTorchMode/);
 });
 test("31 Flashlight UI updates only after the Android ACK succeeds", () => {
   const start = app.indexOf('$("torch").addEventListener("click"');
@@ -175,10 +176,8 @@ test("37 Android torch/camera/microphone commands return operation-specific ACK 
   assert.match(monitor, /"torch" -> return setTorch\(/);
   assert.match(monitor, /"camera_stream" -> return .*setCameraEnabled/);
   assert.match(monitor, /"microphone_stream" -> return .*setMicrophoneEnabled/);
-  const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
-  const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
-  const body = monitor.slice(start, end);
-  assert.match(body, /return if \(enabled\) "ライトをONにしました。" else "ライトをOFFにしました。/);
+  assert.match(monitor, /return engine\.setTorchEnabled\(enabled\)/);
+  assert.match(rtc, /if \(enabled\) "ライトをONにしました。" else "ライトをOFFにしました。"/);
 });
 
 test("38 Successful media control commands immediately broadcast authoritative telemetry", () => {
@@ -188,14 +187,13 @@ test("38 Successful media control commands immediately broadcast authoritative t
   const ack = body.indexOf('.put("ok",true)');
   const telemetry = body.indexOf("sendTelemetry()");
   assert.ok(ack >= 0 && telemetry > ack, "State broadcast must follow successful command ACK");
-  assert.match(body, /name == "torch" \|\| name == "camera_stream" \|\| name == "microphone_stream"/);
+  assert.match(body, /name == "torch" \|\| name == "camera" \|\| name == "camera_stream" \|\| name == "microphone_stream"/);
 });
 
-test("39 Torch OFF is idempotent and always targets the same rear flash camera that was enabled", () => {
-  const start = monitor.indexOf("private fun setTorch(enabled:Boolean): String");
-  const end = monitor.indexOf("\n    private fun sendNetworkDiagnostic", start);
-  const body = monitor.slice(start, end);
-  assert.match(body, /if \(!enabled\) torchCameraId \?: return "ライトはOFFです。/);
-  assert.match(body, /manager\.setTorchMode\(targetId, enabled\)/);
-  assert.match(body, /torchCameraId = if \(enabled\) targetId else null/);
+test("39 Torch OFF is idempotent and turns off the active capture session before camera teardown", () => {
+  assert.match(rtc, /if \(torchEnabled == enabled\) return/);
+  assert.match(rtc, /if \(!enabled && torchEnabled\)[\s\S]{0,180}setTorchEnabled\(false\)/);
+  assert.match(rtc, /CaptureRequest\.FLASH_MODE_OFF/);
+  assert.match(rtc, /private fun stopMedia\(\)[\s\S]{0,260}setTorchEnabled\(false\)/);
+  assert.doesNotMatch(monitor, /manager\.setTorchMode|torchCameraId/);
 });
