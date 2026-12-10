@@ -69,8 +69,10 @@ class MonitorService : Service() {
     private val seenAblyMessages = LinkedHashSet<String>()
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
+    private val lastViewerHeartbeatAtMs = ConcurrentHashMap<String, Long>()
     private var pollJob: Job? = null
     private var statusHeartbeatJob: Job? = null
+    private var viewerHeartbeatWatchdogJob: Job? = null
     private var runLimitJob: Job? = null
     private var latestStartId: Int = 0
     private var locationJob: Job? = null
@@ -374,6 +376,9 @@ class MonitorService : Service() {
         ablySignal = null
         updateStreamWakeLock(false)
         sessionViewerNames.clear()
+        lastViewerHeartbeatAtMs.clear()
+        viewerHeartbeatWatchdogJob?.cancel()
+        viewerHeartbeatWatchdogJob = null
         prefs.edit().putBoolean("monitoringEnabled", false)
             .putBoolean("viewerConnected", false).putBoolean("motionPushEnabled", false)
             .remove("runDeadlineAtMs").apply()
@@ -570,6 +575,8 @@ class MonitorService : Service() {
     private fun onRtcConnectionState(sessionId:String,state:String) {
         when(state) {
             "DATA_CHANNEL_OPEN" -> {
+                lastViewerHeartbeatAtMs[sessionId] = System.currentTimeMillis()
+                startViewerHeartbeatWatchdog()
                 updateStreamWakeLock(true)
                 if (trafficBaselineTx < 0L || trafficBaselineRx < 0L) {
                     trafficBaselineTx=TrafficStats.getUidTxBytes(Process.myUid())
@@ -615,7 +622,45 @@ class MonitorService : Service() {
             }
         }
     }
+    private fun startViewerHeartbeatWatchdog() {
+        if (viewerHeartbeatWatchdogJob?.isActive == true) return
+        viewerHeartbeatWatchdogJob = scope.launch {
+            while (isActive) {
+                delay(1000L)
+                val now = System.currentTimeMillis()
+                val expired = lastViewerHeartbeatAtMs.entries
+                    .filter { now - it.value >= 15_000L }
+                    .map { it.key to it.value }
+                for ((sessionId, observedAt) in expired) {
+                    // Compare-and-remove prevents a stale timeout check from closing
+                    // a session which has already delivered a newer heartbeat.
+                    if (!lastViewerHeartbeatAtMs.remove(sessionId, observedAt)) continue
+                    val deviceId = prefs.getString("deviceId", "") ?: ""
+                    val engine = rtc
+                    if (engine == null || !engine.hasOpenControlChannel(sessionId)) {
+                        closeRtcViewerSession(sessionId)
+                        continue
+                    }
+                    Log.i("RemoteCameraService", "Viewer heartbeat timed out after 15 seconds: $sessionId")
+                    closeRtcViewerSession(sessionId)
+                    if ((rtc?.peerCount() ?: 0) == 0) {
+                        prefs.edit().putBoolean("viewerConnected", false).apply()
+                        broadcastCode("", deviceId)
+                        notifyState("Web端末の応答が15秒ありません。映像を解放して監視待機中です。")
+                    } else {
+                        notifyState("応答がないWeb端末だけ切断しました。他のWeb端末は接続を継続します。")
+                    }
+                }
+                if (lastViewerHeartbeatAtMs.isEmpty()) {
+                    viewerHeartbeatWatchdogJob = null
+                    return@launch
+                }
+            }
+        }
+    }
+
     private fun closeRtcViewerSession(sessionId: String) {
+        lastViewerHeartbeatAtMs.remove(sessionId)
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
             sessionViewerNames.remove(sessionId)
@@ -648,6 +693,17 @@ class MonitorService : Service() {
     }
 
     private fun handleDataChannelMessage(sessionId:String,raw:String) {
+        // Heartbeats are one-way liveness frames and do not need a command ACK.
+        try {
+            val heartbeat = JSONObject(raw)
+            if (heartbeat.optString("type") == "heartbeat") {
+                if (lastViewerHeartbeatAtMs.containsKey(sessionId) &&
+                    rtc?.hasOpenControlChannel(sessionId) == true) {
+                    lastViewerHeartbeatAtMs[sessionId] = System.currentTimeMillis()
+                }
+                return
+            }
+        } catch (_: Exception) { }
         scope.launch {
             var requestId=""
             try {
@@ -1176,6 +1232,7 @@ class MonitorService : Service() {
                             rtc = null
                             sessionReplyChannels.clear()
                             sessionViewerNames.clear()
+                            lastViewerHeartbeatAtMs.clear()
                             updateStreamWakeLock(false)
                         }
                         prefs.edit().putBoolean("serverPaired", false)
@@ -1345,6 +1402,9 @@ class MonitorService : Service() {
         pollJob?.cancel()
         statusHeartbeatJob?.cancel()
         statusHeartbeatJob = null
+        viewerHeartbeatWatchdogJob?.cancel()
+        viewerHeartbeatWatchdogJob = null
+        lastViewerHeartbeatAtMs.clear()
         locationJob?.cancel()
         rtc?.dispose()
         rtc = null
