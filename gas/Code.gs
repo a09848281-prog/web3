@@ -1,5 +1,5 @@
 /**
- * Remote Camera GAS API v3.9.0
+ * Remote Camera GAS API v3.10.0
  * Account-free camera-first API.
  * Web controller access is granted only by an expiring Android pairing code.
  */
