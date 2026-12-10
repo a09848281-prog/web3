@@ -74,7 +74,7 @@ jobs:
       - name: Prepare web-only site
         run: |
           mkdir -p dist
-          cp index.html app.js app.css audio-utils.js motion-core.js config.json manifest.webmanifest sw.js icon.svg dist/
+          cp index.html app.js app.css audio-utils.js motion-core.js history-buffer.js config.json manifest.webmanifest sw.js icon.svg dist/
           cp -R bookmarklet dist/bookmarklet
           cp -R preview-v3.8.0 dist/preview-v3.8.0
           cp -R preview-v3.8.1 dist/preview-v3.8.1
@@ -83,10 +83,10 @@ jobs:
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          name: web3-pages-v3-8-3-${{ github.run_id }}-${{ github.run_attempt }}
+          name: web3-pages-v3-9-0-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
         with:
-          artifact_name: web3-pages-v3-8-3-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact_name: web3-pages-v3-9-0-${{ github.run_id }}-${{ github.run_attempt }}

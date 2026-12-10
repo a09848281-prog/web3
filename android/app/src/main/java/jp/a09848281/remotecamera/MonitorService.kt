@@ -70,6 +70,7 @@ class MonitorService : Service() {
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
     private var pollJob: Job? = null
+    private var statusHeartbeatJob: Job? = null
     private var runLimitJob: Job? = null
     private var latestStartId: Int = 0
     private var locationJob: Job? = null
@@ -391,6 +392,23 @@ class MonitorService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
+    private fun startStatusHeartbeat() {
+        if (statusHeartbeatJob?.isActive == true) return
+        statusHeartbeatJob = scope.launch {
+            while (scope.isActive) {
+                val client = ablySignal
+                if (client != null) {
+                    try {
+                        client.publishDeviceStatus(true)
+                    } catch (error: Exception) {
+                        Log.d("RemoteCameraService", "Device status heartbeat could not be sent", error)
+                    }
+                }
+                delay(10_000L)
+            }
+        }
+    }
+
     private suspend fun pollLoop() {
         try {
             api = ApiClient(gasUrl)
@@ -425,6 +443,7 @@ class MonitorService : Service() {
                             val signalClient = AblySignalClient(api!!, cameraDeviceId, cameraSecret, ::handleAblySignal, ::notifyState)
                             signalClient.connect()
                             ablySignal = signalClient
+                            startStatusHeartbeat()
                         } catch (error: Exception) {
                             Log.e("RemoteCameraService", "Ably signalling connection failed; retrying", error)
                             notifyState("Ably接続失敗：" + (error.message ?: "通信エラー") + "。再試行します")
@@ -1329,6 +1348,8 @@ class MonitorService : Service() {
         networkCallback = null
         runLimitJob?.cancel()
         pollJob?.cancel()
+        statusHeartbeatJob?.cancel()
+        statusHeartbeatJob = null
         locationJob?.cancel()
         rtc?.dispose()
         rtc = null
