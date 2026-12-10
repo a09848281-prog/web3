@@ -803,6 +803,8 @@ test("Android offline presence stops RTC retry loops and resumes only after onli
   assert.ok(stateStart >= 0 && stateEnd > stateStart);
   assert.match(stateBody, /if \(offline\)/);
   assert.match(stateBody, /disconnect\(false, false, false\)/);
+  assert.match(app, /payload\.reason === "android_stopped"/);
+  assert.match(monitor, /JSONObject\(\)\.put\("reason", "android_stopped"\)/);
   assert.match(stateBody, /S\.deviceStopCleanup/);
   assert.match(stateBody, /scheduleReconnect\(null, false, 700\)/);
   const retryStart = app.indexOf("function scheduleReconnect(");
