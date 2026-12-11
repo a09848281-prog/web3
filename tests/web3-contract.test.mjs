@@ -83,7 +83,8 @@ test("Android receives only Ably signalling messages, not remote control command
   assert.match(monitor, /publishAblyErrorAndClear/);
   assert.match(ably, /ConnectionState\.failed/);
   assert.match(ably, /Failed to close partially initialized Ably client/);
-  assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
+    assert.match(monitor, /client\\.publish\\(target, sid, type, data\\)/);
+  assert.match(monitor, /throw error/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
   assert.doesNotMatch(monitor, /"command" -> scope\.launch/);
   assert.doesNotMatch(monitor, /processCommand\(command: JSONObject\)/);
