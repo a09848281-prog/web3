@@ -152,8 +152,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 518/);
-  assert.match(androidBuild, /versionName = "3\.11\.0"/);
+  assert.match(androidBuild, /versionCode = 600/);
+  assert.match(androidBuild, /versionName = "4\.0\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -166,7 +166,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.11.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v4.0.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -498,10 +498,11 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA v3.11.0 visible branding and local asset cache versions use package version", () => {
+test("PWA v4.0.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.11.0");
-  assert.equal(config.appVersion, "3.11.0"); // GAS API version is deployed with the same release.
+  assert.equal(release, "4.0.0");
+  assert.equal(config.releaseVersion, release);
+  assert.equal(config.appVersion, "3.11.0"); // Keep the deployed GAS API compatibility version independent.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
@@ -658,8 +659,8 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.11.0");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.11.0");
-  assert.match(workflow, /web3-pages-v3-11-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(JSON.parse(read("../package.json")).version, "4.0.0");
+  assert.match(workflow, /web3-pages-v4-0-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
@@ -728,7 +729,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.11.0 starts the schedule service while the Activity is visible", () => {
+test("v4.0.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
