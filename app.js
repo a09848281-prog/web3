@@ -1963,6 +1963,8 @@ async function connect(automatic = false) {
 
     control.onopen = () => {
       if (S.pc !== pc) return;
+      if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+      S.handshakeTimer = null;
       $("diagnostics").disabled = false;
       $("torch").disabled = !S.flashAvailable;
       updateRemoteStreamButtons();
@@ -2063,8 +2065,12 @@ async function connect(automatic = false) {
 
       if (state === "connected") {
         S.everConnected = true;
-        if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
-        S.handshakeTimer = null;
+        // ICE/DTLS may be connected while the SCTP DataChannel is still opening.
+        // Keep the handshake watchdog until both paths are ready.
+        if (control.readyState === "open") {
+          if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
+          S.handshakeTimer = null;
+        }
         if (S.reconnectTimer) clearTimeout(S.reconnectTimer);
         S.reconnectTimer = null;
         S.reconnectDueAt = 0;
@@ -2151,11 +2157,13 @@ async function connect(automatic = false) {
     if (S.handshakeTimer) clearTimeout(S.handshakeTimer);
     S.handshakeTimer = setTimeout(() => {
       if (S.pc !== pc || S.manualDisconnect || !S.autoReconnectEnabled) return;
-      if (pc.connectionState !== "connected") {
-        $("videoState").textContent = "Android応答タイムアウト・自動復旧中";
+      if (pc.connectionState !== "connected" || control.readyState !== "open") {
+        $("videoState").textContent = "接続ハンドシェイクのタイムアウト・自動復旧中";
         scheduleReconnect(pc, true, 500);
+      } else {
+        S.handshakeTimer = null;
       }
-    }, 30000);
+    }, 45000);
     return true;
   } catch (error) {
     const fatalPermission = ["NotAllowedError", "PermissionDeniedError", "SecurityError",
