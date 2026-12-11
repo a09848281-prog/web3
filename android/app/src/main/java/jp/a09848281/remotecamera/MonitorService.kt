@@ -699,6 +699,31 @@ class MonitorService : Service() {
         if (noViewersRemain) notifyState("Web端末なし・監視待機中")
     }
 
+    private fun queueOrApplyAblyIce(sessionId: String, replyChannel: String, candidate: JSONObject) {
+        var overflow = false
+        synchronized(rtcEngineLock) {
+            if (stopping) return
+            val activeReply = sessionReplyChannels[sessionId]
+            if (activeReply != null && activeReply != replyChannel) return
+            val engine = rtc
+            if (activeReply == replyChannel && engine?.hasSession(sessionId) == true) {
+                engine.addRemoteIceCandidate(sessionId, candidate)
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            val queue = pendingAblyIce.getOrPut(sessionId) { mutableListOf() }
+            queue.removeAll { nowMs - it.receivedAtMs > 30_000L }
+            if (queue.size < 128) {
+                queue.add(PendingAblyIce(replyChannel, JSONObject(candidate.toString()), nowMs))
+            } else {
+                overflow = true
+            }
+        }
+        if (overflow) {
+            notifyState("ICE候補の一時保存上限に達しました。接続を停止して再試行してください。")
+        }
+    }
+
     private fun publishAblyErrorAndClear(sessionId: String, reason: String) {
         val target = sessionReplyChannels[sessionId] ?: return
         try {
@@ -1263,69 +1288,115 @@ class MonitorService : Service() {
                         notifyState("解除処理に失敗しました：" + (error.message ?: "通信エラー"))
                     }
                 }
-                "offer" -> scope.launch {
-                    sessionReplyChannels[sessionId] = replyChannel
-                    try {
-                        stopMotionMonitorCamera()
-                        val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                        if (!cameraGranted || !micGranted) {
-                            val reason = "カメラ・マイクの権限を確認してください"
-                            publishAblyErrorAndClear(sessionId, reason)
-                            syncMotionMonitorCamera()
-                            notifyState("接続できません：" + reason)
-                            return@launch
-                        }
-                        val description = payload.optJSONObject("description")
-                            ?: throw IllegalArgumentException("SDP Offerがありません。")
-                        val sdp = description.optString("sdp", "")
-                        if (description.optString("type") != "offer" || sdp.isBlank()) {
-                            throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
-                        }
-                        if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\s+").containsMatchIn(sdp)) {
-                            throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
-                        }
-                        synchronized(rtcEngineLock) {
-                            if (rtc == null) {
-                                val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
-                                val id = prefs.getString("deviceId", "") ?: return@launch
-                                val secret = prefs.getString("deviceSecret", "") ?: return@launch
-                                rtc = RtcEngine(
-                                    this@MonitorService, currentApi, id, secret, scope, ::notifyState,
-                                    onDataChannelMessage = ::handleDataChannelMessage,
-                                    onConnectionState = ::onRtcConnectionState,
-                                    microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
-                                    onSignal = { sid, type, data ->
-                                        val target = sessionReplyChannels[sid]
-                                        if (target != null) {
-                                            try { ablySignal?.publish(target, sid, type, data) }
-                                            catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
-                                            finally { if (type == "error") sessionReplyChannels.remove(sid, target) }
-                                        }
-                                    }
-                                )
+                "offer" -> {
+                    // Register the response channel synchronously before launching
+                    // expensive camera/SDP setup. ICE events can arrive immediately
+                    // after the offer on the Ably subscription callback.
+                    val accepted = synchronized(rtcEngineLock) {
+                        if (stopping) {
+                            false
+                        } else {
+                            val existing = sessionReplyChannels[sessionId]
+                            if (existing != null && existing != replyChannel) {
+                                false
+                            } else {
+                                sessionReplyChannels[sessionId] = replyChannel
+                                true
                             }
-                            val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
-                            engine.setIceServers(latestIceServers)
-                            engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
-                            engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
-                            engine.setMicGain(prefs.getInt("micGain", 100))
-                            engine.setNightMode(prefs.getBoolean("nightMode", false))
-                            // Serialize new peer creation against concurrent offers and session teardown.
-                            engine.handleOffer(sessionId, sdp)
-                            engine.setQuality(currentQuality, currentDataMode, currentFps)
                         }
-                        notifyState("Ably経由で接続要求を受信しました")
-                    } catch (error: Exception) {
-                        Log.e("RemoteCameraService", "Ably offer processing failed", error)
-                        publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
-                        syncMotionMonitorCamera()
-                        notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                    }
+                    if (!accepted) return
+                    scope.launch {
+                        try {
+                            stopMotionMonitorCamera()
+                            val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                            val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (!cameraGranted || !micGranted) {
+                                val reason = "カメラ・マイクの権限を確認してください"
+                                publishAblyErrorAndClear(sessionId, reason)
+                                syncMotionMonitorCamera()
+                                notifyState("接続できません：" + reason)
+                                return@launch
+                            }
+                            val description = payload.optJSONObject("description")
+                                ?: throw IllegalArgumentException("SDP Offerがありません。")
+                            val sdp = description.optString("sdp", "")
+                            if (description.optString("type") != "offer" || sdp.isBlank()) {
+                                throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
+                            }
+                            if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\\\s+").containsMatchIn(sdp)) {
+                                throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
+                            }
+                            val started = synchronized(rtcEngineLock) {
+                                if (stopping || sessionReplyChannels[sessionId] != replyChannel) {
+                                    pendingAblyIce.remove(sessionId)
+                                    sessionReplyChannels.remove(sessionId, replyChannel)
+                                    false
+                                } else {
+                                    if (rtc == null) {
+                                        val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
+                                        val id = prefs.getString("deviceId", "") ?: return@launch
+                                        val secret = prefs.getString("deviceSecret", "") ?: return@launch
+                                        rtc = RtcEngine(
+                                            this@MonitorService, currentApi, id, secret, scope, ::notifyState,
+                                            onDataChannelMessage = ::handleDataChannelMessage,
+                                            onConnectionState = ::onRtcConnectionState,
+                                            microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
+                                            onSignal = { sid, type, data ->
+                                                val target = sessionReplyChannels[sid]
+                                                    ?: throw IllegalStateException("RTC応答先セッションがありません。")
+                                                val client = ablySignal
+                                                    ?: throw IllegalStateException("Ablyシグナリングが切断されています。")
+                                                try {
+                                                    client.publish(target, sid, type, data)
+                                                } catch (error: Exception) {
+                                                    notifyState("Ably応答送信失敗：" + (error.message ?: type))
+                                                    throw error
+                                                } finally {
+                                                    if (type == "error") {
+                                                        sessionReplyChannels.remove(sid, target)
+                                                        pendingAblyIce.remove(sid)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
+                                    engine.setIceServers(latestIceServers)
+                                    engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
+                                    engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
+                                    engine.setMicGain(prefs.getInt("micGain", 100))
+                                    engine.setNightMode(prefs.getBoolean("nightMode", false))
+                                    engine.handleOffer(sessionId, sdp)
+                                    engine.setQuality(currentQuality, currentDataMode, currentFps)
+
+                                    // Candidates that arrived before the peer existed are
+                                    // transferred after createPeerConnection; RtcEngine
+                                    // retains them until setRemoteDescription succeeds.
+                                    val nowMs = System.currentTimeMillis()
+                                    val queued = pendingAblyIce.remove(sessionId).orEmpty()
+                                    queued.filter {
+                                        it.replyChannel == replyChannel &&
+                                            nowMs - it.receivedAtMs in 0..30_000L
+                                    }.forEach { item ->
+                                        engine.addRemoteIceCandidate(sessionId, item.candidate)
+                                    }
+                                    true
+                                }
+                            }
+                            if (started) notifyState("Ably経由で接続要求を受信しました")
+                        } catch (error: Exception) {
+                            Log.e("RemoteCameraService", "Ably offer processing failed", error)
+                            publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
+                            syncMotionMonitorCamera()
+                            notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                        }
                     }
                 }
                 "ice" -> {
-                    if (sessionReplyChannels[sessionId] != replyChannel) return
-                    payload.optJSONObject("candidate")?.let { rtc?.addRemoteIceCandidate(sessionId, it) }
+                    payload.optJSONObject("candidate")?.let {
+                        queueOrApplyAblyIce(sessionId, replyChannel, it)
+                    }
                 }
                 "hangup" -> {
                     if (sessionReplyChannels[sessionId] != replyChannel) return
