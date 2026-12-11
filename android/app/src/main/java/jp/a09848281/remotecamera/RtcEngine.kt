@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
@@ -66,6 +67,7 @@ class RtcEngine(
     private val controlChannels = ConcurrentHashMap<String, DataChannel>()
     private val pendingRemoteIce = ConcurrentHashMap<String, MutableList<IceCandidate>>()
     private val outgoingIceQueues = ConcurrentHashMap<String, Channel<JSONObject>>()
+    private val handshakeTimeoutJobs = ConcurrentHashMap<String, Job>()
     private val remoteDescriptionReady = ConcurrentHashMap.newKeySet<String>()
     private val disposed = AtomicBoolean(false)
     private val cameraRecoveryInProgress = AtomicBoolean(false)
@@ -445,19 +447,14 @@ class RtcEngine(
             onState("カメラ・マイクを起動しました")
         } catch (error: Exception) {
             Log.e("RemoteCameraRTC", "Media startup failed; releasing partial resources", error)
-            stopMedia()
-            try { factory?.dispose() } catch (_: Exception) {}
-            factory = null
-            try { audioDeviceModule?.release() } catch (_: Exception) {}
-            audioDeviceModule = null
-            try { egl?.release() } catch (_: Exception) {}
-            egl = null
+            releaseIdleResources()
             throw error
         }
     }
 
     fun handleOffer(sessionId: String, sdp: String) {
         try {
+            handshakeTimeoutJobs.remove(sessionId)?.cancel()
             outgoingIceQueues.remove(sessionId)?.close()
             peers.remove(sessionId)?.let { oldPeer ->
                 try { controlChannels.remove(sessionId)?.dispose() } catch (_: Exception) {}
@@ -526,7 +523,10 @@ class RtcEngine(
                             override fun onBufferedAmountChange(previousAmount:Long) {}
                             override fun onStateChange() {
                                 when (channel.state()) {
-                                    DataChannel.State.OPEN -> onConnectionState(sessionId, "DATA_CHANNEL_OPEN")
+                                    DataChannel.State.OPEN -> {
+                                        handshakeTimeoutJobs.remove(sessionId)?.cancel()
+                                        onConnectionState(sessionId, "DATA_CHANNEL_OPEN")
+                                    }
                                     DataChannel.State.CLOSED -> {
                                         // A page reload (including the bookmarklet's ↻ button)
                                         // closes the remote SCTP channel. The peer cannot reopen
@@ -552,7 +552,10 @@ class RtcEngine(
                                 } catch(e:Exception){Log.w("RemoteCameraRTC","Invalid DataChannel message",e)}
                             }
                         })
-                        if(channel.state()==DataChannel.State.OPEN)onConnectionState(sessionId,"DATA_CHANNEL_OPEN")
+                        if(channel.state()==DataChannel.State.OPEN) {
+                            handshakeTimeoutJobs.remove(sessionId)?.cancel()
+                            onConnectionState(sessionId,"DATA_CHANNEL_OPEN")
+                        }
                     } catch(e:Exception){Log.e("RemoteCameraRTC","DataChannel observer failed",e);onState("DataChannel初期化失敗："+(e.message?:"不明"))}
                 }
                 override fun onRenegotiationNeeded() {}
@@ -561,13 +564,32 @@ class RtcEngine(
             peer = factory!!.createPeerConnection(config, observer)
                 ?: error("PeerConnectionを作成できません。")
             peers[sessionId] = peer
+            handshakeTimeoutJobs[sessionId] = scope.launch {
+                delay(45_000L)
+                if (peers[sessionId] === peer &&
+                    controlChannels[sessionId]?.state() != DataChannel.State.OPEN) {
+                    Log.w("RemoteCameraRTC", "RTC setup timed out before DataChannel opened: $sessionId")
+                    failSession(sessionId, peer, "RTC接続開始から45秒以内にDataChannelが開きませんでした。")
+                }
+            }
             scope.launch(Dispatchers.IO) {
                 for (candidate in outgoingIceQueue) {
                     if (peers[sessionId] !== peer) break
-                    try {
-                        onSignal(sessionId, "ice", JSONObject().put("candidate", candidate))
-                    } catch (error: Exception) {
-                        onState("ICE候補送信失敗: " + (error.message ?: "通信エラー"))
+                    var publishError: Exception? = null
+                    for (attempt in 0..2) {
+                        try {
+                            onSignal(sessionId, "ice", JSONObject().put("candidate", candidate))
+                            publishError = null
+                            break
+                        } catch (error: Exception) {
+                            publishError = error
+                            if (attempt < 2) delay(250L * (attempt + 1))
+                        }
+                    }
+                    if (publishError != null) {
+                        onState("ICE候補送信に失敗したため、この接続を終了します。")
+                        failSession(sessionId, peer, "ICE candidate publish failed: " + (publishError.message ?: "Ably error"))
+                        break
                     }
                 }
             }
@@ -577,7 +599,11 @@ class RtcEngine(
                 override fun onSetSuccess() {
                     remoteDescriptionReady.add(sessionId)
                     pendingRemoteIce.remove(sessionId)?.forEach { candidate ->
-                        try { peer.addIceCandidate(candidate) } catch (error: Exception) {
+                        try {
+                            if (!peer.addIceCandidate(candidate)) {
+                                Log.w("RemoteCameraRTC", "Queued ICE candidate was rejected")
+                            }
+                        } catch (error: Exception) {
                             Log.w("RemoteCameraRTC", "Queued ICE candidate rejected", error)
                         }
                     }
@@ -602,6 +628,7 @@ class RtcEngine(
                                                     )
                                                 } catch (error: Exception) {
                                                     onState("Ably応答送信失敗: " + (error.message ?: "通信エラー"))
+                                                    failSession(sessionId, peer, "SDP answer publish failed: " + (error.message ?: "Ably error"))
                                                 }
                                             }
                                         }
@@ -623,6 +650,7 @@ class RtcEngine(
             }, SessionDescription(SessionDescription.Type.OFFER, sdp))
         } catch (e: Exception) {
             Log.e("RemoteCameraRTC", "Offer processing failed; cleaning partial RTC state", e)
+            handshakeTimeoutJobs.remove(sessionId)?.cancel()
             outgoingIceQueues.remove(sessionId)?.close()
             try {
                 peers.remove(sessionId)?.let { failedPeer ->
@@ -635,10 +663,13 @@ class RtcEngine(
             try { controlChannels.remove(sessionId)?.dispose() } catch (_: Exception) {}
             try { videoSenders.remove(sessionId) } catch (_: Exception) {}
             if (peers.isEmpty()) {
-                try { stopMedia() } catch (_: Exception) {}
+                try { releaseIdleResources() } catch (cleanupError: Exception) {
+                    Log.w("RemoteCameraRTC", "Could not release failed RTC resources", cleanupError)
+                }
             }
             onState("WebRTC開始失敗：" + (e.message ?: "不明") + "。アプリの待機は継続します")
             try { onSignal(sessionId, "error", JSONObject().put("reason", (e.message ?: "RTC error").take(400))) } catch (_: Exception) {}
+            onConnectionState(sessionId, "SESSION_FAILED")
         }
     }
 
@@ -660,15 +691,20 @@ class RtcEngine(
         } else {
             pendingRemoteIce.compute(sessionId) { _, existing ->
                 val list = existing ?: mutableListOf()
-                synchronized(list) { if (list.size < 128) list.add(ice) }
+                synchronized(list) {
+                    if (list.size < 128) list.add(ice)
+                    else Log.w("RemoteCameraRTC", "Pending ICE candidate limit reached for $sessionId")
+                }
                 list
             }
         }
     }
 
+    @Synchronized
     private fun failSession(sessionId: String, peer: PeerConnection, reason: String) {
         if (peers[sessionId] !== peer) return
         peers.remove(sessionId, peer)
+        handshakeTimeoutJobs.remove(sessionId)?.cancel()
         outgoingIceQueues.remove(sessionId)?.close()
         remoteDescriptionReady.remove(sessionId)
         pendingRemoteIce.remove(sessionId)
@@ -679,7 +715,7 @@ class RtcEngine(
         onState("接続セッションを終了しました：" + reason)
         try { onSignal(sessionId, "error", JSONObject().put("reason", reason.take(400))) }
         catch (error: Exception) { Log.w("RemoteCameraRTC", "Could not publish failed-session message", error) }
-        if (peers.isEmpty()) stopMedia()
+        if (peers.isEmpty()) releaseIdleResources()
         // Tell MonitorService this individual peer has been removed so its
         // viewer-name, reply-channel and wake-lock bookkeeping can be released.
         onConnectionState(sessionId, "SESSION_FAILED")
@@ -688,6 +724,7 @@ class RtcEngine(
     @Synchronized
     fun closeSession(sessionId: String) {
         val peer=peers.remove(sessionId)
+        handshakeTimeoutJobs.remove(sessionId)?.cancel()
         outgoingIceQueues.remove(sessionId)?.close()
         remoteDescriptionReady.remove(sessionId)
         pendingRemoteIce.remove(sessionId)
@@ -695,9 +732,10 @@ class RtcEngine(
         try{controlChannels.remove(sessionId)?.dispose()}catch(_:Exception){}
         try{peer?.close()}catch(_:Exception){}
         try{peer?.dispose()}catch(_:Exception){}
-        if (peers.isEmpty()) stopMedia()
+        if (peers.isEmpty()) releaseIdleResources()
     }
 
+    fun hasSession(sessionId: String): Boolean = peers.containsKey(sessionId)
     fun hasPeers():Boolean=peers.isNotEmpty()
     fun peerCount():Int=peers.size
     fun currentCameraFacing(): String = if (frontCamera) "前面" else "背面"
@@ -1027,6 +1065,7 @@ class RtcEngine(
         helper = null
         try { videoTrack?.dispose() } catch (_: Exception) {}
         videoTrack = null
+        try { audioTrack?.setEnabled(false) } catch (_: Exception) {}
         try { audioTrack?.dispose() } catch (_: Exception) {}
         audioTrack = null
         try { videoSource?.dispose() } catch (_: Exception) {}
@@ -1042,23 +1081,40 @@ class RtcEngine(
         }
     }
 
-    fun dispose(){
-        if(!disposed.compareAndSet(false,true))return
-        outgoingIceQueues.values.forEach { try { it.close() } catch (_: Exception) {} }
-        outgoingIceQueues.clear()
-        controlChannels.values.forEach{try{it.dispose()}catch(_:Exception){}}
-        controlChannels.clear()
-        peers.values.forEach{try{it.close()}catch(_:Exception){};try{it.dispose()}catch(_:Exception){}}
-        peers.clear()
-        videoSenders.clear()
+    @Synchronized
+    private fun releaseIdleResources() {
         stopMedia()
-        try { factory?.dispose() } catch (_: Exception) {}
+        try { factory?.dispose() } catch (error: Exception) {
+            Log.w("RemoteCameraRTC", "PeerConnectionFactory release failed", error)
+        }
         factory = null
         try { audioDeviceModule?.release() } catch (error: Exception) {
             Log.w("RemoteCameraRTC", "AudioDeviceModule release failed", error)
         }
         audioDeviceModule = null
-        try { egl?.release() } catch (_: Exception) {}
+        try { egl?.release() } catch (error: Exception) {
+            Log.w("RemoteCameraRTC", "EGL release failed", error)
+        }
         egl = null
+    }
+
+    @Synchronized
+    fun dispose() {
+        if (!disposed.compareAndSet(false, true)) return
+        handshakeTimeoutJobs.values.forEach { it.cancel() }
+        handshakeTimeoutJobs.clear()
+        outgoingIceQueues.values.forEach { try { it.close() } catch (_: Exception) {} }
+        outgoingIceQueues.clear()
+        controlChannels.values.forEach { try { it.dispose() } catch (_: Exception) {} }
+        controlChannels.clear()
+        peers.values.forEach {
+            try { it.close() } catch (_: Exception) {}
+            try { it.dispose() } catch (_: Exception) {}
+        }
+        peers.clear()
+        videoSenders.clear()
+        remoteDescriptionReady.clear()
+        pendingRemoteIce.clear()
+        releaseIdleResources()
     }
 }

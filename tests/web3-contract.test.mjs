@@ -83,7 +83,8 @@ test("Android receives only Ably signalling messages, not remote control command
   assert.match(monitor, /publishAblyErrorAndClear/);
   assert.match(ably, /ConnectionState\.failed/);
   assert.match(ably, /Failed to close partially initialized Ably client/);
-  assert.match(monitor, /ablySignal\?\.publish\(target, sid, type, data\)/);
+  assert.match(monitor, /client\.publish\(target, sid, type, data\)/);
+  assert.match(monitor, /throw error/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
   assert.doesNotMatch(monitor, /"command" -> scope\.launch/);
   assert.doesNotMatch(monitor, /processCommand\(command: JSONObject\)/);
@@ -152,8 +153,8 @@ test("GitHub Pages refuses to publish without a configured GAS URL", () => {
 
 test("Web3 APK uses a separate application ID and increments its version", () => {
   assert.match(androidBuild, /applicationId = "jp\.a09848281\.remotecamera\.web3"/);
-  assert.match(androidBuild, /versionCode = 518/);
-  assert.match(androidBuild, /versionName = "3\.11\.0"/);
+  assert.match(androidBuild, /versionCode = 600/);
+  assert.match(androidBuild, /versionName = "4\.0\.0"/);
 });
 test("Android loads the published config with safe fallback URLs", () => {
   assert.ok(androidConfig.includes("https://a09848281-prog.github.io/web3/config.json"));
@@ -166,7 +167,7 @@ test("Android loads the published config with safe fallback URLs", () => {
 });
 
 test("Service worker is versioned, app-scoped, and does not handle Push events", () => {
-  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v3.11.0"));
+  assert.ok(serviceWorker.includes("remote-camera-web3-shell-v4.0.0"));
   assert.ok(serviceWorker.includes('startsWith("remote-camera-web3-shell-")'));
   assert.doesNotMatch(serviceWorker, /addEventListener\(["']push["']/);
   assert.doesNotMatch(serviceWorker, /notificationclick|showNotification/);
@@ -391,7 +392,7 @@ test("RTC descriptions require DTLS fingerprints and PWA shell updates are netwo
   assert.match(app, /a=fingerprint:sha-/);
   assert.match(monitor, /DTLS暗号化フィンガープリント/);
   assert.match(serviceWorker, /fetch\(request, \{ cache: "no-store" \}\)/);
-  assert.match(serviceWorker, /remote-camera-web3-shell-v3\.11\.0/);
+  assert.match(serviceWorker, /remote-camera-web3-shell-v4\.0\.0/);
 });
 
 test("Bookmarklet uses the tracked source and offers a top-level fallback for iframe-restricted pages", () => {
@@ -498,10 +499,11 @@ test("Android speaker slider uses communication volume first and media volume on
   assert.match(body, /Voice-call volume is not adjustable; trying media stream/);
 });
 
-test("PWA v3.11.0 visible branding and local asset cache versions use package version", () => {
+test("PWA v4.0.0 visible branding and local asset cache versions use package version", () => {
   const release = JSON.parse(read("../package.json")).version;
-  assert.equal(release, "3.11.0");
-  assert.equal(config.appVersion, "3.11.0"); // GAS API version is deployed with the same release.
+  assert.equal(release, "4.0.0");
+  assert.equal(config.releaseVersion, release);
+  assert.equal(config.appVersion, "3.11.0"); // Keep the deployed GAS API compatibility version independent.
   assert.ok(html.includes(`<title>Remote Camera Web3 · ${release}</title>`));
   assert.ok(html.includes(`<small>Web3 · ${release}</small>`));
   for (const asset of ["app.css", "motion-core.js", "audio-utils.js", "history-buffer.js", "app.js"]) {
@@ -658,8 +660,8 @@ test("Rejected video sender parameters produce visible state", () => {
 });
 test("GAS API compatibility and web release versions are tracked separately", () => {
   assert.equal(config.appVersion, "3.11.0");
-  assert.equal(JSON.parse(read("../package.json")).version, "3.11.0");
-  assert.match(workflow, /web3-pages-v3-11-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.equal(JSON.parse(read("../package.json")).version, "4.0.0");
+  assert.match(workflow, /web3-pages-v4-0-0-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /cp -R preview-v3\.8\.3 dist\/preview-v3\.8\.3/);
 });
 test("Zoom pointer handling is attached to the video viewport", () => {
@@ -728,7 +730,7 @@ test("Automatic mode returns to its supported 20 FPS cap without overriding manu
   assert.match(app, /dataMode: autoMode \? tier\.dataMode : selectedMode/);
 });
 
-test("v3.11.0 starts the schedule service while the Activity is visible", () => {
+test("v4.0.0 starts the schedule service while the Activity is visible", () => {
   const scheduleBlock = mainActivity.slice(
     mainActivity.indexOf("private fun scheduleMonitoringAt"),
     mainActivity.indexOf("private fun completePendingExactAlarmSchedule")
@@ -970,4 +972,47 @@ test("Android standby decision uses active PeerConnections rather than delayed v
   assert.match(monitor, /val viewersRemain = engine\?\.hasPeers\(\) == true/);
   assert.match(monitor, /prefs\.edit\(\)\.putBoolean\("viewerConnected", viewersRemain\)/);
   assert.match(monitor, /if \(noViewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
+});
+
+
+test("v4 buffers early ICE candidates until the matching Android RTC peer is created", () => {
+  assert.match(monitor, /data class PendingAblyIce/);
+  assert.match(monitor, /private fun queueOrApplyAblyIce\(/);
+  assert.match(monitor, /pendingAblyIce\[sessionId\] = it/);
+  assert.match(monitor, /sessionReplyChannels\[sessionId\] = replyChannel/);
+  assert.match(monitor, /engine\?\.hasSession\(sessionId\)/);
+  assert.match(monitor, /queued\.filter/);
+  assert.match(monitor, /engine\.addRemoteIceCandidate\(sessionId, item\.candidate\)/);
+});
+
+test("v4 expires incomplete Android RTC handshakes before a DataChannel opens", () => {
+  assert.match(rtc, /handshakeTimeoutJobs/);
+  assert.match(rtc, /delay\(45_000L\)/);
+  assert.match(rtc, /controlChannels\[sessionId\]\?\.state\(\) != DataChannel\.State\.OPEN/);
+  assert.match(rtc, /failSession\(sessionId, peer, "RTC接続開始から45秒以内にDataChannelが開きませんでした。"/);
+  assert.match(rtc, /handshakeTimeoutJobs\.remove\(sessionId\)\?\.cancel\(\)/);
+});
+
+test("v4 releases the Android audio capture module and factory when the last viewer exits", () => {
+  assert.match(rtc, /private fun releaseIdleResources\(\)/);
+  assert.match(rtc, /audioTrack\?\.setEnabled\(false\)/);
+  assert.match(rtc, /factory\?\.dispose\(\)/);
+  assert.match(rtc, /audioDeviceModule\?\.release\(\)/);
+  assert.match(rtc, /if \(peers\.isEmpty\(\)\) releaseIdleResources\(\)/);
+  assert.match(rtc, /remoteDescriptionReady\.clear\(\)/);
+  assert.match(rtc, /pendingRemoteIce\.clear\(\)/);
+});
+
+test("v4 keeps the Web handshake watchdog until both ICE/DTLS and DataChannel are ready", () => {
+  assert.match(app, /if \(control\.readyState === "open"\) \{[\s\S]*?S\.handshakeTimer = null;/);
+  assert.match(app, /pc\.connectionState !== "connected" \|\| control\.readyState !== "open"/);
+  assert.match(app, /\}, 45000\);/);
+});
+
+test("v4 prevents pending Offer work from recreating RTC after monitor stop", () => {
+  assert.match(monitor, /@Volatile private var stopping = false/);
+  assert.match(monitor, /stopping = true/);
+  assert.match(monitor, /if \(stopping\) return/);
+  assert.match(monitor, /private fun disposeAllRtcSessions\(\)/);
+  assert.match(monitor, /synchronized\(rtcEngineLock\)/);
 });

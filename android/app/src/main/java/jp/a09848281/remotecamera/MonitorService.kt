@@ -61,14 +61,21 @@ class MonitorService : Service() {
     private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, Context.MODE_PRIVATE) }
     private var gasUrl = ""
     private var api: ApiClient? = null
-    private var rtc: RtcEngine? = null
+    @Volatile private var rtc: RtcEngine? = null
     private val motionMonitorLock = Any()
     private var motionMonitorCamera: MotionMonitorCamera? = null
     private val rtcEngineLock = Any()
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
+    private data class PendingAblyIce(
+        val replyChannel: String,
+        val candidate: JSONObject,
+        val receivedAtMs: Long
+    )
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
+    private val pendingAblyIce = ConcurrentHashMap<String, MutableList<PendingAblyIce>>()
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
+    @Volatile private var stopping = false
     private val lastViewerHeartbeatAtMs = ConcurrentHashMap<String, Long>()
     private var pollJob: Job? = null
     private var statusHeartbeatJob: Job? = null
@@ -122,6 +129,7 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         val action = intent?.action
+        if (action != ACTION_STOP) stopping = false
         val restoredAfterProcessDeath = intent == null && prefs.getBoolean("monitoringEnabled", false)
         if (intent == null && !restoredAfterProcessDeath) {
             stopSelf(startId)
@@ -345,6 +353,7 @@ class MonitorService : Service() {
     }
 
     private fun stopMonitoringNow(startId: Int) {
+        stopping = true
         MonitorScheduleAlarms.cancel(this)
         prefs.edit().remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
         runLimitJob?.cancel()
@@ -369,14 +378,13 @@ class MonitorService : Service() {
         try { rtc?.setTorchEnabled(false) } catch (error: Exception) {
             Log.w("RemoteCameraService", "Torch will be released when the camera session closes", error)
         }
-        rtc?.dispose()
-        rtc = null
+        disposeAllRtcSessions()
         releaseMotionMonitorCamera()
+        statusHeartbeatJob?.cancel()
+        statusHeartbeatJob = null
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         updateStreamWakeLock(false)
-        sessionViewerNames.clear()
-        lastViewerHeartbeatAtMs.clear()
         viewerHeartbeatWatchdogJob?.cancel()
         viewerHeartbeatWatchdogJob = null
         prefs.edit().putBoolean("monitoringEnabled", false)
@@ -386,6 +394,19 @@ class MonitorService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopSelf(startId)
+    }
+
+    private fun disposeAllRtcSessions() {
+        synchronized(rtcEngineLock) {
+            pendingAblyIce.clear()
+            sessionReplyChannels.clear()
+            sessionViewerNames.clear()
+            lastViewerHeartbeatAtMs.clear()
+            val engine = rtc
+            rtc = null
+            engine?.dispose()
+        }
+        updateStreamWakeLock(false)
     }
 
     private fun syncMotionMonitorCamera() {
@@ -502,9 +523,7 @@ class MonitorService : Service() {
                         pairingAwaiting = true
                         prefs.edit().putBoolean("serverPaired", false).apply()
                         // A controller can revoke pairing remotely. Stop media immediately on the next poll.
-                        rtc?.dispose()
-                        rtc = null
-                        updateStreamWakeLock(false)
+                        disposeAllRtcSessions()
                         syncMotionMonitorCamera()
                         val pairingCodeActive = response.optBoolean("pairingCodeActive", false)
                         // Respect the selected TTL, including unlimited codes. Refresh only when GAS says it expired.
@@ -518,11 +537,7 @@ class MonitorService : Service() {
                         if (needsPairing) {
                             // No authenticated Web controller remains. Close any
                             // orphaned media session before issuing another code.
-                            if (rtc != null) {
-                                rtc?.dispose()
-                                rtc = null
-                                updateStreamWakeLock(false)
-                            }
+                            if (rtc != null) disposeAllRtcSessions()
                             // Keep 1-hour / 24-hour / unlimited codes stable; GAS reports false only after expiry.
                             if (!codeActive) refreshCode()
                         } else if (!codeActive && (prefs.getString("registrationCode", "") ?: "").isNotBlank()) {
@@ -657,6 +672,7 @@ class MonitorService : Service() {
 
     private fun closeRtcViewerSession(sessionId: String) {
         lastViewerHeartbeatAtMs.remove(sessionId)
+        pendingAblyIce.remove(sessionId)
         var noViewersRemain = false
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
@@ -683,6 +699,41 @@ class MonitorService : Service() {
         if (noViewersRemain) notifyState("Web端末なし・監視待機中")
     }
 
+    private fun queueOrApplyAblyIce(sessionId: String, replyChannel: String, candidate: JSONObject) {
+        var overflow = false
+        synchronized(rtcEngineLock) {
+            if (stopping) return
+            val activeReply = sessionReplyChannels[sessionId]
+            if (activeReply != null && activeReply != replyChannel) return
+            val engine = rtc
+            if (activeReply == replyChannel && engine?.hasSession(sessionId) == true) {
+                engine.addRemoteIceCandidate(sessionId, candidate)
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            pendingAblyIce.entries.toList().forEach { (pendingSession, entries) ->
+                entries.removeAll { nowMs - it.receivedAtMs > 30_000L }
+                if (entries.isEmpty()) pendingAblyIce.remove(pendingSession, entries)
+            }
+            val existing = pendingAblyIce[sessionId]
+            if (existing == null && pendingAblyIce.size >= 3) {
+                overflow = true
+            } else {
+                val queue = existing ?: mutableListOf<PendingAblyIce>().also {
+                    pendingAblyIce[sessionId] = it
+                }
+                if (queue.size < 128) {
+                    queue.add(PendingAblyIce(replyChannel, JSONObject(candidate.toString()), nowMs))
+                } else {
+                    overflow = true
+                }
+            }
+        }
+        if (overflow) {
+            notifyState("ICE候補の一時保存上限に達しました。接続を停止して再試行してください。")
+        }
+    }
+
     private fun publishAblyErrorAndClear(sessionId: String, reason: String) {
         val target = sessionReplyChannels[sessionId] ?: return
         try {
@@ -691,6 +742,8 @@ class MonitorService : Service() {
             Log.w("RemoteCameraService", "Could not publish session error to controller", error)
         } finally {
             sessionReplyChannels.remove(sessionId, target)
+            pendingAblyIce.remove(sessionId)
+            lastViewerHeartbeatAtMs.remove(sessionId)
         }
     }
 
@@ -1190,6 +1243,7 @@ class MonitorService : Service() {
 
     private fun handleAblySignal(message: JSONObject) {
         try {
+            if (stopping) return
             if (message.optInt("protocolVersion", 0) != 3) return
             val expectedDeviceId = prefs.getString("deviceId", "") ?: ""
             if (message.optString("deviceId") != expectedDeviceId) return
@@ -1229,14 +1283,7 @@ class MonitorService : Service() {
                 }
                 "unpair" -> scope.launch {
                     try {
-                        synchronized(rtcEngineLock) {
-                            rtc?.dispose()
-                            rtc = null
-                            sessionReplyChannels.clear()
-                            sessionViewerNames.clear()
-                            lastViewerHeartbeatAtMs.clear()
-                            updateStreamWakeLock(false)
-                        }
+                        disposeAllRtcSessions()
                         prefs.edit().putBoolean("serverPaired", false)
                             .putBoolean("viewerConnected", false).apply()
                         broadcastCode("", prefs.getString("deviceId", "") ?: "")
@@ -1251,69 +1298,118 @@ class MonitorService : Service() {
                         notifyState("解除処理に失敗しました：" + (error.message ?: "通信エラー"))
                     }
                 }
-                "offer" -> scope.launch {
-                    sessionReplyChannels[sessionId] = replyChannel
-                    try {
-                        stopMotionMonitorCamera()
-                        val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                        if (!cameraGranted || !micGranted) {
-                            val reason = "カメラ・マイクの権限を確認してください"
-                            publishAblyErrorAndClear(sessionId, reason)
-                            syncMotionMonitorCamera()
-                            notifyState("接続できません：" + reason)
-                            return@launch
-                        }
-                        val description = payload.optJSONObject("description")
-                            ?: throw IllegalArgumentException("SDP Offerがありません。")
-                        val sdp = description.optString("sdp", "")
-                        if (description.optString("type") != "offer" || sdp.isBlank()) {
-                            throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
-                        }
-                        if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\s+").containsMatchIn(sdp)) {
-                            throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
-                        }
-                        synchronized(rtcEngineLock) {
-                            if (rtc == null) {
-                                val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
-                                val id = prefs.getString("deviceId", "") ?: return@launch
-                                val secret = prefs.getString("deviceSecret", "") ?: return@launch
-                                rtc = RtcEngine(
-                                    this@MonitorService, currentApi, id, secret, scope, ::notifyState,
-                                    onDataChannelMessage = ::handleDataChannelMessage,
-                                    onConnectionState = ::onRtcConnectionState,
-                                    microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
-                                    onSignal = { sid, type, data ->
-                                        val target = sessionReplyChannels[sid]
-                                        if (target != null) {
-                                            try { ablySignal?.publish(target, sid, type, data) }
-                                            catch (error: Exception) { notifyState("Ably応答送信失敗：" + (error.message ?: type)) }
-                                            finally { if (type == "error") sessionReplyChannels.remove(sid, target) }
-                                        }
-                                    }
-                                )
+                "offer" -> {
+                    // Register the response channel synchronously before launching
+                    // expensive camera/SDP setup. ICE events can arrive immediately
+                    // after the offer on the Ably subscription callback.
+                    val accepted = synchronized(rtcEngineLock) {
+                        if (stopping) {
+                            false
+                        } else {
+                            val existing = sessionReplyChannels[sessionId]
+                            if (existing != null && existing != replyChannel) {
+                                false
+                            } else {
+                                sessionReplyChannels[sessionId] = replyChannel
+                                true
                             }
-                            val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
-                            engine.setIceServers(latestIceServers)
-                            engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
-                            engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
-                            engine.setMicGain(prefs.getInt("micGain", 100))
-                            engine.setNightMode(prefs.getBoolean("nightMode", false))
-                            // Serialize new peer creation against concurrent offers and session teardown.
-                            engine.handleOffer(sessionId, sdp)
-                            engine.setQuality(currentQuality, currentDataMode, currentFps)
                         }
-                        notifyState("Ably経由で接続要求を受信しました")
-                    } catch (error: Exception) {
-                        Log.e("RemoteCameraService", "Ably offer processing failed", error)
-                        publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
-                        syncMotionMonitorCamera()
-                        notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                    }
+                    if (!accepted) return
+                    scope.launch {
+                        try {
+                            if (stopping) return@launch
+                            stopMotionMonitorCamera()
+                            val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                            val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (!cameraGranted || !micGranted) {
+                                val reason = "カメラ・マイクの権限を確認してください"
+                                publishAblyErrorAndClear(sessionId, reason)
+                                syncMotionMonitorCamera()
+                                notifyState("接続できません：" + reason)
+                                return@launch
+                            }
+                            val description = payload.optJSONObject("description")
+                                ?: throw IllegalArgumentException("SDP Offerがありません。")
+                            val sdp = description.optString("sdp", "")
+                            if (description.optString("type") != "offer" || sdp.isBlank()) {
+                                throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
+                            }
+                            if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\s+").containsMatchIn(sdp)) {
+                                throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
+                            }
+                            val started = synchronized(rtcEngineLock) {
+                                if (stopping || sessionReplyChannels[sessionId] != replyChannel) {
+                                    pendingAblyIce.remove(sessionId)
+                                    sessionReplyChannels.remove(sessionId, replyChannel)
+                                    false
+                                } else {
+                                    if (rtc == null) {
+                                        val currentApi = api ?: throw IllegalStateException("GAS APIが未初期化です。")
+                                        val id = prefs.getString("deviceId", "") ?: return@launch
+                                        val secret = prefs.getString("deviceSecret", "") ?: return@launch
+                                        rtc = RtcEngine(
+                                            this@MonitorService, currentApi, id, secret, scope, ::notifyState,
+                                            onDataChannelMessage = ::handleDataChannelMessage,
+                                            onConnectionState = ::onRtcConnectionState,
+                                            microphoneMode = prefs.getString("micMode", "ambient") ?: "ambient",
+                                            onSignal = { sid, type, data ->
+                                                val target = sessionReplyChannels[sid]
+                                                    ?: throw IllegalStateException("RTC応答先セッションがありません。")
+                                                val client = ablySignal
+                                                    ?: throw IllegalStateException("Ablyシグナリングが切断されています。")
+                                                try {
+                                                    client.publish(target, sid, type, data)
+                                                } catch (error: Exception) {
+                                                    notifyState("Ably応答送信失敗：" + (error.message ?: type))
+                                                    throw error
+                                                } finally {
+                                                    if (type == "error") {
+                                                        sessionReplyChannels.remove(sid, target)
+                                                        pendingAblyIce.remove(sid)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    val engine = rtc ?: throw IllegalStateException("RTC engineを初期化できません。")
+                                    engine.setIceServers(latestIceServers)
+                                    engine.setNoiseSuppressionLevel(prefs.getInt("micNoise", 70))
+                                    engine.setMicSensitivity(prefs.getInt("micSensitivity", 70))
+                                    engine.setMicGain(prefs.getInt("micGain", 100))
+                                    engine.setNightMode(prefs.getBoolean("nightMode", false))
+                                    engine.handleOffer(sessionId, sdp)
+                                    engine.setQuality(currentQuality, currentDataMode, currentFps)
+
+                                    // Candidates that arrived before the peer existed are
+                                    // transferred after createPeerConnection; RtcEngine
+                                    // retains them until setRemoteDescription succeeds.
+                                    val nowMs = System.currentTimeMillis()
+                                    val queued = pendingAblyIce.remove(sessionId).orEmpty()
+                                    queued.filter {
+                                        it.replyChannel == replyChannel &&
+                                            nowMs - it.receivedAtMs in 0..30_000L
+                                    }.forEach { item ->
+                                        engine.addRemoteIceCandidate(sessionId, item.candidate)
+                                    }
+                                    true
+                                }
+                            }
+                            if (started) notifyState("Ably経由で接続要求を受信しました")
+                        } catch (error: Exception) {
+                            Log.e("RemoteCameraService", "Ably offer processing failed", error)
+                            publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
+                            if (!stopping) {
+                                syncMotionMonitorCamera()
+                                notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                            }
+                        }
                     }
                 }
                 "ice" -> {
-                    if (sessionReplyChannels[sessionId] != replyChannel) return
-                    payload.optJSONObject("candidate")?.let { rtc?.addRemoteIceCandidate(sessionId, it) }
+                    payload.optJSONObject("candidate")?.let {
+                        queueOrApplyAblyIce(sessionId, replyChannel, it)
+                    }
                 }
                 "hangup" -> {
                     if (sessionReplyChannels[sessionId] != replyChannel) return
@@ -1408,8 +1504,8 @@ class MonitorService : Service() {
         viewerHeartbeatWatchdogJob = null
         lastViewerHeartbeatAtMs.clear()
         locationJob?.cancel()
-        rtc?.dispose()
-        rtc = null
+        stopping = true
+        disposeAllRtcSessions()
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         try { updateStreamWakeLock(false) } catch (_: Exception) {}
