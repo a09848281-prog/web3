@@ -1308,6 +1308,7 @@ class MonitorService : Service() {
                     if (!accepted) return
                     scope.launch {
                         try {
+                            if (stopping) return@launch
                             stopMotionMonitorCamera()
                             val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                             val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1324,7 +1325,7 @@ class MonitorService : Service() {
                             if (description.optString("type") != "offer" || sdp.isBlank()) {
                                 throw IllegalArgumentException("SDP Offerの形式が正しくありません。")
                             }
-                            if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\\\s+").containsMatchIn(sdp)) {
+                            if (!Regex("(?im)^a=fingerprint:sha-(256|384|512)\\s+").containsMatchIn(sdp)) {
                                 throw IllegalArgumentException("DTLS暗号化フィンガープリントのないSDP Offerを拒否しました。")
                             }
                             val started = synchronized(rtcEngineLock) {
@@ -1388,8 +1389,10 @@ class MonitorService : Service() {
                         } catch (error: Exception) {
                             Log.e("RemoteCameraService", "Ably offer processing failed", error)
                             publishAblyErrorAndClear(sessionId, error.message ?: "接続開始に失敗しました")
-                            syncMotionMonitorCamera()
-                            notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                            if (!stopping) {
+                                syncMotionMonitorCamera()
+                                notifyState("接続開始に失敗しました：" + (error.message ?: "詳細不明"))
+                            }
                         }
                     }
                 }
