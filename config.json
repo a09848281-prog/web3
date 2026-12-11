@@ -18,5 +18,6 @@
   ],
   "networkMode": "stun-only",
   "turnEnabled": false,
-  "maxPairedControllers": 0
+  "maxPairedControllers": 0,
+  "releaseVersion": "4.0.0"
 }
