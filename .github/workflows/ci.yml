@@ -48,6 +48,30 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+  release-v4:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [web-check, android-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-camera-web3-debug-apk
+          path: release-assets
+      - name: Publish GitHub Release with the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view v4.0.0 --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "GitHub Release v4.0.0 already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v4.0.0 release-assets/app-debug.apk \
+            --repo "$GH_REPO" \
+            --title "Remote Camera Web3 v4.0.0" \
+            --notes-file docs/RELEASE-NOTES-v4.0.0.md
   deploy-pages:
     if: github.ref == 'refs/heads/main'
     # PWA publication is independent of the Android APK build.
