@@ -83,7 +83,7 @@ test("Android receives only Ably signalling messages, not remote control command
   assert.match(monitor, /publishAblyErrorAndClear/);
   assert.match(ably, /ConnectionState\.failed/);
   assert.match(ably, /Failed to close partially initialized Ably client/);
-    assert.match(monitor, /client\\.publish\\(target, sid, type, data\\)/);
+  assert.match(monitor, /client\.publish\(target, sid, type, data\)/);
   assert.match(monitor, /throw error/);
   assert.doesNotMatch(monitor, /optJSONArray\("signals"\)/);
   assert.doesNotMatch(monitor, /"command" -> scope\.launch/);
@@ -980,7 +980,7 @@ test("v4 buffers early ICE candidates until the matching Android RTC peer is cre
   assert.match(monitor, /private fun queueOrApplyAblyIce\(/);
   assert.match(monitor, /pendingAblyIce\.getOrPut\(sessionId\)/);
   assert.match(monitor, /sessionReplyChannels\[sessionId\] = replyChannel/);
-  assert.match(monitor, /engine\.hasSession\(sessionId\)/);
+  assert.match(monitor, /engine\?\.hasSession\(sessionId\)/);
   assert.match(monitor, /queued\.filter/);
   assert.match(monitor, /engine\.addRemoteIceCandidate\(sessionId, item\.candidate\)/);
 });
