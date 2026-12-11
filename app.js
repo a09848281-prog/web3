@@ -1497,15 +1497,25 @@ async function handleAblySignal(data) {
   if (message.messageType === "answer" && peer && !peer.remoteDescription) {
     const description = payload.description;
     if (!description || description.type !== "answer" || !description.sdp) throw Error("Androidから不正なSDP Answerを受信しました。");
-    if (!/^a=fingerprint:sha-(256|384|512)\s+/mi.test(description.sdp)) throw Error("暗号化用DTLS証明書がないSDP Answerを拒否しました。");
+    if (!/^a=fingerprint:sha-(256|384|512)\\s+/mi.test(description.sdp)) throw Error("暗号化用DTLS証明書がないSDP Answerを拒否しました。");
     await peer.setRemoteDescription(description);
-    for (const candidate of S.pendingRemoteIce) await peer.addIceCandidate(candidate);
-    S.pendingRemoteIce = [];
+    if (S.pc !== peer || S.session !== message.sessionId) return;
+    const queuedRemoteIce = S.pendingRemoteIce.splice(0);
+    for (const candidate of queuedRemoteIce) {
+      if (S.pc !== peer || S.session !== message.sessionId) return;
+      await peer.addIceCandidate(candidate);
+    }
     $("streamState").textContent = "SDP応答受信・ICE接続中";
   } else if (message.messageType === "ice" && peer && payload.candidate) {
     const candidate = new RTCIceCandidate(payload.candidate);
-    if (peer.remoteDescription) await peer.addIceCandidate(candidate);
-    else if (S.pendingRemoteIce.length < 128) S.pendingRemoteIce.push(candidate);
+    if (peer.remoteDescription) {
+      if (S.pc !== peer || S.session !== message.sessionId) return;
+      await peer.addIceCandidate(candidate);
+    } else if (S.pendingRemoteIce.length < 128) {
+      S.pendingRemoteIce.push(candidate);
+    } else {
+      toast("受信ICE候補が上限に達しました。接続を停止して再試行してください。");
+    }
   } else if (message.messageType === "error") toast("Android RTCエラー: " + (payload.reason || "詳細不明"));
   else if (message.messageType === "blocked") {
     S.autoReconnectEnabled = false;
@@ -2104,10 +2114,20 @@ async function connect(automatic = false) {
     const queueLocalIceCandidate = candidate => {
       // Preserve callback order and never let candidates from an old page/session
       // leak into a newer session after disconnect, device switch, or quick reload.
-      icePublishChain = icePublishChain.then(() => {
+      icePublishChain = icePublishChain.then(async () => {
         if (S.pc !== pc || S.session !== iceSessionId ||
             !S.device || S.device.deviceId !== device.deviceId) return;
-        return publishAblySignal("ice", { candidate });
+        let lastError = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await publishAblySignal("ice", { candidate });
+            return;
+          } catch (error) {
+            lastError = error;
+            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+          }
+        }
+        throw lastError || Error("ICE候補を送信できませんでした。");
       }).catch(error => {
         console.warn("ICE candidate publish failed", error);
         toast("ICE候補の送信に失敗しました。");
