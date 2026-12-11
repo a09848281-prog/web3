@@ -711,12 +711,22 @@ class MonitorService : Service() {
                 return
             }
             val nowMs = System.currentTimeMillis()
-            val queue = pendingAblyIce.getOrPut(sessionId) { mutableListOf() }
-            queue.removeAll { nowMs - it.receivedAtMs > 30_000L }
-            if (queue.size < 128) {
-                queue.add(PendingAblyIce(replyChannel, JSONObject(candidate.toString()), nowMs))
-            } else {
+            pendingAblyIce.entries.toList().forEach { (pendingSession, entries) ->
+                entries.removeAll { nowMs - it.receivedAtMs > 30_000L }
+                if (entries.isEmpty()) pendingAblyIce.remove(pendingSession, entries)
+            }
+            val existing = pendingAblyIce[sessionId]
+            if (existing == null && pendingAblyIce.size >= 3) {
                 overflow = true
+            } else {
+                val queue = existing ?: mutableListOf<PendingAblyIce>().also {
+                    pendingAblyIce[sessionId] = it
+                }
+                if (queue.size < 128) {
+                    queue.add(PendingAblyIce(replyChannel, JSONObject(candidate.toString()), nowMs))
+                } else {
+                    overflow = true
+                }
             }
         }
         if (overflow) {
