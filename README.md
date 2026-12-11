@@ -1,8 +1,8 @@
-# Remote Camera Web3 3.11.0
+# Remote Camera Web3 4.0.0
 
 Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠隔監視するシステムです。旧 `web2` は変更せず参照用として保持します。
 
-> **開発状態:** v3.11.0は機能追加を含む検証版です。Web自動検査とAPKコンパイルが成功しても、Galaxy A22・iPad Safari・別ネットワークでの実機試験が済むまでは本番リリースではありません。
+> **開発状態:** v4.0.0は接続復旧・ICE候補順序・RTC後始末・マイク解放を重点改善したリリース候補です。自動検査とAPKビルドだけでは実機品質を保証できません。Galaxy A22・iPad Safari・学校/自宅/モバイル回線での最終確認は引き続き必要です。
 
 ## アーキテクチャ
 
@@ -24,7 +24,16 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 4. RTC未接続中は、AndroidがGASへ登録・ペアリング失効状態を確認します。ペアリング待機中は短い間隔、接続中は低頻度の状態確認へ切り替えます。
 5. WebRTCメディアはDTLS-SRTP、DataChannelはDTLSで暗号化します。AblyとGASはTLS / HTTPSを使用します。
 
-## v3.11.0の主な改善
+## v4.0.0の接続安定性改善
+
+- AndroidはOfferより先に届いたICE候補を返信チャンネル単位で一時保留し、PeerConnection生成後に渡します。古い候補は30秒で破棄します。
+- AndroidはPeerConnection作成後45秒以内にDataChannelが開かないセッションを失敗扱いにし、Viewer単位で後始末します。
+- ICE候補のAbly送信を最大3回再試行し、失敗した候補を黙って放置せず、そのセッションを終了します。SDP Answerの送信失敗も同様に失敗処理へつなぎます。
+- 最後のViewerが切断・失敗・待機停止したとき、AudioTrackを無効化して破棄し、PeerConnectionFactory・AudioDeviceModule・EGLも解放してから待機へ戻します。
+- Androidの監視停止と進行中Offerを停止ガードとRTCロックで直列化し、停止後に古いOfferがRTCを再生成しないようにします。
+- Web側はPeerConnectionの`connected`だけでハンドシェイク監視を解除せず、DataChannelも`open`になった時点で解除します。45秒以内に揃わなければ自動復旧します。
+
+## v3.11.0から引き継いだ主な改善
 
 - WebからAndroidカメラとAndroidマイクを個別にON/OFFできます。制御はWebRTC DataChannelのACK付きコマンドを使用します。
 - Android Foreground ServiceはAblyの専用ステータスチャンネルへ約10秒ごとに生存通知を送信します。Webは通知を受信してオンライン表示を更新し、約35秒間通知が途切れるとオフラインとして表示します。
@@ -51,6 +60,10 @@ Androidスマートフォンをカメラにし、iPad / PCのWeb・PWAから遠�
 
 Androidアプリでは予約なしで無期限の監視待機を開始できます。時刻予約はピッカーから設定し、通知欄の「監視を停止」からForeground Serviceを停止できます。
 
+## バージョンとGAS
+
+Web/APKのリリース番号は **4.0.0**、GAS APIの互換バージョンは **3.11.0** のままです。今回の接続・RTC・マイク解放の修正はWebとAndroid APKに含まれ、GASのAPI仕様・Sheetsスキーマは変更していません。`config.json`の`appVersion`はGAS API互換バージョン、`releaseVersion`はWeb/APKリリース番号です。既存GASデプロイの更新は不要です。
+
 ## 最短セットアップ
 
 | 順番 | 作業場所 | やること |
@@ -68,7 +81,8 @@ Androidアプリでは予約なしで無期限の監視待機を開始できま�
 - GitHub Actions: https://github.com/a09848281-prog/web3/actions
 - GASコード: https://github.com/a09848281-prog/web3/blob/main/gas/Code.gs
 - [詳しいセットアップ](docs/SETUP.md)
-- [100項目の監査記録](docs/BUG-AUDIT-3.11.0.md)
+- [v4.0.0の50項目レビュー](docs/BUG-AUDIT-4.0.0.md)
+- [v3.11.0の監査記録](docs/BUG-AUDIT-3.11.0.md)
 - [TURNなしNAT越えの設計](docs/NAT-TRAVERSAL.md)
 - [通信プロトコル](docs/PROTOCOL.md)
 
