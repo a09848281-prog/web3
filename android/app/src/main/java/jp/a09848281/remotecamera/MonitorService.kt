@@ -61,14 +61,21 @@ class MonitorService : Service() {
     private val prefs by lazy { getSharedPreferences(AppConfig.PREFS, Context.MODE_PRIVATE) }
     private var gasUrl = ""
     private var api: ApiClient? = null
-    private var rtc: RtcEngine? = null
+    @Volatile private var rtc: RtcEngine? = null
     private val motionMonitorLock = Any()
     private var motionMonitorCamera: MotionMonitorCamera? = null
     private val rtcEngineLock = Any()
     private var ablySignal: AblySignalClient? = null
     private val seenAblyMessages = LinkedHashSet<String>()
+    private data class PendingAblyIce(
+        val replyChannel: String,
+        val candidate: JSONObject,
+        val receivedAtMs: Long
+    )
     private val sessionReplyChannels = ConcurrentHashMap<String, String>()
+    private val pendingAblyIce = ConcurrentHashMap<String, MutableList<PendingAblyIce>>()
     private val sessionViewerNames = ConcurrentHashMap<String, String>()
+    @Volatile private var stopping = false
     private val lastViewerHeartbeatAtMs = ConcurrentHashMap<String, Long>()
     private var pollJob: Job? = null
     private var statusHeartbeatJob: Job? = null
@@ -152,6 +159,7 @@ class MonitorService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        stopping = false
         prefs.edit().putString("gasUrl", gasUrl).apply()
         val requestedPoll = intent?.getIntExtra(
             EXTRA_POLL_INTERVAL_SECONDS,
@@ -345,6 +353,7 @@ class MonitorService : Service() {
     }
 
     private fun stopMonitoringNow(startId: Int) {
+        stopping = true
         MonitorScheduleAlarms.cancel(this)
         prefs.edit().remove("scheduledStartAtMs").remove("scheduledEndAtMs").apply()
         runLimitJob?.cancel()
@@ -369,14 +378,13 @@ class MonitorService : Service() {
         try { rtc?.setTorchEnabled(false) } catch (error: Exception) {
             Log.w("RemoteCameraService", "Torch will be released when the camera session closes", error)
         }
-        rtc?.dispose()
-        rtc = null
+        disposeAllRtcSessions()
         releaseMotionMonitorCamera()
+        statusHeartbeatJob?.cancel()
+        statusHeartbeatJob = null
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         updateStreamWakeLock(false)
-        sessionViewerNames.clear()
-        lastViewerHeartbeatAtMs.clear()
         viewerHeartbeatWatchdogJob?.cancel()
         viewerHeartbeatWatchdogJob = null
         prefs.edit().putBoolean("monitoringEnabled", false)
@@ -386,6 +394,19 @@ class MonitorService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopSelf(startId)
+    }
+
+    private fun disposeAllRtcSessions() {
+        synchronized(rtcEngineLock) {
+            pendingAblyIce.clear()
+            sessionReplyChannels.clear()
+            sessionViewerNames.clear()
+            lastViewerHeartbeatAtMs.clear()
+            val engine = rtc
+            rtc = null
+            engine?.dispose()
+        }
+        updateStreamWakeLock(false)
     }
 
     private fun syncMotionMonitorCamera() {
@@ -502,9 +523,7 @@ class MonitorService : Service() {
                         pairingAwaiting = true
                         prefs.edit().putBoolean("serverPaired", false).apply()
                         // A controller can revoke pairing remotely. Stop media immediately on the next poll.
-                        rtc?.dispose()
-                        rtc = null
-                        updateStreamWakeLock(false)
+                        disposeAllRtcSessions()
                         syncMotionMonitorCamera()
                         val pairingCodeActive = response.optBoolean("pairingCodeActive", false)
                         // Respect the selected TTL, including unlimited codes. Refresh only when GAS says it expired.
@@ -518,11 +537,7 @@ class MonitorService : Service() {
                         if (needsPairing) {
                             // No authenticated Web controller remains. Close any
                             // orphaned media session before issuing another code.
-                            if (rtc != null) {
-                                rtc?.dispose()
-                                rtc = null
-                                updateStreamWakeLock(false)
-                            }
+                            if (rtc != null) disposeAllRtcSessions()
                             // Keep 1-hour / 24-hour / unlimited codes stable; GAS reports false only after expiry.
                             if (!codeActive) refreshCode()
                         } else if (!codeActive && (prefs.getString("registrationCode", "") ?: "").isNotBlank()) {
@@ -657,6 +672,7 @@ class MonitorService : Service() {
 
     private fun closeRtcViewerSession(sessionId: String) {
         lastViewerHeartbeatAtMs.remove(sessionId)
+        pendingAblyIce.remove(sessionId)
         var noViewersRemain = false
         synchronized(rtcEngineLock) {
             sessionReplyChannels.remove(sessionId)
@@ -691,6 +707,8 @@ class MonitorService : Service() {
             Log.w("RemoteCameraService", "Could not publish session error to controller", error)
         } finally {
             sessionReplyChannels.remove(sessionId, target)
+            pendingAblyIce.remove(sessionId)
+            lastViewerHeartbeatAtMs.remove(sessionId)
         }
     }
 
@@ -1190,6 +1208,7 @@ class MonitorService : Service() {
 
     private fun handleAblySignal(message: JSONObject) {
         try {
+            if (stopping) return
             if (message.optInt("protocolVersion", 0) != 3) return
             val expectedDeviceId = prefs.getString("deviceId", "") ?: ""
             if (message.optString("deviceId") != expectedDeviceId) return
@@ -1229,14 +1248,7 @@ class MonitorService : Service() {
                 }
                 "unpair" -> scope.launch {
                     try {
-                        synchronized(rtcEngineLock) {
-                            rtc?.dispose()
-                            rtc = null
-                            sessionReplyChannels.clear()
-                            sessionViewerNames.clear()
-                            lastViewerHeartbeatAtMs.clear()
-                            updateStreamWakeLock(false)
-                        }
+                        disposeAllRtcSessions()
                         prefs.edit().putBoolean("serverPaired", false)
                             .putBoolean("viewerConnected", false).apply()
                         broadcastCode("", prefs.getString("deviceId", "") ?: "")
@@ -1408,8 +1420,8 @@ class MonitorService : Service() {
         viewerHeartbeatWatchdogJob = null
         lastViewerHeartbeatAtMs.clear()
         locationJob?.cancel()
-        rtc?.dispose()
-        rtc = null
+        stopping = true
+        disposeAllRtcSessions()
         try { ablySignal?.close() } catch (_: Exception) {}
         ablySignal = null
         try { updateStreamWakeLock(false) } catch (_: Exception) {}
