@@ -972,3 +972,46 @@ test("Android standby decision uses active PeerConnections rather than delayed v
   assert.match(monitor, /prefs\.edit\(\)\.putBoolean\("viewerConnected", viewersRemain\)/);
   assert.match(monitor, /if \(noViewersRemain\) notifyState\("Web端末なし・監視待機中"\)/);
 });
+
+
+test("v4 buffers early ICE candidates until the matching Android RTC peer is created", () => {
+  assert.match(monitor, /data class PendingAblyIce/);
+  assert.match(monitor, /private fun queueOrApplyAblyIce\(/);
+  assert.match(monitor, /pendingAblyIce\.getOrPut\(sessionId\)/);
+  assert.match(monitor, /sessionReplyChannels\[sessionId\] = replyChannel/);
+  assert.match(monitor, /engine\.hasSession\(sessionId\)/);
+  assert.match(monitor, /queued\.filter/);
+  assert.match(monitor, /engine\.addRemoteIceCandidate\(sessionId, item\.candidate\)/);
+});
+
+test("v4 expires incomplete Android RTC handshakes before a DataChannel opens", () => {
+  assert.match(rtc, /handshakeTimeoutJobs/);
+  assert.match(rtc, /delay\(45_000L\)/);
+  assert.match(rtc, /controlChannels\[sessionId\]\?\.state\(\) != DataChannel\.State\.OPEN/);
+  assert.match(rtc, /failSession\(sessionId, peer, "RTC接続開始から45秒以内にDataChannelが開きませんでした。"/);
+  assert.match(rtc, /handshakeTimeoutJobs\.remove\(sessionId\)\?\.cancel\(\)/);
+});
+
+test("v4 releases the Android audio capture module and factory when the last viewer exits", () => {
+  assert.match(rtc, /private fun releaseIdleResources\(\)/);
+  assert.match(rtc, /audioTrack\?\.setEnabled\(false\)/);
+  assert.match(rtc, /factory\?\.dispose\(\)/);
+  assert.match(rtc, /audioDeviceModule\?\.release\(\)/);
+  assert.match(rtc, /if \(peers\.isEmpty\(\)\) releaseIdleResources\(\)/);
+  assert.match(rtc, /remoteDescriptionReady\.clear\(\)/);
+  assert.match(rtc, /pendingRemoteIce\.clear\(\)/);
+});
+
+test("v4 keeps the Web handshake watchdog until both ICE/DTLS and DataChannel are ready", () => {
+  assert.match(app, /if \(control\.readyState === "open"\) \{[\s\S]*?S\.handshakeTimer = null;/);
+  assert.match(app, /pc\.connectionState !== "connected" \|\| control\.readyState !== "open"/);
+  assert.match(app, /\}, 45000\);/);
+});
+
+test("v4 prevents pending Offer work from recreating RTC after monitor stop", () => {
+  assert.match(monitor, /@Volatile private var stopping = false/);
+  assert.match(monitor, /stopping = true/);
+  assert.match(monitor, /if \(stopping\) return/);
+  assert.match(monitor, /private fun disposeAllRtcSessions\(\)/);
+  assert.match(monitor, /synchronized\(rtcEngineLock\)/);
+});
