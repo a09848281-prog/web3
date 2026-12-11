@@ -129,6 +129,7 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         val action = intent?.action
+        if (action != ACTION_STOP) stopping = false
         val restoredAfterProcessDeath = intent == null && prefs.getBoolean("monitoringEnabled", false)
         if (intent == null && !restoredAfterProcessDeath) {
             stopSelf(startId)
@@ -159,7 +160,6 @@ class MonitorService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        stopping = false
         prefs.edit().putString("gasUrl", gasUrl).apply()
         val requestedPoll = intent?.getIntExtra(
             EXTRA_POLL_INTERVAL_SECONDS,
