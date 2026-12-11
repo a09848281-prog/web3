@@ -978,7 +978,7 @@ test("Android standby decision uses active PeerConnections rather than delayed v
 test("v4 buffers early ICE candidates until the matching Android RTC peer is created", () => {
   assert.match(monitor, /data class PendingAblyIce/);
   assert.match(monitor, /private fun queueOrApplyAblyIce\(/);
-  assert.match(monitor, /pendingAblyIce\.getOrPut\(sessionId\)/);
+  assert.match(monitor, /pendingAblyIce\[sessionId\] = it/);
   assert.match(monitor, /sessionReplyChannels\[sessionId\] = replyChannel/);
   assert.match(monitor, /engine\?\.hasSession\(sessionId\)/);
   assert.match(monitor, /queued\.filter/);
