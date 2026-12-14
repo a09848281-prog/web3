@@ -1,0 +1,19 @@
+{
+  "name": "Voice Clone Studio",
+  "short_name": "Voice Clone",
+  "description": "声を保存して日本語を読み上げる音声クローンアプリ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8fb",
+  "theme_color": "#f7f9fc",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

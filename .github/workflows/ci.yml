@@ -105,6 +105,7 @@ jobs:
           cp -R preview-v3.8.1 dist/preview-v3.8.1
           cp -R preview-v3.8.2 dist/preview-v3.8.2
           cp -R preview-v3.8.3 dist/preview-v3.8.3
+          cp -R voice-clone dist/voice-clone
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
