@@ -320,6 +320,10 @@ public class MainActivity extends Activity implements LocationListener {
         refreshLogs();
     }
 
+    private void updatePositionText(String text) {
+        if (positionText != null) positionText.setText(text);
+    }
+
     private void refreshAnalysis() {
         if (analysisText == null) return;
         if (latestLocation == null) {
