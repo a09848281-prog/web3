@@ -110,7 +110,7 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Android Location Integrity Lab  •  v1.0.0");
+        subtitle.setText("Android Location Integrity Lab  •  v1.1.0");
         subtitle.setTextSize(12);
         subtitle.setTextColor(0xFF64748B);
         subtitle.setPadding(0, dp(4), 0, dp(14));
