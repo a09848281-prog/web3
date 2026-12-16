@@ -1,20 +1,26 @@
-# Android Location Integrity Lab
+# Android Location Integrity Lab v1.1.0
 
-Standalone Android diagnostic module for inspecting the device's own location and network state.
+Android-only diagnostic app with an app-local location preview simulator.
 
-Included:
+## Included
 - GPS and network provider status
 - Mock-location flag on received Location samples
-- Latitude, longitude, provider, accuracy, timestamp and speed
+- Latitude, longitude, provider, accuracy, timestamp and speed display
 - Heuristic warnings for unusually high calculated speed and rapid coordinate jumps
 - Developer options and USB debugging status
 - Active VPN transport, local interface IP addresses and system ProxySelector hints
-- In-app synthetic self-test data that is never injected into Android's location system
-- Shareable diagnostic report
+- App-local coordinate simulator with editable latitude/longitude, city presets (Tokyo, Osaka, Sapporo, Fukuoka, Nagoya, Naha), speed, bearing and display accuracy
+- Start/stop controls and live coordinate preview
+- Synthetic self-test data and shareable diagnostic report
 
-Privacy and limitations:
+## Simulator boundary
+The simulator runs only inside this app's UI. It does not register an Android mock-location provider, change system location, inject locations into other apps, or communicate simulated coordinates to other apps.
+
+## Privacy and limitations
 - No INTERNET permission. The app does not query an external IP lookup service.
-- No location is uploaded or sent to another app.
-- No mock-location provider is created and no system location is changed.
-- Android does not expose every VPN or proxy detail to ordinary applications. Results are diagnostic hints, not proof.
-- A missing mock flag does not prove that a location is genuine. Speed and jump rules are heuristics and can produce false positives.
+- Location data stays on the device and is not uploaded.
+- Android may not expose every VPN or proxy detail to ordinary apps; those fields are diagnostic hints.
+- A missing mock flag does not prove a location is genuine. Speed and jump rules are heuristics and can produce false positives.
+
+## Build
+GitHub Actions builds the debug APK using JDK 17 and Android Gradle Plugin 8.7.3.
