@@ -10,8 +10,8 @@ android {
         applicationId = "jp.a09848281.locationintegritylab"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     compileOptions {
