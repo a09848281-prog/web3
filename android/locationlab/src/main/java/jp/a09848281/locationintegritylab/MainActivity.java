@@ -54,7 +54,6 @@ public class MainActivity extends Activity implements LocationListener {
         refreshDeviceChecks();
         if (hasLocationPermission()) {
             monitoringRequested = true;
-            startLocationMonitoring();
         } else {
             appendLog("起動しました。位置情報の許可待ちです。");
         }
@@ -65,63 +64,84 @@ public class MainActivity extends Activity implements LocationListener {
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(20), dp(18), dp(26));
-        root.setBackgroundColor(0xFFF4F7FB);
+        root.setPadding(dp(16), dp(18), dp(16), dp(24));
+        root.setBackgroundColor(0xFFF3F6FA);
 
         TextView title = new TextView(this);
-        title.setText("Android Location\nIntegrity Lab");
+        title.setText("位置情報診断ラボ");
         title.setTextSize(25);
-        title.setTextColor(0xFF14243A);
+        title.setTextColor(0xFF15263D);
         title.setTypeface(null, 1);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("位置情報・端末設定・ネットワーク診断");
-        subtitle.setTextSize(13);
+        subtitle.setText("Android Location Integrity Lab  •  v1.0.0");
+        subtitle.setTextSize(12);
         subtitle.setTextColor(0xFF64748B);
-        subtitle.setPadding(0, dp(5), 0, dp(16));
+        subtitle.setPadding(0, dp(4), 0, dp(14));
         root.addView(subtitle);
 
-        statusText = addSection(root, "端末チェック", "検査を準備しています…");
+        statusText = addSection(root, "現在の状態", "診断を準備しています…");
+
+        TextView pickerInfo = new TextView(this);
+        pickerInfo.setText("「仮の現在地情報アプリ」の一覧にこのアプリは表示されません。位置情報を供給するアプリではなく、端末の状態を調べる診断アプリとして動作します。");
+        pickerInfo.setTextSize(13);
+        pickerInfo.setTextColor(0xFF754500);
+        pickerInfo.setPadding(dp(14), dp(12), dp(14), dp(12));
+        pickerInfo.setBackgroundColor(0xFFFFF1D6);
+        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        infoParams.bottomMargin = dp(12);
+        root.addView(pickerInfo, infoParams);
+
+        TextView actionHeading = new TextView(this);
+        actionHeading.setText("よく使う操作");
+        actionHeading.setTextSize(16);
+        actionHeading.setTypeface(null, 1);
+        actionHeading.setTextColor(0xFF24364D);
+        actionHeading.setPadding(dp(2), dp(2), 0, dp(7));
+        root.addView(actionHeading);
+
+        addButtonRow(root,
+                makeActionButton("位置検査を開始", v -> requestOrStartLocation()),
+                makeActionButton("情報を再検査", v -> refreshDeviceChecks()));
+        addButtonRow(root,
+                makeActionButton("検知テスト", v -> runSelfTest()),
+                makeActionButton("ログを共有", v -> shareReport()));
+        addButtonRow(root,
+                makeActionButton("開発者向け設定", v -> openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)),
+                makeActionButton("位置情報設定", v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+
         locationText = addSection(root, "GPS / Mock Location", "まだ位置情報を取得していません。");
         developerText = addSection(root, "開発者向け設定", "未確認");
         networkText = addSection(root, "ネットワーク / IP", "未確認");
-        resultText = addSection(root, "検知ロジック自己テスト", "まだ実行していません。");
-        historyText = addSection(root, "検査ログ", "ログはここに表示されます。");
-
-        Button permissionButton = makeButton("位置情報の検査を開始");
-        permissionButton.setOnClickListener(v -> requestOrStartLocation());
-        root.addView(permissionButton);
-
-        Button refreshButton = makeButton("端末・ネットワーク情報を再検査");
-        refreshButton.setOnClickListener(v -> refreshDeviceChecks());
-        root.addView(refreshButton);
-
-        Button developerButton = makeButton("開発者向け設定を開く");
-        developerButton.setOnClickListener(v -> openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
-        root.addView(developerButton);
-
-        Button locationButton = makeButton("位置情報設定を開く");
-        locationButton.setOnClickListener(v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-        root.addView(locationButton);
-
-        Button demoButton = makeButton("模擬データで検知ロジックをテスト");
-        demoButton.setOnClickListener(v -> runSelfTest());
-        root.addView(demoButton);
-
-        Button shareButton = makeButton("検査ログを共有");
-        shareButton.setOnClickListener(v -> shareReport());
-        root.addView(shareButton);
+        resultText = addSection(root, "検知ロジックのテスト結果", "「検知テスト」を押すと、サンプルデータで速度・座標ジャンプの判定を確認できます。");
+        historyText = addSection(root, "最近の検査ログ", "ログはここに表示されます。");
 
         TextView note = new TextView(this);
-        note.setText("注意：このアプリは診断専用です。端末の位置情報を書き換えたり、他のアプリへ偽の位置情報を配信したり、検知を隠したりしません。VPN/Proxyの確認は端末から読み取れる範囲に限られます。");
+        note.setText("プライバシー：測位情報は端末内で処理し、外部へ送信しません。外部IP照会も行いません。VPNやProxyはAndroidから取得できる範囲の参考表示です。");
         note.setTextSize(12);
         note.setTextColor(0xFF64748B);
-        note.setPadding(dp(3), dp(16), dp(3), dp(4));
+        note.setPadding(dp(3), dp(10), dp(3), 0);
         root.addView(note);
 
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private void addButtonRow(LinearLayout root, Button first, Button second) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.bottomMargin = dp(5);
+        root.addView(row, rowParams);
+
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        buttonParams.setMargins(dp(3), 0, dp(3), 0);
+        row.addView(first, buttonParams);
+        row.addView(second, buttonParams);
     }
 
     private TextView addSection(LinearLayout root, String heading, String initialValue) {
@@ -150,17 +170,15 @@ public class MainActivity extends Activity implements LocationListener {
         return body;
     }
 
-    private Button makeButton(String label) {
+    private Button makeActionButton(String label, android.view.View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(14);
+        b.setTextSize(13);
+        b.setMinHeight(dp(54));
         b.setTextColor(0xFFFFFFFF);
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF2167B5));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        p.bottomMargin = dp(8);
-        b.setLayoutParams(p);
+        b.setOnClickListener(listener);
         return b;
     }
 
