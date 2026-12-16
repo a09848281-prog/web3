@@ -13,7 +13,11 @@ import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
+import android.os.Handler;
+import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.InputType;
+import android.widget.EditText;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -45,6 +49,37 @@ public class MainActivity extends Activity implements LocationListener {
     private final ArrayDeque<String> logs = new ArrayDeque<>();
     private Location previousLocation;
     private boolean monitoringRequested;
+
+    // App-local preview simulator. It never registers an Android mock-location provider.
+    private final Handler simulatorHandler = new Handler(Looper.getMainLooper());
+    private EditText simLatitudeInput;
+    private EditText simLongitudeInput;
+    private EditText simSpeedInput;
+    private EditText simBearingInput;
+    private EditText simAccuracyInput;
+    private TextView simOutputText;
+    private Button simStartStopButton;
+    private boolean simulationRunning;
+    private double simLatitude;
+    private double simLongitude;
+    private double simSpeedKmh;
+    private double simBearingDegrees;
+    private double simAccuracyMeters;
+    private long simLastTickElapsed;
+
+    private final Runnable simulatorTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!simulationRunning) return;
+            long now = SystemClock.elapsedRealtime();
+            double seconds = Math.max(0.05, (now - simLastTickElapsed) / 1000.0);
+            simLastTickElapsed = now;
+            double distanceMeters = simSpeedKmh * 1000.0 / 3600.0 * seconds;
+            moveSimulation(distanceMeters);
+            renderSimulation();
+            simulatorHandler.postDelayed(this, 1000L);
+        }
+    };
 
     @Override
     public void onCreate(Bundle state) {
@@ -94,6 +129,8 @@ public class MainActivity extends Activity implements LocationListener {
         infoParams.bottomMargin = dp(12);
         root.addView(pickerInfo, infoParams);
 
+        addSimulatorCard(root);
+
         TextView actionHeading = new TextView(this);
         actionHeading.setText("よく使う操作");
         actionHeading.setTextSize(16);
@@ -127,6 +164,216 @@ public class MainActivity extends Activity implements LocationListener {
 
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private void addSimulatorCard(LinearLayout root) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(13), dp(14), dp(14));
+        card.setBackgroundColor(0xFFFFFFFF);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cardParams.bottomMargin = dp(12);
+        root.addView(card, cardParams);
+
+        TextView heading = new TextView(this);
+        heading.setText("アプリ内 位置情報シミュレーター");
+        heading.setTextSize(16);
+        heading.setTypeface(null, 1);
+        heading.setTextColor(0xFF1756A9);
+        card.addView(heading);
+
+        TextView description = new TextView(this);
+        description.setText("座標・速度・方角を変えたサンプル位置を、このアプリの画面内だけで動かします。Android全体や他のアプリの位置情報は変更しません。");
+        description.setTextSize(12);
+        description.setTextColor(0xFF64748B);
+        description.setPadding(0, dp(5), 0, dp(9));
+        card.addView(description);
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(row1);
+        simLatitudeInput = addInputColumn(row1, "緯度", "35.681236");
+        simLongitudeInput = addInputColumn(row1, "経度", "139.767125");
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams row2Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        row2Params.topMargin = dp(5);
+        card.addView(row2, row2Params);
+        simSpeedInput = addInputColumn(row2, "速度 (km/h)", "30");
+        simBearingInput = addInputColumn(row2, "進行方向 (°)", "90");
+
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams row3Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        row3Params.topMargin = dp(5);
+        card.addView(row3, row3Params);
+        simAccuracyInput = addInputColumn(row3, "表示精度 (m)", "5");
+
+        TextView presetLabel = new TextView(this);
+        presetLabel.setText("地点プリセット");
+        presetLabel.setTextSize(12);
+        presetLabel.setTypeface(null, 1);
+        presetLabel.setTextColor(0xFF475569);
+        presetLabel.setPadding(0, dp(10), 0, dp(4));
+        card.addView(presetLabel);
+
+        addButtonRow(card,
+                makeActionButton("東京", v -> setPreset(35.681236, 139.767125)),
+                makeActionButton("大阪", v -> setPreset(34.702485, 135.495951)));
+        addButtonRow(card,
+                makeActionButton("札幌", v -> setPreset(43.061936, 141.354292)),
+                makeActionButton("福岡", v -> setPreset(33.590355, 130.401716)));
+        addButtonRow(card,
+                makeActionButton("名古屋", v -> setPreset(35.170915, 136.881537)),
+                makeActionButton("那覇", v -> setPreset(26.212401, 127.680932)));
+
+        simStartStopButton = makeActionButton("シミュレーション開始", v -> toggleSimulation());
+        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        startParams.topMargin = dp(7);
+        card.addView(simStartStopButton, startParams);
+
+        simOutputText = new TextView(this);
+        simOutputText.setText("停止中：地点を選択して「シミュレーション開始」を押してください。");
+        simOutputText.setTextSize(13);
+        simOutputText.setTextColor(0xFF24364D);
+        simOutputText.setPadding(dp(10), dp(10), dp(10), dp(10));
+        simOutputText.setBackgroundColor(0xFFF1F5F9);
+        LinearLayout.LayoutParams outputParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        outputParams.topMargin = dp(8);
+        card.addView(simOutputText, outputParams);
+    }
+
+    private EditText addInputColumn(LinearLayout row, String label, String initialValue) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        columnParams.setMargins(dp(3), 0, dp(3), 0);
+        row.addView(column, columnParams);
+
+        TextView caption = new TextView(this);
+        caption.setText(label);
+        caption.setTextSize(11);
+        caption.setTextColor(0xFF64748B);
+        column.addView(caption);
+
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(initialValue);
+        input.setTextSize(14);
+        input.setPadding(dp(8), 0, dp(8), 0);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_FLAG_SIGNED
+                | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        column.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        return input;
+    }
+
+    private void setPreset(double latitude, double longitude) {
+        simLatitudeInput.setText(String.format(Locale.US, "%.6f", latitude));
+        simLongitudeInput.setText(String.format(Locale.US, "%.6f", longitude));
+        appendLog(String.format(Locale.JAPAN, "シミュレーター地点を設定: %.5f, %.5f", latitude, longitude));
+        if (simulationRunning) {
+            stopSimulation();
+        }
+    }
+
+    private void toggleSimulation() {
+        if (simulationRunning) {
+            stopSimulation();
+            return;
+        }
+        try {
+            double latitude = Double.parseDouble(simLatitudeInput.getText().toString().trim());
+            double longitude = Double.parseDouble(simLongitudeInput.getText().toString().trim());
+            double speed = Double.parseDouble(simSpeedInput.getText().toString().trim());
+            double bearing = Double.parseDouble(simBearingInput.getText().toString().trim());
+            double accuracy = Double.parseDouble(simAccuracyInput.getText().toString().trim());
+
+            if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90) {
+                throw new IllegalArgumentException("緯度は -90～90 の範囲で入力してください。");
+            }
+            if (!Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
+                throw new IllegalArgumentException("経度は -180～180 の範囲で入力してください。");
+            }
+            if (!Double.isFinite(speed) || speed < 0 || speed > 500) {
+                throw new IllegalArgumentException("速度は 0～500 km/h の範囲で入力してください。");
+            }
+            if (!Double.isFinite(bearing) || bearing < 0 || bearing >= 360) {
+                throw new IllegalArgumentException("方向は 0～359.9° の範囲で入力してください。");
+            }
+            if (!Double.isFinite(accuracy) || accuracy < 0 || accuracy > 5000) {
+                throw new IllegalArgumentException("表示精度は 0～5000 m の範囲で入力してください。");
+            }
+
+            simLatitude = latitude;
+            simLongitude = longitude;
+            simSpeedKmh = speed;
+            simBearingDegrees = bearing;
+            simAccuracyMeters = accuracy;
+            simLastTickElapsed = SystemClock.elapsedRealtime();
+            simulationRunning = true;
+            simStartStopButton.setText("シミュレーション停止");
+            renderSimulation();
+            simulatorHandler.removeCallbacks(simulatorTick);
+            simulatorHandler.postDelayed(simulatorTick, 1000L);
+            statusText.setText("アプリ内シミュレーション中\n実際の端末GPS・他アプリには反映されません。");
+            appendLog("アプリ内位置シミュレーションを開始しました。");
+        } catch (NumberFormatException e) {
+            showInputError("緯度・経度・速度・方向・精度を数値で入力してください。");
+        } catch (IllegalArgumentException e) {
+            showInputError(e.getMessage());
+        }
+    }
+
+    private void showInputError(String message) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void moveSimulation(double distanceMeters) {
+        if (distanceMeters <= 0) return;
+        final double earthRadiusMeters = 6371000.0;
+        double angularDistance = distanceMeters / earthRadiusMeters;
+        double bearing = Math.toRadians(simBearingDegrees);
+        double lat1 = Math.toRadians(simLatitude);
+        double lon1 = Math.toRadians(simLongitude);
+
+        double sinLat2 = Math.sin(lat1) * Math.cos(angularDistance)
+                + Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing);
+        double lat2 = Math.asin(Math.max(-1.0, Math.min(1.0, sinLat2)));
+        double lon2 = lon1 + Math.atan2(
+                Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
+                Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2));
+
+        simLatitude = Math.toDegrees(lat2);
+        simLongitude = ((Math.toDegrees(lon2) + 540.0) % 360.0) - 180.0;
+    }
+
+    private void renderSimulation() {
+        if (simOutputText == null) return;
+        String state = simulationRunning ? "実行中（このアプリ内のみ）" : "停止中";
+        simOutputText.setText(state
+                + "\n緯度: " + String.format(Locale.US, "%.6f", simLatitude)
+                + "\n経度: " + String.format(Locale.US, "%.6f", simLongitude)
+                + "\n速度: " + String.format(Locale.JAPAN, "%.1f km/h", simSpeedKmh)
+                + "\n方向: " + String.format(Locale.JAPAN, "%.1f°", simBearingDegrees)
+                + "\n表示精度: " + String.format(Locale.JAPAN, "%.1f m", simAccuracyMeters)
+                + "\n時刻: " + android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()));
+    }
+
+    private void stopSimulation() {
+        simulatorHandler.removeCallbacks(simulatorTick);
+        simulationRunning = false;
+        if (simStartStopButton != null) simStartStopButton.setText("シミュレーション開始");
+        renderSimulation();
+        appendLog("アプリ内位置シミュレーションを停止しました。");
     }
 
     private void addButtonRow(LinearLayout root, Button first, Button second) {
@@ -464,6 +711,7 @@ public class MainActivity extends Activity implements LocationListener {
     protected void onPause() {
         super.onPause();
         if (locationManager != null) locationManager.removeUpdates(this);
+        if (simulationRunning) stopSimulation();
     }
 
     @Override
